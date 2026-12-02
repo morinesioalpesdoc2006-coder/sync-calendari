@@ -1,0 +1,478 @@
+"""Test offline: python -m unittest test_sync.py"""
+import datetime as dt
+import tempfile
+import unittest
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import sync_calendari as s
+
+TZ = ZoneInfo("Europe/Rome")
+OGGI = dt.date(2026, 12, 1)
+
+
+class GoogleFinto:
+    def __init__(self, eventi):
+        self.eventi = {e["id"]: e for e in eventi}
+        self.contatore = 0
+
+    def elenca(self, cal, da, a):
+        return list(self.eventi.values())
+
+    def crea(self, cal, corpo):
+        self.contatore += 1
+        ev = dict(corpo, id=f"nuovo{self.contatore}")
+        self.eventi[ev["id"]] = ev
+        return ev
+
+    def aggiorna(self, cal, eid, corpo):
+        self.eventi[eid].update(corpo)
+        return self.eventi[eid]
+
+    def elimina(self, cal, eid):
+        del self.eventi[eid]
+
+    def cerca(self, cal, chiave, valore):
+        return [e for e in self.eventi.values()
+                if e.get("extendedProperties", {}).get("private", {}).get(chiave) == valore]
+
+
+def ev(eid, inizio, fine, titolo="Rossi"):
+    return {"id": eid, "summary": titolo, "start": {"date": inizio}, "end": {"date": fine}}
+
+
+ICS_AGRI = """BEGIN:VCALENDAR\r
+VERSION:2.0\r
+BEGIN:VEVENT\r
+UID:agri-1\r
+DTSTART;VALUE=DATE:20261220\r
+DTEND;VALUE=DATE:20261223\r
+SUMMARY:Prenotazione Bianchi\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+UID:agri-eco\r
+DTSTART;VALUE=DATE:20261205\r
+DTEND;VALUE=DATE:20261207\r
+SUMMARY:Blocco\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+UID:abc@alpesdoc-sync\r
+DTSTART;VALUE=DATE:20270101\r
+DTEND;VALUE=DATE:20270103\r
+SUMMARY:Non disponibile\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+UID:agri-annullata\r
+STATUS:CANCELLED\r
+DTSTART;VALUE=DATE:20261228\r
+DTEND;VALUE=DATE:20261230\r
+END:VEVENT\r
+END:VCALENDAR\r
+"""
+
+
+class TestSync(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.generale = {"cartella_feed": self.tmp.name, "fuso_orario": "Europe/Rome"}
+        self.alloggio = {"nome": "Camera", "google_calendar_id": "cal", "feed_file": "f.ics",
+                         "agriturismo_it_export_url": "https://x", "yesalps": True}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def esegui(self, google, stato, ics=ICS_AGRI, **kw):
+        return s.sincronizza_alloggio(self.alloggio, google, stato, self.generale, OGGI,
+                                      scarica=lambda url: ics, **kw)
+
+    def test_lettura_ics_con_ripiegamento_e_orari_utc(self):
+        testo = "BEGIN:VEVENT\nUID:1\nDTSTART:20261210T230000Z\nDTEND:20261212T090000Z\nSUMMARY:Lunga\n  riga\nEND:VEVENT"
+        (p,) = s.leggi_ics(testo, "x", TZ)
+        self.assertEqual((p.inizio, p.fine, p.titolo), (dt.date(2026, 12, 11), dt.date(2026, 12, 12), "Lunga riga"))
+
+    def test_import_feed_e_yesalps(self):
+        google = GoogleFinto([ev("g1", "2026-12-05", "2026-12-07"), ev("g2", "2026-12-10", "2026-12-12")])
+        stato = {}
+        esito = self.esegui(google, stato)
+        importati = [e for e in google.eventi.values() if e.get("extendedProperties")]
+        # importa solo agri-1: l'eco, il nostro blocco e l'annullata sono ignorati
+        self.assertEqual(len(importati), 1)
+        self.assertEqual(importati[0]["start"]["date"], "2026-12-20")
+        feed = (Path(self.tmp.name) / "f.ics").read_text()
+        self.assertEqual(feed.count("BEGIN:VEVENT"), 2)       # solo prenotazioni native
+        self.assertNotIn("Rossi", feed)                         # nessun nome ospite nel feed
+        self.assertIn("primo avvio", esito.messaggi[-1])
+        self.assertEqual(len(stato["Camera"]["notti_yesalps"]), 2 + 2 + 3)
+        self.assertFalse(esito.errori)
+
+    def test_spostamento_annullamento_e_diff_yesalps(self):
+        google = GoogleFinto([ev("g1", "2026-12-05", "2026-12-07")])
+        stato = {}
+        self.esegui(google, stato)
+        # agriturismo.it sposta la prenotazione e l'utente aggiunge una prenotazione in Google
+        google.eventi["g3"] = ev("g3", "2027-01-10", "2027-01-12")
+        spostata = ICS_AGRI.replace("20261220", "20261221").replace("20261223", "20261224")
+        esito = self.esegui(google, stato, ics=spostata)
+        testo = "\n".join(esito.messaggi)
+        self.assertIn("spostata", testo)
+        self.assertIn("CHIUDI 23/12/2026 → 24/12/2026", testo)
+        self.assertIn("RIAPRI 20/12/2026 → 21/12/2026", testo)
+        self.assertIn("CHIUDI 10/01/2027 → 12/01/2027", testo)
+        # poi viene annullata sul portale
+        vuoto_tranne_eco = ICS_AGRI.split("BEGIN:VEVENT")[0] + "BEGIN:VEVENT" + ICS_AGRI.split("BEGIN:VEVENT")[2]
+        esito = self.esegui(google, stato, ics=vuoto_tranne_eco + "END:VCALENDAR\r\n")
+        self.assertTrue(any("annullata" in m for m in esito.messaggi))
+        self.assertFalse(any(e.get("extendedProperties") for e in google.eventi.values()))
+
+    def test_feed_vuoto_non_cancella_in_blocco(self):
+        google = GoogleFinto([])
+        stato = {}
+        doppio = ICS_AGRI.replace("END:VCALENDAR", "BEGIN:VEVENT\r\nUID:agri-2\r\nDTSTART;VALUE=DATE:20270201\r\n"
+                                  "DTEND;VALUE=DATE:20270205\r\nEND:VEVENT\r\nEND:VCALENDAR")
+        self.esegui(google, stato, ics=doppio)
+        esito = self.esegui(google, stato, ics="BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n")
+        self.assertTrue(esito.errori)
+        self.assertEqual(sum(1 for e in google.eventi.values() if e.get("extendedProperties")), 3)
+
+    def test_download_fallito_non_blocca_il_feed(self):
+        google = GoogleFinto([ev("g1", "2026-12-05", "2026-12-07")])
+
+        def errore(url):
+            raise ValueError("offline")
+
+        esito = s.sincronizza_alloggio(self.alloggio, google, {}, self.generale, OGGI, scarica=errore)
+        self.assertTrue(esito.errori)
+        self.assertTrue((Path(self.tmp.name) / "f.ics").exists())
+
+    def test_dry_run_non_scrive(self):
+        google = GoogleFinto([ev("g1", "2026-12-05", "2026-12-07")])
+        self.esegui(google, {}, dry_run=True)
+        self.assertEqual(len(google.eventi), 1)
+        self.assertFalse((Path(self.tmp.name) / "f.ics").exists())
+
+    def test_eventi_disponibili_e_orari(self):
+        trasparente = dict(ev("t", "2026-12-05", "2026-12-06"), transparency="transparent")
+        orario = {"id": "o", "start": {"dateTime": "2026-12-08T15:00:00+01:00"},
+                  "end": {"dateTime": "2026-12-10T10:00:00+01:00"}}
+        self.assertIsNone(s.da_evento_google(trasparente, TZ))
+        p = s.da_evento_google(orario, TZ)
+        self.assertEqual(list(p.notti()), [dt.date(2026, 12, 8), dt.date(2026, 12, 9)])
+
+    def test_feed_non_riscritto_se_invariato(self):
+        percorso = Path(self.tmp.name) / "x.ics"
+        p = [s.Prenotazione(dt.date(2026, 12, 5), dt.date(2026, 12, 7), "u", google_id="g")]
+        self.assertTrue(s.scrivi_feed_se_cambiato(percorso, s.genera_ics(p, "c")))
+        self.assertFalse(s.scrivi_feed_se_cambiato(
+            percorso, s.genera_ics(p, "c", adesso=dt.datetime(2030, 1, 1, tzinfo=dt.timezone.utc))))
+
+
+class RispostaFinta:
+    def __init__(self, testo, status=200):
+        self.text, self.status_code = testo, status
+
+
+class ServerAlpineBitsFinto:
+    """Simula un server AlpineBits 2022-10 che accetta categorie e CompleteSet."""
+
+    def __init__(self, capacita=("OTA_HotelInvCountNotif_accept_categories",
+                                 "OTA_HotelInvCountNotif_accept_complete_set"), guest_requests=False):
+        self.capacita = list(capacita)
+        self.guest_requests = guest_requests
+        self.richieste = []
+
+    def post(self, url, auth, headers, files, timeout):
+        azione = files["action"][1]
+        corpo = files["request"][1].decode()
+        self.richieste.append((azione, corpo, headers))
+        ns = 'xmlns="http://www.opentravel.org/OTA/2003/05"'
+        if azione == "OTA_Ping:Handshaking":
+            import json
+            from xml.etree import ElementTree as ET
+            echo = ET.fromstring(corpo).find("{http://www.opentravel.org/OTA/2003/05}EchoData").text
+            client = {a["action"]: set(a.get("supports", []))
+                      for v in json.loads(echo)["versions"] for a in v["actions"]}
+            server = {"action_OTA_Ping": set(), "action_OTA_HotelInvCountNotif": set(self.capacita)}
+            if self.guest_requests:
+                server["action_OTA_Read"] = set()
+            # Come da specifica: il server risponde solo con ciò che dichiarano entrambi.
+            dichiarate = {"versions": [{"version": "2022-10", "actions": [
+                {"action": n, **({"supports": sorted(server[n] & client[n])} if server[n] else {})}
+                for n in server if n in client]}]}
+            return RispostaFinta(f'<OTA_PingRS {ns}><Success/><Warnings><Warning Type="11" '
+                                 f'Status="ALPINEBITS_HANDSHAKE">{json.dumps(dichiarate)}</Warning>'
+                                 f'</Warnings></OTA_PingRS>')
+        return RispostaFinta(f"<OTA_HotelInvCountNotifRS {ns}><Success/></OTA_HotelInvCountNotifRS>")
+
+
+class TestYesAlps(unittest.TestCase):
+    def setUp(self):
+        from yesalps_alpinebits import UnitaYesAlps
+        self.U = UnitaYesAlps
+
+    def test_periodi_per_categoria(self):
+        from yesalps_alpinebits import calcola_periodi
+        d = dt.date
+        unita = [self.U("DOPPIA", None, frozenset({d(2026, 12, 5), d(2026, 12, 6)})),
+                 self.U("DOPPIA", None, frozenset({d(2026, 12, 6)}))]
+        periodi = calcola_periodi(unita, d(2026, 12, 4), d(2026, 12, 9))
+        self.assertEqual([(p.inizio.day, p.ultima_notte.day, p.libere) for p in periodi],
+                         [(4, 4, 2), (5, 5, 1), (6, 6, 0), (7, 8, 2)])
+
+    def test_mescolare_camere_e_categorie_vietato(self):
+        from yesalps_alpinebits import calcola_periodi, ErroreAlpineBits
+        unita = [self.U("A", "101", frozenset()), self.U("A", None, frozenset())]
+        with self.assertRaises(ErroreAlpineBits):
+            calcola_periodi(unita, OGGI, OGGI + s.UN_GIORNO)
+
+    def test_xml_valido_per_entrambe_le_versioni(self):
+        import xml.etree.ElementTree as ET
+        from yesalps_alpinebits import Periodo, xml_freerooms
+        periodi = [Periodo("DOPPIA", None, dt.date(2026, 12, 5), dt.date(2026, 12, 6), 0)]
+        nuovo = ET.fromstring(xml_freerooms("H&1", periodi, "2022-10"))
+        self.assertTrue(nuovo.tag.endswith("OTA_HotelInvCountNotifRQ"))
+        self.assertIn('End="2026-12-06"', xml_freerooms("H", periodi, "2022-10"))
+        vecchio = ET.fromstring(xml_freerooms("H", periodi, "2018-10"))
+        self.assertTrue(vecchio.tag.endswith("OTA_HotelAvailNotifRQ"))
+
+    def test_invio_completo_con_handshake(self):
+        from yesalps_alpinebits import ClientAlpineBits, Periodo
+        server = ServerAlpineBitsFinto()
+        client = ClientAlpineBits("https://x", "u", "p", sessione=server)
+        modalita = client.invia_disponibilita("H1", [Periodo("DOPPIA", None, OGGI, OGGI, 1)])
+        self.assertEqual(modalita, "complete_set")
+        self.assertEqual([r[0] for r in server.richieste],
+                         ["OTA_Ping:Handshaking", "OTA_HotelInvCountNotif:FreeRooms"])
+        self.assertIn('Instance="CompleteSet"', server.richieste[1][1])
+        self.assertEqual(server.richieste[1][2]["X-AlpineBits-ClientProtocolVersion"], "2022-10")
+
+    def test_server_solo_camere_rifiuta_categorie(self):
+        from yesalps_alpinebits import ClientAlpineBits, ErroreAlpineBits, Periodo
+        server = ServerAlpineBitsFinto(capacita=["OTA_HotelInvCountNotif_accept_rooms"])
+        client = ClientAlpineBits("https://x", "u", "p", sessione=server)
+        with self.assertRaises(ErroreAlpineBits):
+            client.invia_disponibilita("H1", [Periodo("DOPPIA", None, OGGI, OGGI, 1)])
+
+    def test_errore_del_server(self):
+        from yesalps_alpinebits import ClientAlpineBits, ErroreAlpineBits
+        server = ServerAlpineBitsFinto()
+        server.post = lambda *a, **k: RispostaFinta("ERROR:unauthorized", 401)
+        with self.assertRaises(ErroreAlpineBits):
+            ClientAlpineBits("https://x", "u", "p", sessione=server).handshake()
+
+    def test_aggiorna_yesalps_non_reinvia_se_invariato(self):
+        from yesalps_alpinebits import ClientAlpineBits
+        server = ServerAlpineBitsFinto()
+        client = ClientAlpineBits("https://x", "u", "p", sessione=server)
+        config = {"yesalps": {"attivo": True, "hotel_code": "H1"},
+                  "alloggi": [{"nome": "C1", "yesalps": True, "yesalps_codice_categoria": "DOPPIA"}]}
+        stato = {}
+        ora = dt.datetime(2026, 12, 1, 10, tzinfo=dt.timezone.utc)
+        notti = {"C1": {dt.date(2026, 12, 5)}}
+        e1 = s.aggiorna_yesalps(config, notti, stato, OGGI, False, client=client, adesso=ora)
+        e2 = s.aggiorna_yesalps(config, notti, stato, OGGI, False, client=client,
+                                adesso=ora + dt.timedelta(hours=1))
+        self.assertTrue(e1.messaggi and not e1.errori and not e2.messaggi)
+        self.assertEqual(len(server.richieste), 2)          # un solo handshake + un solo invio
+        s.aggiorna_yesalps(config, {"C1": set()}, stato, OGGI, False, client=client,
+                           adesso=ora + dt.timedelta(hours=2))
+        self.assertEqual(len(server.richieste), 3)          # cambiata la disponibilità: reinvio (handshake già fatto)
+
+
+
+class TestRichiesteDalSito(unittest.TestCase):
+    def evento(self):
+        return dict(ev("r1", "2026-12-30", "2027-01-03", "[RICHIESTA] Isabella"), status="tentative")
+
+    def esegui(self, eventi, blocca):
+        with tempfile.TemporaryDirectory() as cartella:
+            return s.sincronizza_alloggio(
+                {"nome": "Isabella", "google_calendar_id": "x", "feed_file": "f.ics"},
+                GoogleFinto(eventi), {}, {"cartella_feed": cartella, "blocca_richieste": blocca}, OGGI)
+
+    def test_richiesta_in_attesa_blocca_per_default(self):
+        p = s.da_evento_google(self.evento(), TZ)
+        self.assertEqual((p.inizio, p.fine, p.stato), (dt.date(2026, 12, 30), dt.date(2027, 1, 3), s.STATO_IN_ATTESA))
+        self.assertEqual(len(self.esegui([self.evento()], True).notti), 4)
+
+    def test_richiesta_non_blocca_se_disattivato(self):
+        self.assertEqual(self.esegui([self.evento()], False).notti, set())
+
+    def test_rifiutata_non_blocca(self):
+        rifiutata = dict(self.evento(), transparency="transparent",
+                         extendedProperties={"private": {"sync_stato": "rifiutata"}})
+        self.assertEqual(self.esegui([rifiutata], True).notti, set())
+
+
+ICS_UNA = ICS_AGRI.split("BEGIN:VEVENT")[0] + "BEGIN:VEVENT" + ICS_AGRI.split("BEGIN:VEVENT")[1] + "END:VCALENDAR\r\n"
+
+
+class TestStatiAgriturismo(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.generale = {"cartella_feed": self.tmp.name}
+        self.alloggio = {"nome": "Camera", "google_calendar_id": "cal", "feed_file": "f.ics",
+                         "agriturismo_it_export_url": "https://x"}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def esegui(self, google):
+        return s.sincronizza_alloggio(self.alloggio, google, {}, self.generale, OGGI, scarica=lambda u: ICS_UNA)
+
+    def test_import_da_confermare_e_rifiuto_non_ricreato(self):
+        import prenotazioni as pr
+        google = GoogleFinto([])
+        esito = self.esegui(google)
+        (evento,) = google.eventi.values()
+        self.assertEqual(evento["status"], "tentative")
+        self.assertTrue(evento["summary"].startswith("[DA CONFERMARE]"))
+        self.assertIn("da confermare", esito.messaggi[0])
+        self.assertEqual(len(esito.notti), 3)
+        voce = pr.voce_da_evento(self.alloggio, evento, TZ)
+        self.assertEqual((voce.origine_leggibile, voce.stato), ("agriturismo.it", "in_attesa"))
+        pr.rifiuta(google, voce)
+        esito = self.esegui(google)
+        self.assertEqual(len(google.eventi), 1)          # non ricreata
+        self.assertEqual(esito.notti, set())             # e non blocca più
+        self.assertFalse(esito.messaggi)
+
+
+EVENTO_SITO = {
+    "id": "booking7e", "status": "tentative", "summary": "[RICHIESTA] Appartamento Isabella - Mario Rossi",
+    "creator": {"email": "booking-calendar-bot@alpesdoc-sito.iam.gserviceaccount.com"},
+    "start": {"date": "2026-12-30"}, "end": {"date": "2027-01-03"},
+    "description": "Richiesta di Prenotazione\nRiferimento: ALPESDOC-X\nOSPITE\nNome: Mario Rossi\n"
+                   "Email: mario@example.com\nTelefono: +39 333 0000000\nDETTAGLI\nOspiti: 3\n"
+                   "Prezzo: €560.00\n\nNote: Cagnolino",
+}
+
+
+class TestCruscotto(unittest.TestCase):
+    def setUp(self):
+        self.config = {"alloggi": [{"nome": "Isabella", "google_calendar_id": "i"},
+                                   {"nome": "Anemone", "google_calendar_id": "a"}]}
+
+    def google(self, *eventi):
+        g = GoogleFinto(list(eventi))
+        g.elenca = lambda cal, da, a: [e for e in g.eventi.values() if e.get("cal", "i") == cal]
+        return g
+
+    def test_lettura_richiesta_dal_sito(self):
+        import prenotazioni as pr
+        (v,), errori = pr.elenca(self.google(dict(EVENTO_SITO)), self.config, OGGI, OGGI, TZ)
+        self.assertFalse(errori)
+        self.assertEqual((v.alloggio, v.stato, v.origine_leggibile), ("Isabella", "in_attesa", "Sito web"))
+        self.assertEqual((v.ospite, v.email, v.telefono, v.ospiti, v.prezzo, v.note, v.notti),
+                         ("Mario Rossi", "mario@example.com", "+39 333 0000000", "3", "€560.00", "Cagnolino", 4))
+        self.assertTrue(pr.link_email(v, True).startswith("mailto:mario%40example.com?subject="))
+
+    def test_conferma_e_annulla(self):
+        import prenotazioni as pr
+        g = self.google(dict(EVENTO_SITO))
+        (v,), _ = pr.elenca(g, self.config, OGGI, OGGI, TZ)
+        pr.conferma(g, v)
+        (v,), _ = pr.elenca(g, self.config, OGGI, OGGI, TZ)
+        self.assertEqual(v.stato, "confermata")
+        self.assertEqual(g.eventi["booking7e"]["summary"], "[CONFERMATA] Appartamento Isabella - Mario Rossi")
+        self.assertEqual(g.eventi["booking7e"]["status"], "confirmed")
+        pr.rifiuta(g, v, annullata=True)
+        (v,), _ = pr.elenca(g, self.config, OGGI, OGGI, TZ)
+        self.assertEqual(v.stato, "rifiutata")
+        self.assertTrue(g.eventi["booking7e"]["summary"].startswith("[ANNULLATA] Appartamento"))
+        self.assertIsNone(s.da_evento_google(g.eventi["booking7e"], TZ).blocca() or None)
+
+    def test_nuova_e_conflitti(self):
+        import prenotazioni as pr
+        g = self.google(dict(EVENTO_SITO))
+        isabella = self.config["alloggi"][0]
+        self.assertTrue(pr.libero(g, isabella, dt.date(2027, 1, 2), dt.date(2027, 1, 5), TZ))
+        self.assertFalse(pr.libero(g, isabella, dt.date(2027, 1, 3), dt.date(2027, 1, 5), TZ))
+        pr.nuova(g, isabella, dt.date(2027, 1, 2), dt.date(2027, 1, 5), "Anna Neri", email="a@example.com")
+        voci, _ = pr.elenca(g, self.config, OGGI, OGGI, TZ)
+        self.assertEqual(len(voci), 2)
+        self.assertTrue(all(v.conflitto for v in voci))
+        anna = [v for v in voci if v.ospite == "Anna Neri"][0]
+        self.assertEqual((anna.stato, anna.origine_leggibile, anna.email), ("confermata", "Cruscotto", "a@example.com"))
+        with self.assertRaises(ValueError):
+            pr.nuova(g, isabella, dt.date(2027, 1, 5), dt.date(2027, 1, 5), "X")
+
+
+XML_GUEST_REQUESTS = """<OTA_ResRetrieveRS xmlns="http://www.opentravel.org/OTA/2003/05" Version="7.000">
+<Success/><ReservationsList>
+ <HotelReservation CreateDateTime="2026-12-01T10:00:00" ResStatus="Requested">
+  <UniqueID Type="14" ID="YA-100"/>
+  <RoomStays><RoomStay>
+   <RoomTypes><RoomType RoomTypeCode="APP4" RoomClassificationCode="13"/></RoomTypes>
+   <GuestCounts><GuestCount Count="2"/><GuestCount Count="1" Age="8"/></GuestCounts>
+   <TimeSpan Start="2027-02-10" End="2027-02-14"/>
+  </RoomStay></RoomStays>
+  <ResGuests><ResGuest><Profiles><ProfileInfo><Profile><Customer>
+   <PersonName><GivenName>Lisa</GivenName><Surname>Muller</Surname></PersonName>
+   <Telephone PhoneNumber="+49 1"/><Email>lisa@example.com</Email>
+  </Customer></Profile></ProfileInfo></Profiles></ResGuest></ResGuests>
+  <ResGlobalInfo><Comments><Comment Name="customer comment"><Text>Arriviamo tardi</Text></Comment></Comments></ResGlobalInfo>
+ </HotelReservation>
+ <HotelReservation ResStatus="Cancelled"><UniqueID Type="15" ID="YA-099"/></HotelReservation>
+</ReservationsList></OTA_ResRetrieveRS>"""
+
+
+class TestYesAlpsPrenotazioni(unittest.TestCase):
+    def test_lettura_importazione_e_conferma_ricezione(self):
+        import prenotazioni as pr
+        from yesalps_alpinebits import ClientAlpineBits
+
+        from yesalps_alpinebits import ErroreAlpineBits
+        senza = ClientAlpineBits("https://x", "u", "p", sessione=ServerAlpineBitsFinto())
+        with self.assertRaises(ErroreAlpineBits):        # server che non offre GuestRequests
+            senza.leggi_richieste("H1")
+
+        server = ServerAlpineBitsFinto(capacita=["OTA_HotelInvCountNotif_accept_categories"], guest_requests=True)
+        post_originale = server.post
+
+        def post(url, auth, headers, files, timeout):
+            azione = files["action"][1]
+            if azione == "OTA_Read:GuestRequests":
+                server.richieste.append((azione, files["request"][1].decode(), headers))
+                return RispostaFinta(XML_GUEST_REQUESTS)
+            if azione == "OTA_NotifReport:GuestRequests":
+                server.richieste.append((azione, files["request"][1].decode(), headers))
+                return RispostaFinta('<OTA_NotifReportRS xmlns="http://www.opentravel.org/OTA/2003/05"><Success/></OTA_NotifReportRS>')
+            return post_originale(url, auth, headers, files, timeout)
+        server.post = post
+
+        client = ClientAlpineBits("https://x", "u", "p", sessione=server)
+        richieste = client.leggi_richieste("H1")
+        nuova, annullata = richieste
+        self.assertEqual((nuova.uid, nuova.nome, nuova.email, nuova.ospiti, nuova.note, nuova.categoria),
+                         ("YA-100", "Lisa Muller", "lisa@example.com", 3, "Arriviamo tardi", "APP4"))
+        self.assertTrue(annullata.annullata and not nuova.annullata)
+
+        config = {"alloggi": [
+            {"nome": "Isotta", "google_calendar_id": "c1", "yesalps": True, "yesalps_codice_categoria": "APP4"},
+            {"nome": "Isabella", "google_calendar_id": "c2", "yesalps": True, "yesalps_codice_categoria": "APP4"}]}
+        vecchia = {"id": "v", "cal": "c2", "summary": "[DA CONFERMARE] YesAlps – vecchia",
+                   "start": {"date": "2027-03-01"}, "end": {"date": "2027-03-02"},
+                   "extendedProperties": {"private": {"sync_res": "YA-099", "sync_uid": "YA-099"}}}
+        occupa_isotta = dict(ev("o", "2027-02-12", "2027-02-13"), cal="c1")
+        g = GoogleFinto([vecchia, occupa_isotta])
+        g.elenca = lambda cal, da, a: [e for e in g.eventi.values() if e.get("cal") == cal]
+        g.crea = lambda cal, corpo, _c=g.crea: _c(cal, dict(corpo, cal=cal))
+        g.cerca = lambda cal, k, v, _c=g.cerca: [e for e in _c(cal, k, v) if e.get("cal") == cal]
+        messaggi, errori, registrate = pr.importa_da_yesalps(g, config, richieste, TZ)
+        self.assertFalse(errori)
+        self.assertNotIn("v", g.eventi)                               # annullata: eliminata
+        (creato,) = [e for e in g.eventi.values() if e.get("extendedProperties", {}).get("private", {}).get("sync_res") == "YA-100"]
+        self.assertEqual(creato["cal"], "c2")                         # Isotta occupata: va su Isabella
+        self.assertEqual(creato["status"], "tentative")
+        self.assertIn("Lisa Muller", creato["summary"])
+        client.conferma_ricezione(registrate)
+        ack = server.richieste[-1][1]
+        self.assertIn('ID="YA-100"', ack)
+        self.assertIn('ID="YA-099"', ack)
+        # una seconda lettura della stessa richiesta non la duplica
+        pr.importa_da_yesalps(g, config, [nuova], TZ)
+        self.assertEqual(sum(1 for e in g.eventi.values() if "YesAlps" in e.get("summary", "")), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

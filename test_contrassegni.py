@@ -1,0 +1,148 @@
+"""Test dei registri contrassegni con i dati del foglio Cartel2.xlsx (dicembre 2023)."""
+import datetime as dt
+import tempfile
+import unittest
+from pathlib import Path
+
+import contrassegni as c
+
+D = dt.date
+
+
+def dati_foglio() -> dict:
+    """Gli stessi numeri del foglio Excel, inseriti come movimenti."""
+    dati = c.dati_vuoti()
+    dati["iniziali"]["alcol"] = {"data": "2022-07-22", "litri": 198}
+    dati["iniziali"]["bottiglie"] = {"data": "2022-11-23", "quantita": {"0.03": 200, "0.5": 1277, "1": 25}}
+    mov = dati["movimenti"]
+    mov += [
+        c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2023, 7, 21), litri=517, documento="fattura"),
+        c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2023, 7, 21), litri=42, documento="al dettaglio"),
+        c.nuovo_movimento(c.CARICO_BOTTIGLIE, D(2023, 4, 26), formato=0.03, quantita=340, causale=c.CAUSALE_ACQUISTO),
+        c.nuovo_movimento(c.CARICO_BOTTIGLIE, D(2023, 10, 24), formato=0.03, quantita=350, causale=c.CAUSALE_ACQUISTO),
+        c.nuovo_movimento(c.CARICO_BOTTIGLIE, D(2023, 11, 1), formato=1, quantita=5, causale=c.CAUSALE_RIUTILIZZO),
+        c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2023, 6, 27), formato=0.03, gradazione=36, quantita=500),
+        c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2023, 6, 27), formato=0.5, gradazione=23, quantita=50),
+        c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2023, 6, 27), formato=0.5, gradazione=36, quantita=970),
+        c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2023, 6, 27), formato=1, gradazione=36, quantita=30),
+        c.nuovo_movimento(c.LAVORAZIONE, D(2023, 7, 25), alcol_litri=559, alcolato_litri=846, percentuale=51.22),
+        c.nuovo_movimento(c.LAVORAZIONE, D(2023, 7, 25), alcol_litri=198, alcolato_litri=None, percentuale=None),
+        c.nuovo_movimento(c.PRODUZIONE, D(2023, 9, 1), litri={"23": 1235, "36": 301}),
+        c.nuovo_movimento(c.SCARICO, D(2023, 12, 1), gradazione=23, bottiglie={"0.03": 0, "0.5": 50, "1": 0}),
+        c.nuovo_movimento(c.SCARICO, D(2023, 12, 1), gradazione=36, bottiglie={"0.03": 400, "0.5": 500, "1": 10}),
+    ]
+    return dati
+
+
+class TestFoglio(unittest.TestCase):
+    def setUp(self):
+        self.r = c.riepiloga(dati_foglio())
+
+    def test_alcol(self):
+        self.assertEqual(self.r.alcol["iniziale"], 198)
+        self.assertEqual(self.r.alcol["totale_acquisti"], 559)
+        self.assertEqual(self.r.alcol["totale"], 757)
+        self.assertEqual(self.r.alcol["utilizzato"], 757)
+        self.assertEqual(self.r.alcol["finale"], 0)
+
+    def test_bottiglie(self):
+        b = self.r.bottiglie
+        self.assertEqual([b[f]["totale"] for f in ("0.03", "0.5", "1")], [890, 1277, 30])
+        self.assertEqual([b[f]["finale"] for f in ("0.03", "0.5", "1")], [490, 727, 20])
+
+    def test_contrassegni(self):
+        r = self.r.contrassegni
+        self.assertEqual(r["0.03|36"]["finale"], 100)
+        self.assertEqual(r["0.5|23"]["finale"], 0)
+        self.assertEqual(r["0.5|36"]["finale"], 470)
+        self.assertEqual(r["1|36"]["finale"], 20)
+        self.assertEqual(r["0.03|23"]["finale"], 0)
+
+    def test_scarico_e_prodotto(self):
+        s = self.r.scarico
+        self.assertEqual(s["23"]["totale_litri"], 25)
+        self.assertEqual(s["36"]["litri"], {"0.03": 12, "0.5": 250, "1": 10})
+        self.assertEqual(s["36"]["totale_litri"], 272)
+        self.assertEqual(self.r.prodotto["23"]["finale"], 1210)
+        self.assertEqual(self.r.prodotto["36"]["finale"], 29)
+
+    def test_semilavorato(self):
+        self.assertAlmostEqual(self.r.semilavorato["percentuale_media"], 51.22)
+        self.assertAlmostEqual(self.r.semilavorato["anidro_alcolato"], 846 * 0.5122)
+        self.assertEqual(len(c.andamento_percentuale(dati_foglio())), 1)
+
+    def test_quadra_con_avviso_dato_mancante(self):
+        self.assertTrue(self.r.quadra)
+        self.assertEqual([k.livello for k in self.r.controlli], ["avviso"])   # la lavorazione dei 198 L
+        self.assertIn("manca", self.r.controlli[0].messaggio)
+
+    def test_excel(self):
+        contenuto = c.esporta_excel(dati_foglio(), self.r)
+        self.assertTrue(contenuto.startswith(b"PK"))
+
+
+class TestControlli(unittest.TestCase):
+    def test_scarico_oltre_giacenza(self):
+        dati = dati_foglio()
+        dati["movimenti"].append(c.nuovo_movimento(c.SCARICO, D(2023, 12, 2), gradazione=36,
+                                                   bottiglie={"0.03": 0, "0.5": 0, "1": 25}))
+        r = c.riepiloga(dati)
+        self.assertFalse(r.quadra)
+        testi = " ".join(k.messaggio for k in r.controlli if k.livello == "errore")
+        self.assertIn("Bottiglie L 1", testi)          # 20 rimaste, 25 scaricate
+        self.assertIn("Contrassegni L 1 · 36%", testi)
+        self.assertNotIn("Prodotto finito", testi)      # 25 L < 29 L disponibili
+
+    def test_alcol_mancante(self):
+        dati = dati_foglio()
+        dati["movimenti"].append(c.nuovo_movimento(c.LAVORAZIONE, D(2023, 12, 3), alcol_litri=10,
+                                                   alcolato_litri=15, percentuale=50))
+        r = c.riepiloga(dati)
+        self.assertFalse(r.quadra)
+        self.assertIn("supera quello disponibile di 10 L", r.controlli[-1].messaggio)
+        self.assertEqual(r.controlli[-1].registro, "alcol")
+
+    def test_alcol_mai_oltre_il_disponibile(self):
+        dati = dati_foglio()
+        self.assertEqual(c.errori_alcol(dati), [])
+        self.assertEqual(c.alcol_disponibile(dati, D(2023, 7, 21)), 757)   # 198 + 517 + 42
+        self.assertEqual(c.alcol_disponibile(dati, D(2023, 7, 20)), 198)   # prima degli acquisti
+        # Eliminare un acquisto già usato in lavorazione è un errore.
+        senza = dict(dati, movimenti=[m for m in dati["movimenti"] if m.get("litri") != 42])
+        errori = c.errori_alcol(senza)
+        self.assertEqual(len(errori), 1)
+        self.assertIn("supera quello disponibile di 42 L", errori[0])
+        # Una lavorazione datata prima dell'acquisto che la copre è un errore anche se il totale torna.
+        prima = dati_foglio()
+        prima["iniziali"]["alcol"]["litri"] = 0
+        prima["movimenti"].append(c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2023, 8, 1), litri=198))
+        self.assertEqual(c.riepiloga(prima).alcol["finale"], 0)
+        self.assertTrue(c.errori_alcol(prima))
+        # Bottiglie sotto zero non sono errori di alcol.
+        dati["movimenti"].append(c.nuovo_movimento(c.SCARICO, D(2023, 12, 2), gradazione=36,
+                                                   bottiglie={"1": 25}))
+        self.assertEqual(c.errori_alcol(dati), [])
+
+    def test_periodo(self):
+        """Le rimanenze iniziali di un periodo sono quelle finali del precedente."""
+        dati = dati_foglio()
+        r = c.riepiloga(dati, da=D(2023, 12, 1), a=D(2023, 12, 31))
+        self.assertEqual(r.alcol["iniziale"], 0)
+        self.assertEqual(r.alcol["totale_acquisti"], 0)
+        self.assertEqual(r.bottiglie["0.03"]["iniziale"], 890)
+        self.assertEqual(r.prodotto["36"]["iniziale"], 301)
+        self.assertEqual(r.prodotto["36"]["finale"], 29)
+        prima = c.riepiloga(dati, a=D(2023, 7, 31))
+        self.assertEqual(prima.alcol["finale"], 0)
+        self.assertEqual(prima.prodotto["23"]["finale"], 0)
+
+    def test_archivio(self):
+        with tempfile.TemporaryDirectory() as cartella:
+            archivio = c.Archivio(Path(cartella) / "sotto" / "registri.json")
+            self.assertEqual(archivio.carica()["movimenti"], [])
+            archivio.salva(dati_foglio())
+            self.assertEqual(c.riepiloga(archivio.carica()).bottiglie["0.5"]["finale"], 727)
+
+
+if __name__ == "__main__":
+    unittest.main()

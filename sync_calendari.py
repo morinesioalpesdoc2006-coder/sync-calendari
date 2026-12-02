@@ -1,0 +1,644 @@
+#!/usr/bin/env python3
+"""
+Sincronizzazione calendari prenotazioni – Alpes d'OC
+=====================================================
+
+Calendario principale: Google Calendar. Le prenotazioni si inseriscono SOLO lì.
+
+A ogni esecuzione, per ciascun alloggio configurato:
+  1. legge le prenotazioni dal calendario Google dell'alloggio;
+  2. scarica il calendario iCal esportato da agriturismo.it e copia in Google
+     le prenotazioni arrivate dal portale (crea / sposta / cancella);
+  3. scrive un feed iCal "Non disponibile" che agriturismo.it importa
+     (pubblicato via GitHub Pages);
+  4. confronta le notti occupate con l'esecuzione precedente e segnala cosa
+     chiudere o riaprire su YesAlps, che non accetta feed iCal;
+  5. invia un riepilogo su Telegram (opzionale).
+
+Uso:
+    python sync_calendari.py                 # esecuzione normale
+    python sync_calendari.py --dry-run       # mostra cosa farebbe, non scrive nulla
+    python sync_calendari.py --config altro.toml -v
+"""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import datetime as dt
+import hashlib
+import json
+import logging
+import os
+import sys
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Iterable
+from zoneinfo import ZoneInfo
+
+import requests
+
+log = logging.getLogger("sync")
+
+ORIGINE_GOOGLE = "google"
+ORIGINE_AGRI = "agriturismo.it"
+ORIGINE_YESALPS = "yesalps"
+STATO_IN_ATTESA = "in_attesa"      # blocca le date (se blocca_richieste) finché non confermi o rifiuti
+STATO_CONFERMATA = "confermata"
+STATO_RIFIUTATA = "rifiutata"      # rifiutata o annullata dal cruscotto: non blocca più nulla
+UID_SUFFIX = "@alpesdoc-sync"
+TITOLO_FEED = "Non disponibile"
+UN_GIORNO = dt.timedelta(days=1)
+
+
+# --------------------------------------------------------------------------- #
+# Modello
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class Prenotazione:
+    inizio: dt.date          # giorno di arrivo
+    fine: dt.date            # giorno di partenza (esclusa: non è una notte occupata)
+    uid: str
+    titolo: str = ""
+    origine: str = ORIGINE_GOOGLE
+    google_id: str | None = None
+    stato: str = STATO_CONFERMATA
+
+    def blocca(self, blocca_richieste: bool = True) -> bool:
+        if self.stato == STATO_CONFERMATA:
+            return True
+        return self.stato == STATO_IN_ATTESA and blocca_richieste
+
+    def notti(self) -> Iterable[dt.date]:
+        giorno = self.inizio
+        while giorno < self.fine:
+            yield giorno
+            giorno += UN_GIORNO
+
+    @property
+    def uid_feed(self) -> str:
+        base = self.google_id or self.uid
+        return hashlib.sha1(base.encode()).hexdigest()[:20] + UID_SUFFIX
+
+
+@dataclass
+class Esito:
+    messaggi: list[str] = field(default_factory=list)
+    errori: list[str] = field(default_factory=list)
+    notti: set[dt.date] = field(default_factory=set)   # notti occupate da oggi in poi
+
+
+def periodo(inizio: dt.date, fine: dt.date) -> str:
+    return f"{inizio:%d/%m/%Y} → {fine:%d/%m/%Y}"
+
+
+# --------------------------------------------------------------------------- #
+# iCal: lettura e scrittura (senza dipendenze esterne)
+# --------------------------------------------------------------------------- #
+def _righe_ics(testo: str) -> list[str]:
+    """Separa le righe e ricompone quelle spezzate (RFC 5545, 'line folding')."""
+    righe: list[str] = []
+    for riga in testo.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if riga[:1] in (" ", "\t") and righe:
+            righe[-1] += riga[1:]
+        elif riga.strip():
+            righe.append(riga.rstrip())
+    return righe
+
+
+def _data_ics(valore: str, tz: ZoneInfo) -> dt.date:
+    valore = valore.strip()
+    if "T" not in valore:
+        return dt.datetime.strptime(valore[:8], "%Y%m%d").date()
+    momento = dt.datetime.strptime(valore[:15], "%Y%m%dT%H%M%S")
+    if valore.endswith("Z"):
+        momento = momento.replace(tzinfo=dt.timezone.utc).astimezone(tz)
+    return momento.date()
+
+
+def _testo_ics(valore: str) -> str:
+    return (valore.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",")
+            .replace("\\;", ";").replace("\\\\", "\\").strip())
+
+
+def _escape_ics(valore: str) -> str:
+    return (valore.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
+            .replace("\n", "\\n"))
+
+
+def leggi_ics(testo: str, origine: str, tz: ZoneInfo) -> list[Prenotazione]:
+    prenotazioni: list[Prenotazione] = []
+    evento: dict[str, str] | None = None
+    for riga in _righe_ics(testo):
+        if riga.upper() == "BEGIN:VEVENT":
+            evento = {}
+        elif riga.upper() == "END:VEVENT":
+            if evento is not None:
+                p = _prenotazione_da_ics(evento, origine, tz)
+                if p:
+                    prenotazioni.append(p)
+            evento = None
+        elif evento is not None and ":" in riga:
+            chiave, valore = riga.split(":", 1)
+            evento[chiave.split(";", 1)[0].upper()] = valore
+    return prenotazioni
+
+
+def _prenotazione_da_ics(ev: dict[str, str], origine: str, tz: ZoneInfo) -> Prenotazione | None:
+    if ev.get("STATUS", "").upper() == "CANCELLED" or "DTSTART" not in ev:
+        return None
+    try:
+        inizio = _data_ics(ev["DTSTART"], tz)
+        fine = _data_ics(ev["DTEND"], tz) if "DTEND" in ev else inizio + UN_GIORNO
+    except ValueError:
+        log.warning("Evento iCal con date non leggibili, ignorato: %s", ev)
+        return None
+    if fine <= inizio:
+        fine = inizio + UN_GIORNO
+    titolo = _testo_ics(ev.get("SUMMARY", ""))
+    uid = ev.get("UID", "").strip() or hashlib.sha1(f"{inizio}{fine}{titolo}".encode()).hexdigest()
+    return Prenotazione(inizio, fine, uid, titolo, origine)
+
+
+def genera_ics(prenotazioni: Iterable[Prenotazione], nome_calendario: str, adesso: dt.datetime | None = None) -> str:
+    stamp = (adesso or dt.datetime.now(dt.timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
+    righe = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Alpes d'OC//Sincronizzazione calendari//IT",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        f"X-WR-CALNAME:{_escape_ics(nome_calendario)}",
+    ]
+    for p in sorted(prenotazioni, key=lambda x: (x.inizio, x.fine, x.uid_feed)):
+        righe += [
+            "BEGIN:VEVENT",
+            f"UID:{p.uid_feed}",
+            f"DTSTAMP:{stamp}",
+            f"DTSTART;VALUE=DATE:{p.inizio:%Y%m%d}",
+            f"DTEND;VALUE=DATE:{p.fine:%Y%m%d}",
+            f"SUMMARY:{TITOLO_FEED}",
+            "TRANSP:OPAQUE",
+            "END:VEVENT",
+        ]
+    righe.append("END:VCALENDAR")
+    return "\r\n".join(righe) + "\r\n"
+
+
+def _senza_timestamp(ics: str) -> str:
+    return "\n".join(r for r in ics.splitlines() if not r.startswith("DTSTAMP:"))
+
+
+def scrivi_feed_se_cambiato(percorso: Path, contenuto: str) -> bool:
+    """Riscrive il file solo se le prenotazioni sono cambiate (evita commit inutili)."""
+    if percorso.exists() and _senza_timestamp(percorso.read_text(encoding="utf-8")) == _senza_timestamp(contenuto):
+        return False
+    percorso.parent.mkdir(parents=True, exist_ok=True)
+    percorso.write_text(contenuto, encoding="utf-8", newline="")
+    return True
+
+
+def scarica_ics(url: str) -> str:
+    risposta = requests.get(url, timeout=30, headers={"User-Agent": "AlpesdOC-calendar-sync/1.0"})
+    risposta.raise_for_status()
+    testo = risposta.text
+    if "BEGIN:VCALENDAR" not in testo:
+        raise ValueError("la risposta non è un calendario iCal (link scaduto o errato?)")
+    return testo
+
+
+# --------------------------------------------------------------------------- #
+# Google Calendar
+# --------------------------------------------------------------------------- #
+class CalendarioGoogle:
+    """Accesso a Google Calendar tramite service account (nessun login interattivo)."""
+
+    SCOPES = ["https://www.googleapis.com/auth/calendar.events"]
+
+    def __init__(self, percorso_credenziali: str | None):
+        from google.oauth2 import service_account
+        from googleapiclient.discovery import build
+
+        info = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
+        if info:
+            credenziali = service_account.Credentials.from_service_account_info(json.loads(info), scopes=self.SCOPES)
+        elif percorso_credenziali and Path(percorso_credenziali).exists():
+            credenziali = service_account.Credentials.from_service_account_file(percorso_credenziali, scopes=self.SCOPES)
+        else:
+            raise SystemExit("Credenziali Google mancanti: imposta GOOGLE_SERVICE_ACCOUNT_JSON "
+                             "oppure 'credenziali_google' nel file di configurazione.")
+        self._api = build("calendar", "v3", credentials=credenziali, cache_discovery=False)
+
+    def elenca(self, calendario: str, da: dt.date, a: dt.date) -> list[dict]:
+        eventi: list[dict] = []
+        token = None
+        while True:
+            risposta = self._api.events().list(
+                calendarId=calendario,
+                timeMin=f"{da.isoformat()}T00:00:00Z",
+                timeMax=f"{a.isoformat()}T00:00:00Z",
+                singleEvents=True,
+                maxResults=2500,
+                pageToken=token,
+            ).execute()
+            eventi += risposta.get("items", [])
+            token = risposta.get("nextPageToken")
+            if not token:
+                return eventi
+
+    def cerca(self, calendario: str, chiave: str, valore: str) -> list[dict]:
+        """Eventi con una certa proprietà privata (es. sync_res = codice YesAlps)."""
+        risposta = self._api.events().list(calendarId=calendario, privateExtendedProperty=f"{chiave}={valore}",
+                                           maxResults=50).execute()
+        return [e for e in risposta.get("items", []) if e.get("status") != "cancelled"]
+
+    def crea(self, calendario: str, corpo: dict) -> dict:
+        return self._api.events().insert(calendarId=calendario, body=corpo).execute()
+
+    def aggiorna(self, calendario: str, evento_id: str, corpo: dict) -> dict:
+        return self._api.events().patch(calendarId=calendario, eventId=evento_id, body=corpo).execute()
+
+    def elimina(self, calendario: str, evento_id: str) -> None:
+        self._api.events().delete(calendarId=calendario, eventId=evento_id).execute()
+
+
+def _data_google(campo: dict, tz: ZoneInfo) -> dt.date | None:
+    if "date" in campo:
+        return dt.date.fromisoformat(campo["date"])
+    if "dateTime" in campo:
+        return dt.datetime.fromisoformat(campo["dateTime"]).astimezone(tz).date()
+    return None
+
+
+def stato_evento(evento: dict) -> str | None:
+    """Stato della prenotazione; None per eventi annullati o semplici promemoria ("Disponibile")."""
+    if evento.get("status") == "cancelled":
+        return None
+    salvato = evento.get("extendedProperties", {}).get("private", {}).get("sync_stato")
+    if salvato in (STATO_IN_ATTESA, STATO_CONFERMATA, STATO_RIFIUTATA):
+        return salvato
+    if evento.get("transparency") == "transparent":
+        return None
+    # Le richieste del sito arrivano come eventi "provvisori".
+    return STATO_IN_ATTESA if evento.get("status") == "tentative" else STATO_CONFERMATA
+
+
+def da_evento_google(evento: dict, tz: ZoneInfo) -> Prenotazione | None:
+    stato = stato_evento(evento)
+    if stato is None:
+        return None
+    inizio = _data_google(evento.get("start", {}), tz)
+    fine = _data_google(evento.get("end", {}), tz)
+    if not inizio or not fine:
+        return None
+    if fine <= inizio:
+        fine = inizio + UN_GIORNO
+    privato = evento.get("extendedProperties", {}).get("private", {})
+    return Prenotazione(
+        inizio=inizio,
+        fine=fine,
+        uid=privato.get("sync_uid") or evento["id"],
+        titolo=evento.get("summary", ""),
+        origine=privato.get("sync_source", ORIGINE_GOOGLE),
+        google_id=evento["id"],
+        stato=stato,
+    )
+
+
+PREFISSO_IN_ATTESA = "[DA CONFERMARE] "
+
+
+def corpo_evento_importato(p: Prenotazione) -> dict:
+    titolo = f"agriturismo.it – {p.titolo}" if p.titolo else "agriturismo.it – Prenotazione"
+    return {
+        "summary": PREFISSO_IN_ATTESA + titolo,
+        "description": ("Importata automaticamente da agriturismo.it. Confermala o rifiutala dal cruscotto. "
+                        "Date spostate o annullate sul portale si aggiornano da sole."),
+        "start": {"date": p.inizio.isoformat()},
+        "end": {"date": p.fine.isoformat()},
+        "status": "tentative",
+        "transparency": "opaque",
+        "colorId": "6",
+        "extendedProperties": {"private": {"sync_source": ORIGINE_AGRI, "sync_uid": p.uid,
+                                           "sync_stato": STATO_IN_ATTESA}},
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Sincronizzazione di un alloggio
+# --------------------------------------------------------------------------- #
+def _intervalli(notti: Iterable[dt.date]) -> list[tuple[dt.date, dt.date]]:
+    """Raggruppa notti consecutive in intervalli (arrivo, partenza)."""
+    risultato: list[tuple[dt.date, dt.date]] = []
+    for notte in sorted(set(notti)):
+        if risultato and risultato[-1][1] == notte:
+            risultato[-1] = (risultato[-1][0], notte + UN_GIORNO)
+        else:
+            risultato.append((notte, notte + UN_GIORNO))
+    return risultato
+
+
+def importa_da_agriturismo(
+    alloggio: dict, native: list[Prenotazione], importate: dict[str, Prenotazione],
+    google, oggi: dt.date, tz: ZoneInfo, dry_run: bool, scarica: Callable[[str], str], esito: Esito,
+) -> None:
+    nome, calendario = alloggio["nome"], alloggio["google_calendar_id"]
+    url = (alloggio.get("agriturismo_it_export_url") or "").strip()
+    if not url:
+        return
+    try:
+        testo = scarica(url)
+    except Exception as errore:  # noqa: BLE001
+        esito.errori.append(f"⚠️ {nome}: calendario agriturismo.it non scaricato ({errore}). Import saltato.")
+        return
+
+    tutte = leggi_ics(testo, ORIGINE_AGRI, tz)
+    periodi_nativi = {(p.inizio, p.fine) for p in native}
+    dal_portale = [
+        p for p in tutte
+        if p.fine > oggi
+        and not p.uid.endswith(UID_SUFFIX)          # nostri blocchi riesportati
+        and p.titolo != TITOLO_FEED
+        and (p.inizio, p.fine) not in periodi_nativi  # eco di una prenotazione già in Google
+    ]
+
+    visti: set[str] = set()
+    for p in dal_portale:
+        visti.add(p.uid)
+        esistente = importate.get(p.uid)
+        if esistente is None:
+            esito.messaggi.append(f"🕓 {nome}: nuova prenotazione da agriturismo.it {periodo(p.inizio, p.fine)} "
+                                  "– da confermare nel cruscotto")
+            google_id = None if dry_run else google.crea(calendario, corpo_evento_importato(p))["id"]
+            importate[p.uid] = dataclasses.replace(p, google_id=google_id, stato=STATO_IN_ATTESA)
+        elif (esistente.inizio, esistente.fine) != (p.inizio, p.fine):
+            esito.messaggi.append(f"✏️ {nome}: prenotazione agriturismo.it spostata "
+                                  f"{periodo(esistente.inizio, esistente.fine)} ⇒ {periodo(p.inizio, p.fine)}")
+            if not dry_run:
+                google.aggiorna(calendario, esistente.google_id,
+                                {"start": {"date": p.inizio.isoformat()}, "end": {"date": p.fine.isoformat()}})
+            importate[p.uid] = dataclasses.replace(esistente, inizio=p.inizio, fine=p.fine)
+
+    sparite = [p for uid, p in importate.items() if uid not in visti and p.fine > oggi]
+    if sparite and not tutte and len(sparite) > 1:
+        esito.errori.append(f"⚠️ {nome}: agriturismo.it ha restituito un calendario vuoto; "
+                            f"non cancello {len(sparite)} prenotazioni per sicurezza. Controlla il portale.")
+        return
+    for p in sparite:
+        esito.messaggi.append(f"❌ {nome}: prenotazione agriturismo.it annullata {periodo(p.inizio, p.fine)}")
+        if not dry_run and p.google_id:
+            google.elimina(calendario, p.google_id)
+        del importate[p.uid]
+
+
+def sincronizza_alloggio(
+    alloggio: dict, google, stato: dict, generale: dict, oggi: dt.date,
+    dry_run: bool = False, scarica: Callable[[str], str] = scarica_ics,
+    promemoria_yesalps: bool = True,
+) -> Esito:
+    esito = Esito()
+    nome, calendario = alloggio["nome"], alloggio["google_calendar_id"]
+    tz = ZoneInfo(generale.get("fuso_orario", "Europe/Rome"))
+    orizzonte = oggi + dt.timedelta(days=31 * int(generale.get("mesi_avanti", 18)))
+
+    # 1. Google Calendar
+    blocca_richieste = bool(generale.get("blocca_richieste", True))
+    prenotazioni = [p for ev in google.elenca(calendario, oggi - UN_GIORNO, orizzonte)
+                    if (p := da_evento_google(ev, tz))]
+    native = [p for p in prenotazioni if p.origine != ORIGINE_AGRI]   # Google, sito, cruscotto, YesAlps
+    importate = {p.uid: p for p in prenotazioni if p.origine == ORIGINE_AGRI}
+    log.info("%s: %d prenotazioni in Google (%d importate da agriturismo.it)", nome, len(prenotazioni), len(importate))
+
+    # 2. agriturismo.it -> Google
+    importa_da_agriturismo(alloggio, native, importate, google, oggi, tz, dry_run, scarica, esito)
+    tutte = [p for p in native + list(importate.values()) if p.blocca(blocca_richieste)]
+
+    # 3. Feed iCal per agriturismo.it (senza le prenotazioni che arrivano già da lì)
+    file_feed = (alloggio.get("feed_file") or "").strip()
+    if file_feed:
+        per_feed = [p for p in tutte if p.origine != ORIGINE_AGRI and p.fine >= oggi]
+        contenuto = genera_ics(per_feed, f"Alpes d'OC – {nome}")
+        percorso = Path(generale.get("cartella_feed", "docs")) / file_feed
+        if dry_run:
+            log.info("%s: feed %s con %d periodi (non scritto, dry-run)", nome, percorso, len(per_feed))
+        elif scrivi_feed_se_cambiato(percorso, contenuto):
+            log.info("%s: feed aggiornato (%s, %d periodi)", nome, percorso, len(per_feed))
+
+    notti = {n for p in tutte for n in p.notti() if n >= oggi}
+    esito.notti = notti
+
+    # 4. YesAlps senza collegamento automatico: cosa chiudere / riaprire rispetto all'ultima volta
+    if alloggio.get("yesalps", False) and promemoria_yesalps:
+        precedenti = stato.get(nome, {}).get("notti_yesalps")
+        if precedenti is None:
+            if notti:
+                elenco = ", ".join(periodo(a, b) for a, b in _intervalli(notti))
+                esito.messaggi.append(f"🗓 YesAlps – {nome} (primo avvio): verifica che siano chiusi: {elenco}")
+        else:
+            prec = {d for d in map(dt.date.fromisoformat, precedenti) if d >= oggi}
+            for a, b in _intervalli(notti - prec):
+                esito.messaggi.append(f"🔒 YesAlps – {nome}: CHIUDI {periodo(a, b)}")
+            for a, b in _intervalli(prec - notti):
+                esito.messaggi.append(f"🔓 YesAlps – {nome}: RIAPRI {periodo(a, b)}")
+        stato.setdefault(nome, {})["notti_yesalps"] = sorted(d.isoformat() for d in notti)
+
+    return esito
+
+
+# --------------------------------------------------------------------------- #
+# Configurazione, stato, notifiche
+# --------------------------------------------------------------------------- #
+def carica_config(percorso: Path) -> dict:
+    testo = os.environ.get("SYNC_CONFIG")
+    config = tomllib.loads(testo) if testo else tomllib.loads(percorso.read_text(encoding="utf-8"))
+    alloggi = config.get("alloggi") or []
+    if not alloggi:
+        raise SystemExit("Configurazione: nessun [[alloggi]] definito.")
+    nomi = [a.get("nome") for a in alloggi]
+    if None in nomi or len(set(nomi)) != len(nomi):
+        raise SystemExit("Configurazione: ogni alloggio deve avere un 'nome' univoco.")
+    for a in alloggi:
+        if not a.get("google_calendar_id"):
+            raise SystemExit(f"Configurazione: manca 'google_calendar_id' per {a['nome']}.")
+    return config
+
+
+def carica_stato(percorso: Path) -> dict:
+    if percorso.exists():
+        return json.loads(percorso.read_text(encoding="utf-8"))
+    return {}
+
+
+def salva_stato(percorso: Path, stato: dict) -> None:
+    percorso.parent.mkdir(parents=True, exist_ok=True)
+    percorso.write_text(json.dumps(stato, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def invia_telegram(config: dict, testo: str) -> None:
+    tg = config.get("telegram", {})
+    token = os.environ.get("TELEGRAM_BOT_TOKEN") or tg.get("bot_token")
+    chat = os.environ.get("TELEGRAM_CHAT_ID") or tg.get("chat_id")
+    if not token or not chat:
+        return
+    try:
+        requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                      data={"chat_id": chat, "text": testo[:4000]}, timeout=20).raise_for_status()
+    except requests.RequestException as errore:
+        log.error("Invio Telegram non riuscito: %s", errore)
+
+
+# --------------------------------------------------------------------------- #
+# YesAlps via AlpineBits (richiede le credenziali fornite da YesAlps)
+# --------------------------------------------------------------------------- #
+def config_yesalps(config: dict) -> dict:
+    yes = dict(config.get("yesalps", {}))
+    for chiave, variabile in (("utente", "YESALPS_USER"), ("password", "YESALPS_PASSWORD")):
+        yes[chiave] = os.environ.get(variabile) or yes.get(chiave, "")
+    return yes
+
+
+def client_yesalps(yes: dict):
+    from yesalps_alpinebits import ClientAlpineBits
+    return ClientAlpineBits(yes.get("url", ""), yes["utente"], yes["password"],
+                            versione=yes.get("versione", "2022-10"),
+                            client_id=yes.get("client_id", "alpesdoc-sync"))
+
+
+def aggiorna_yesalps(
+    config: dict, notti_per_alloggio: dict[str, set[dt.date]], stato: dict, oggi: dt.date,
+    dry_run: bool, client=None, adesso: dt.datetime | None = None,
+) -> Esito:
+    from yesalps_alpinebits import UnitaYesAlps, calcola_periodi
+
+    esito = Esito()
+    yes = config_yesalps(config)
+    unita = []
+    for alloggio in config["alloggi"]:
+        if not alloggio.get("yesalps", False):
+            continue
+        if not alloggio.get("yesalps_codice_categoria"):
+            esito.errori.append(f"⚠️ YesAlps: manca 'yesalps_codice_categoria' per {alloggio['nome']}.")
+            return esito
+        unita.append(UnitaYesAlps(alloggio["yesalps_codice_categoria"], alloggio.get("yesalps_codice_camera"),
+                                  frozenset(notti_per_alloggio[alloggio["nome"]])))
+    if not unita:
+        return esito
+
+    mesi = int(config.get("generale", {}).get("mesi_avanti", 18))
+    periodi = calcola_periodi(unita, oggi, oggi + dt.timedelta(days=31 * mesi))
+    impronta = json.dumps([[p.categoria, p.camera, p.inizio.isoformat(), p.ultima_notte.isoformat(), p.libere]
+                           for p in periodi if p.ultima_notte >= oggi])
+    # stessa disponibilità: reinvio solo una volta al giorno (l'orizzonte avanza)
+    adesso = adesso or dt.datetime.now(dt.timezone.utc)
+    precedente = stato.get("_yesalps", {})
+    ultimo = precedente.get("ultimo_invio")
+    recente = ultimo and adesso - dt.datetime.fromisoformat(ultimo) < dt.timedelta(hours=23)
+    impronta_breve = hashlib.sha1(impronta.encode()).hexdigest()
+    if precedente.get("impronta") == impronta_breve and recente:
+        log.info("YesAlps: disponibilità invariata, nessun invio.")
+        return esito
+    if dry_run:
+        log.info("YesAlps: invierei %d periodi (dry-run).", len(periodi))
+        return esito
+
+    try:
+        modalita = (client or client_yesalps(yes)).invia_disponibilita(yes.get("hotel_code", ""), periodi)
+    except Exception as errore:  # noqa: BLE001
+        esito.errori.append(f"⚠️ YesAlps: aggiornamento non riuscito ({errore}).")
+        return esito
+    if precedente.get("impronta") != impronta_breve:
+        esito.messaggi.append("✅ YesAlps: disponibilità aggiornate automaticamente.")
+    stato["_yesalps"] = {"impronta": impronta_breve, "ultimo_invio": adesso.isoformat(), "modalita": modalita}
+    return esito
+
+
+def importa_richieste_yesalps(config: dict, google, client, dry_run: bool) -> tuple[list[str], list[str]]:
+    from prenotazioni import importa_da_yesalps
+
+    tz = ZoneInfo(config.get("generale", {}).get("fuso_orario", "Europe/Rome"))
+    richieste = client.leggi_richieste(config_yesalps(config).get("hotel_code", ""))
+    log.info("YesAlps: %d prenotazioni/richieste nuove", len(richieste))
+    messaggi, errori, registrate = importa_da_yesalps(google, config, richieste, tz, dry_run)
+    if registrate and not dry_run:
+        client.conferma_ricezione(registrate)
+    return messaggi, errori
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Sincronizza i calendari delle prenotazioni.")
+    parser.add_argument("--config", default="config.toml", type=Path)
+    parser.add_argument("--dry-run", action="store_true", help="mostra le modifiche senza applicarle")
+    parser.add_argument("--test-yesalps", action="store_true",
+                        help="verifica solo la connessione AlpineBits con YesAlps (handshake)")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
+
+    config = carica_config(args.config)
+    generale = config.get("generale", {})
+    yesalps_auto = bool(config.get("yesalps", {}).get("attivo", False))
+
+    if args.test_yesalps:
+        capacita = client_yesalps(config_yesalps(config)).handshake()
+        print("Connessione riuscita. Il server YesAlps dichiara:")
+        for voce in sorted(capacita) or ["(nessuna capacità dichiarata)"]:
+            print("  -", voce)
+        return 0
+
+    percorso_stato = Path(generale.get("file_stato", "stato/stato.json"))
+    stato = carica_stato(percorso_stato)
+    oggi = dt.datetime.now(ZoneInfo(generale.get("fuso_orario", "Europe/Rome"))).date()
+    google = CalendarioGoogle(generale.get("credenziali_google"))
+
+    messaggi: list[str] = []
+    errori: list[str] = []
+    client = None
+
+    # YesAlps -> Google: nuove richieste e prenotazioni, registrate come "da confermare"
+    if yesalps_auto and config.get("yesalps", {}).get("importa_prenotazioni", False):
+        try:
+            client = client_yesalps(config_yesalps(config))
+            m, e = importa_richieste_yesalps(config, google, client, args.dry_run)
+            messaggi += m
+            errori += e
+        except Exception as errore:  # noqa: BLE001
+            log.exception("YesAlps: lettura prenotazioni")
+            errori.append(f"⚠️ YesAlps: prenotazioni non lette ({errore}).")
+
+    notti_per_alloggio: dict[str, set[dt.date]] = {}
+    for alloggio in config["alloggi"]:
+        try:
+            esito = sincronizza_alloggio(alloggio, google, stato, generale, oggi, args.dry_run,
+                                         promemoria_yesalps=not yesalps_auto)
+        except Exception as errore:  # noqa: BLE001
+            log.exception("Errore su %s", alloggio["nome"])
+            errori.append(f"⚠️ {alloggio['nome']}: errore imprevisto ({errore})")
+            continue
+        messaggi += esito.messaggi
+        errori += esito.errori
+        notti_per_alloggio[alloggio["nome"]] = esito.notti
+
+    if yesalps_auto:
+        if len(notti_per_alloggio) < len(config["alloggi"]):
+            # Un invio completo con un alloggio mancante lo farebbe risultare libero: meglio non inviare.
+            errori.append("⚠️ YesAlps: invio saltato perché almeno un calendario non è stato letto.")
+        else:
+            esito = aggiorna_yesalps(config, notti_per_alloggio, stato, oggi, args.dry_run, client=client)
+            messaggi += esito.messaggi
+            errori += esito.errori
+
+    for riga in messaggi:
+        log.info(riga)
+    for riga in errori:
+        log.error(riga)
+
+    if not args.dry_run:
+        salva_stato(percorso_stato, stato)
+        if messaggi or errori:
+            invia_telegram(config, "Calendari Alpes d'OC\n\n" + "\n".join(messaggi + errori))
+    return 1 if errori else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

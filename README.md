@@ -1,0 +1,164 @@
+# Prenotazioni Alpes d'OC – cruscotto e sincronizzazione
+
+Gestisci tutte le prenotazioni da **un solo posto: il cruscotto** (`cruscotto.py`, si apre nel browser,
+anche dal telefono). Dietro le quinte Google Calendar fa da archivio e lo script di sincronizzazione
+tiene allineati agriturismo.it e YesAlps.
+
+## Come funziona una prenotazione
+
+```
+ Sito web ─┐
+ agriturismo.it ─┼─►  🕓 IN ATTESA  ──►  ✅ Conferma  ──►  CONFERMATA (date chiuse ovunque)
+ YesAlps ─┘        (date già bloccate)    ❌ Rifiuta   ──►  RIFIUTATA  (date di nuovo libere)
+ Cruscotto ─────────────────────────────────────────────►  CONFERMATA (o in attesa, a scelta)
+```
+
+1. **Arriva una richiesta**, dal sito, da agriturismo.it o da YesAlps. Compare nel cruscotto in
+   *Da confermare* e le sue date vengono **bloccate subito** su tutti i calendari, così nessun altro
+   prenota le stesse notti mentre decidi.
+2. **Conferma** dal cruscotto: la prenotazione diventa definitiva e i portali la registrano come date occupate.
+3. **Rifiuta**: le date tornano libere su tutti i portali alla sincronizzazione successiva.
+4. Dopo ogni decisione il cruscotto prepara una **email per l'ospite** (si apre nel tuo programma di posta).
+
+Preferisci che le richieste non blocchino nulla finché non confermi? Imposta `blocca_richieste = false`
+nella sezione `[generale]`.
+
+| Piattaforma | Cosa fa il programma | Automatico? |
+|---|---|---|
+| **Sito web** | Le richieste che il sito scrive in Google Calendar compaiono nel cruscotto | ✅ |
+| **agriturismo.it → cruscotto** | Ogni 20 minuti legge il calendario esportato dal portale; le nuove prenotazioni entrano "da confermare" | ✅ |
+| **cruscotto → agriturismo.it** | Il portale importa il feed iCal con le date occupate | ✅ |
+| **YesAlps → cruscotto** | Legge richieste e prenotazioni via AlpineBits (GuestRequests) | ✅ se YesAlps lo supporta |
+| **cruscotto → YesAlps** | Invia le disponibilità via AlpineBits | ✅ dopo l'attivazione |
+
+### Cosa i portali non permettono (risposta all'ospite)
+agriturismo.it e YesAlps **non accettano conferme o rifiuti da programmi esterni**: i loro calendari
+ricevono solo le date libere o occupate. Quando decidi su una prenotazione arrivata da un portale, il
+cruscotto ti ricorda di rispondere all'ospite anche lì; puoi impostare il link diretto in `[cruscotto]`.
+Le date invece si aggiornano da sole.
+
+---
+
+## Regole d'uso
+
+- Usa il **cruscotto** per inserire, confermare, rifiutare e annullare. Evita di modificare a mano gli
+  eventi in Google Calendar: funziona lo stesso, ma il cruscotto è più sicuro (controlla le sovrapposizioni).
+- Ogni alloggio ha il suo calendario Google dedicato.
+- Un evento creato a mano in Google Calendar conta come prenotazione confermata; se lo segni come "Disponibile" non blocca nulla.
+- Rifiutate e annullate restano visibili in grigio in Google Calendar come storico, ma non bloccano niente.
+- Nel feed pubblico c'è solo "Non disponibile": nessun nome di ospite.
+
+---
+
+## Configurazione (una volta, ~30 minuti)
+
+### 1. Accesso a Google Calendar (service account, gratuito)
+1. Vai su <https://console.cloud.google.com/>, crea un progetto (es. `calendari-agriturismo`).
+2. *API e servizi → Libreria* → attiva **Google Calendar API**.
+3. *API e servizi → Credenziali → Crea credenziali → Account di servizio*. Poi, nell'account creato: *Chiavi → Aggiungi chiave → JSON*. Scarichi un file `.json`.
+4. Copia l'indirizzo email dell'account di servizio (finisce in `iam.gserviceaccount.com`).
+5. In Google Calendar, per ogni calendario delle prenotazioni: *Impostazioni → Condividi con persone specifiche* → aggiungi quell'email con il permesso **"Apportare modifiche agli eventi"**.
+6. Sempre nelle impostazioni del calendario, copia l'**ID calendario** (sezione "Integra calendario").
+
+### 2. agriturismo.it – link di esportazione
+Area riservata → sotto la foto dell'annuncio **Calendario → Esporta** → copia il link. Va in `agriturismo_it_export_url`.
+
+### 3. Repository GitHub
+1. Crea un repository **pubblico** (necessario per GitHub Pages gratuito) e carica questi file. *Non caricare* `config.toml` né il `.json` delle credenziali.
+2. *Settings → Pages* → Source: **Deploy from a branch**, branch `main`, cartella **`/docs`**.
+3. *Settings → Secrets and variables → Actions → New repository secret*:
+   - `SYNC_CONFIG` → il contenuto completo del tuo `config.toml` (parti da `config.example.toml`)
+   - `GOOGLE_SERVICE_ACCOUNT_JSON` → il contenuto del file `.json` scaricato
+   - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` → opzionali, per il riepilogo
+4. *Actions → Sincronizza calendari → Run workflow* per il primo avvio.
+
+### 4. agriturismo.it – importazione del feed
+Dopo il primo avvio il feed è su
+`https://<tuo-utente>.github.io/<nome-repository>/<feed_file>`.
+Area riservata → **Calendario → Importa** → incolla quell'indirizzo.
+
+### 5. YesAlps
+
+YesAlps non importa feed iCal. Aggiorna le disponibilità in automatico solo con l'**Abbonamento Premium**,
+ricevendole da un gestionale tramite il protocollo **AlpineBits**. Il modulo `yesalps_alpinebits.py` fa
+proprio la parte del gestionale: questo script diventa il tuo "gestionale".
+
+**Attivazione automatica**
+1. Scrivi a YesAlps (info@yesalps.com) chiedendo un collegamento AlpineBits per un software proprio.
+   Per i software non in elenco YesAlps prevede una valutazione di fattibilità. Ti servono:
+   indirizzo del server, utente e password, HotelCode, codice di ogni tipologia di alloggio, versione del protocollo.
+2. Compila la sezione `[yesalps]` e i campi `yesalps_codice_categoria` (e `yesalps_codice_camera`, se usati) di ogni alloggio.
+   Utente e password vanno nei secret `YESALPS_USER` e `YESALPS_PASSWORD`.
+3. Verifica la connessione senza inviare dati:
+   ```bash
+   python3 sync_calendari.py --test-yesalps
+   ```
+   Il comando mostra cosa accetta il server: camere o tipologie, set completo o aggiornamenti parziali.
+4. Imposta `attivo = true`. Da quel momento, a ogni esecuzione, lo script:
+   - calcola le camere libere notte per notte per i prossimi `mesi_avanti` mesi;
+   - invia a YesAlps l'intero quadro delle disponibilità (CompleteSet), ma solo se è cambiato rispetto all'ultimo invio, e comunque una volta al giorno;
+   - se un calendario Google non si legge, **non invia** nulla, per non far risultare libero un alloggio occupato.
+
+**Finché il collegamento non è attivo** (`attivo = false`), ricevi su Telegram un messaggio come:
+```
+🔒 YesAlps – Camera 1: CHIUDI 20/12/2026 → 23/12/2026
+🔓 YesAlps – Camera 1: RIAPRI 05/01/2027 → 07/01/2027
+```
+Le date sono arrivo → partenza.
+
+---
+
+### 6. Il cruscotto (gratuito, su Streamlit Community Cloud)
+
+Prima di tutto puoi provarlo con dati finti, senza toccare Google:
+```bash
+CRUSCOTTO_DEMO=1 streamlit run cruscotto.py
+```
+
+Per usarlo davvero, anche dal telefono:
+1. Vai su <https://share.streamlit.io>, accedi con l'account GitHub e scegli **Create app**.
+2. Scegli il repository, il branch `main` e il file `cruscotto.py`.
+3. In **Advanced settings → Secrets** incolla:
+   ```toml
+   CRUSCOTTO_PASSWORD = "una-password-lunga-a-tua-scelta"
+   SYNC_CONFIG = """
+   ...il contenuto di config.toml...
+   """
+   GOOGLE_SERVICE_ACCOUNT_JSON = """
+   ...il contenuto del file .json dell'account di servizio...
+   """
+   # facoltativo, per sincronizzare subito dopo una conferma:
+   GITHUB_TOKEN_SYNC = "github_pat_..."
+   ```
+4. Salva l'indirizzo dell'app nei preferiti del telefono. Senza password non entra nessuno.
+
+L'app gratuita "si addormenta" dopo qualche giorno senza visite: al primo accesso basta un clic su
+"Wake up" e qualche secondo di attesa. La sincronizzazione su GitHub continua comunque.
+
+**Sincronizzazione immediata (facoltativa).** Senza token i portali si aggiornano entro 20 minuti.
+Con un token GitHub "fine-grained" limitato a questo repository (permesso *Actions: Read and write*)
+e `github_repo` compilato in `[cruscotto]`, il cruscotto lancia la sincronizzazione appena confermi.
+
+### 7. Prenotazioni da YesAlps nel cruscotto
+Se YesAlps conferma che il suo server permette di leggere le prenotazioni (AlpineBits *GuestRequests*),
+imposta `importa_prenotazioni = true` nella sezione `[yesalps]`. Le richieste arriveranno nel cruscotto
+"da confermare", con nome, contatti e note dell'ospite. L'alloggio viene scelto in base al codice della
+tipologia (`yesalps_codice_categoria`); se più alloggi hanno lo stesso codice, va nel primo libero.
+
+---
+
+## Prova in locale (facoltativa)
+```bash
+python3 -m pip install -r requirements.txt     # Python 3.11 o superiore
+cp config.example.toml config.toml              # e compilalo
+python3 sync_calendari.py --dry-run -v          # mostra cosa farebbe, senza modificare nulla
+streamlit run cruscotto.py                      # apre il cruscotto nel browser
+python3 -m unittest test_sync.py                # test offline
+```
+Consiglio: al primo collegamento con agriturismo.it lancia `--dry-run` e controlla che le prenotazioni "importate" siano davvero del portale.
+
+## Limiti da conoscere
+- **Ritardo agriturismo.it:** lo script gira ogni 20 minuti, ma agriturismo.it decide quando rileggere il feed (di solito ogni poche ore). Per le prenotazioni dell'ultimo minuto, blocca le date anche a mano. YesAlps invece riceve i dati direttamente, senza questo ritardo.
+- **AlpineBits non ancora provato sul server reale:** il modulo segue la specifica ufficiale ed è testato contro un server simulato. Il primo collegamento va verificato con `--test-yesalps` e con YesAlps.
+- **Inattività:** GitHub sospende i workflow pianificati dopo 60 giorni senza attività nel repository. Ti avvisa via email: si riattivano con un clic.
+- Se agriturismo.it non risponde, lo script salta solo l'importazione: il feed e YesAlps vengono aggiornati comunque. Se il portale restituisce un calendario vuoto, non cancella in blocco le prenotazioni importate.

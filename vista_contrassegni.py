@@ -1,0 +1,436 @@
+"""Sezione "Contrassegni" del cruscotto: registri alcol, bottiglie, contrassegni, semilavorato, prodotto finito."""
+from __future__ import annotations
+
+import copy
+import datetime as dt
+
+import pandas as pd
+import streamlit as st
+
+import contrassegni as c
+
+MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre",
+        "novembre", "dicembre"]
+
+
+@st.cache_resource
+def archivio() -> c.Archivio:
+    return c.Archivio()
+
+
+def salva(dati: dict, messaggio: str) -> None:
+    """Salva solo se l'alcol usato non supera mai quello disponibile; altrimenti mostra l'errore e non salva."""
+    nuovi = [e for e in c.errori_alcol(dati) if e not in set(c.errori_alcol(archivio().carica()))]
+    if nuovi:
+        st.error("**Non salvato.** L'alcol usato non può superare quello disponibile.\n\n"
+                 + "\n".join(f"- {e}" for e in nuovi))
+        return
+    archivio().salva(dati)
+    st.session_state["contr_avviso"] = messaggio
+    st.session_state["contr_versione"] = st.session_state.get("contr_versione", 0) + 1   # svuota i campi
+    st.rerun()
+
+
+def chiave(nome: str) -> str:
+    """Chiave dei campi: cambia dopo ogni salvataggio, così i moduli ripartono vuoti."""
+    return f"{nome}-{st.session_state.get('contr_versione', 0)}"
+
+
+def leggi_numeri(testo: str) -> list[float]:
+    return [float(x.strip().replace(",", ".")) for x in testo.replace(";", " ").split() if x.strip()]
+
+
+def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2) -> None:
+    def testo(x):
+        if x is None or (isinstance(x, float) and pd.isna(x)):
+            return "—"
+        return c.numero(x, decimali) if isinstance(x, (int, float)) else x
+
+    df = pd.DataFrame.from_dict({k: [testo(x) for x in v] for k, v in righe.items()}, orient="index",
+                                columns=colonne)
+    st.dataframe(df, use_container_width=True)
+
+
+# --------------------------------------------------------------------------- #
+# Periodo e controlli
+# --------------------------------------------------------------------------- #
+def scegli_periodo(dati: dict) -> tuple[dt.date | None, dt.date | None]:
+    modo = st.radio("Periodo", ["Tutto il registro", "Un mese", "Un anno", "Date a scelta"], horizontal=True,
+                    key="contr_periodo")
+    oggi = dt.date.today()
+    anni = sorted({int(m["data"][:4]) for m in dati["movimenti"]} | {oggi.year}, reverse=True)
+    if modo == "Un mese":
+        c1, c2 = st.columns(2)
+        anno = c1.selectbox("Anno", anni)
+        mese = c2.selectbox("Mese", range(1, 13), index=oggi.month - 1, format_func=lambda m: MESI[m - 1])
+        fine = (dt.date(anno + (mese == 12), mese % 12 + 1, 1) - dt.timedelta(days=1))
+        return dt.date(anno, mese, 1), fine
+    if modo == "Un anno":
+        anno = st.selectbox("Anno", anni)
+        return dt.date(anno, 1, 1), dt.date(anno, 12, 31)
+    if modo == "Date a scelta":
+        c1, c2 = st.columns(2)
+        return (c1.date_input("Dal", dt.date(oggi.year, 1, 1), format="DD/MM/YYYY"),
+                c2.date_input("Al", oggi, format="DD/MM/YYYY"))
+    return None, None
+
+
+def mostra_controlli(r: c.Riepilogo) -> None:
+    errori = [k for k in r.controlli if k.livello == "errore"]
+    avvisi = [k for k in r.controlli if k.livello == "avviso"]
+    if errori:
+        st.error("**I registri non quadrano.**\n\n" + "\n".join(f"- {k.messaggio}" for k in errori))
+    else:
+        st.success("✅ I registri quadrano: nessuna giacenza sotto zero.")
+    if avvisi:
+        st.warning("\n".join(f"- {k.messaggio}" for k in avvisi))
+
+
+# --------------------------------------------------------------------------- #
+# Schede
+# --------------------------------------------------------------------------- #
+def vista_registri(dati: dict, r: c.Riepilogo) -> None:
+    F = [c.etichetta_formato(f) for f in r.formati]
+    G = [c.etichetta_gradazione(g) for g in r.gradazioni]
+
+    st.subheader("Alcol (litri)")
+    righe = {"Rimanenza iniziale": [r.alcol["iniziale"], ""]}
+    for m in r.alcol["acquisti"]:
+        base = f"Acquisto {c.data_it(m['data'])}" + (f" · {m['documento']}" if m.get("documento") else "")
+        nome, n = base, 2
+        while nome in righe:            # due acquisti identici: le righe devono restare distinte
+            nome, n = f"{base} ({n})", n + 1
+        righe[nome] = [m["litri"], ""]
+    righe.update({"Totale acquisti": [r.alcol["totale_acquisti"], ""], "Totale": [r.alcol["totale"], ""],
+                  "Scaricato in lavorazione": [r.alcol["utilizzato"], ""],
+                  "Rimanenza finale": [r.alcol["finale"], "✅" if r.alcol["finale"] >= 0 else "❌"]})
+    tabella(righe, ["Litri", ""])
+
+    st.subheader("Bottiglie (pezzi)")
+    voci = [("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"), ("Ristoro/riutilizzo", "riutilizzo"),
+            ("Totale", "totale"), ("Scaricate", "scaricate"), ("Rimanenza finale", "finale")]
+    tabella({n: [r.bottiglie[f][k] for f in r.formati] for n, k in voci}, F, 0)
+
+    st.subheader("Contrassegni (pezzi)")
+    voci = [("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"), ("Totale", "totale"),
+            ("Utilizzati", "utilizzati"), ("Rimanenza finale", "finale")]
+    tabella({n: [r.contrassegni[k2][k] for k2 in r.contrassegni_chiavi] for n, k in voci},
+            [c.etichetta_contrassegno(k2) for k2 in r.contrassegni_chiavi], 0)
+
+    st.subheader("Prodotto semilavorato (processo produttivo, senza rimanenza)")
+    if r.lavorazioni:
+        righe = {f"{c.data_it(l['data'])} #{i + 1}": [l["alcol_litri"], l["alcolato_litri"], l["percentuale"],
+                                                       l["anidro"], l["note"]]
+                 for i, l in enumerate(r.lavorazioni)}
+        s = r.semilavorato
+        righe["Totale"] = [s["alcol_litri"], s["alcolato_litri"], s["percentuale_media"], s["anidro_alcolato"], ""]
+        tabella(righe, ["Alcol scaricato L", "Alcolato L", "% alcol", "Alcol puro L", "Note"])
+        st.caption(f"Alcol puro nell'alcolato: {c.numero(s['anidro_alcolato'])} L · nel prodotto finito del periodo: "
+                   f"{c.numero(s['anidro_prodotto'])} L (litri × gradazione). % media ponderata sui litri.")
+    else:
+        st.caption("Nessuna lavorazione nel periodo.")
+
+    st.subheader("Prodotto finito (litri)")
+    voci = [("Rimanenza iniziale", "iniziale"), ("Prodotto", "prodotto"), ("Totale", "totale"),
+            ("Scaricato", "scaricato"), ("Rimanenza finale", "finale")]
+    tabella({n: [r.prodotto[g][k] for g in r.gradazioni] for n, k in voci}, G)
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader("Scarico prodotto in bottiglie")
+        tabella({c.etichetta_gradazione(g): [r.scarico[g]["bottiglie"][f] for f in r.formati] for g in r.gradazioni},
+                F, 0)
+    with c2:
+        st.subheader("Scarico prodotto in litri")
+        tabella({c.etichetta_gradazione(g): [r.scarico[g]["litri"][f] for f in r.formati]
+                 + [r.scarico[g]["totale_litri"]] for g in r.gradazioni}, F + ["Totale scarico"])
+
+    nome = "registri-contrassegni" + (f"-{r.da:%Y%m%d}-{r.a:%Y%m%d}" if r.da and r.a else "") + ".xlsx"
+    st.download_button("⬇️ Scarica i registri in Excel", c.esporta_excel(dati, r), file_name=nome,
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+def vista_registra(dati: dict) -> None:
+    formati = [c.kf(f) for f in dati["formati"]]
+    gradazioni = [c.kg(g) for g in dati["gradazioni"]]
+    attuale = c.riepiloga(dati)       # giacenze di oggi, per i suggerimenti
+    tipo = st.radio("Cosa registri?", list(c.NOMI_TIPI), format_func=c.NOMI_TIPI.get, horizontal=True,
+                    key="contr_tipo")
+    data = st.date_input("Data", dt.date.today(), format="DD/MM/YYYY", key=chiave("data"))
+
+    if tipo == c.ACQUISTO_ALCOL:
+        c1, c2 = st.columns(2)
+        litri = c1.number_input("Litri di alcol", min_value=0.0, step=1.0, key=chiave("al_l"))
+        documento = c2.text_input("Fattura / documento", key=chiave("al_d"))
+        st.caption(f"Alcol in giacenza oggi: {c.numero(attuale.alcol['finale'])} L")
+        if st.button("Salva acquisto", type="primary", disabled=litri <= 0):
+            dati["movimenti"].append(c.nuovo_movimento(tipo, data, litri=litri, documento=documento.strip()))
+            salva(dati, f"Registrato acquisto di {c.numero(litri)} L di alcol.")
+
+    elif tipo == c.CARICO_BOTTIGLIE:
+        c1, c2, c3 = st.columns(3)
+        formato = c1.selectbox("Formato", formati, format_func=c.etichetta_formato, key=chiave("bo_f"))
+        quantita = c2.number_input("Bottiglie", min_value=0, step=1, key=chiave("bo_q"))
+        causale = c3.selectbox("Causale", [c.CAUSALE_ACQUISTO, c.CAUSALE_RIUTILIZZO], key=chiave("bo_c"))
+        documento = st.text_input("Fattura / documento", key=chiave("bo_d"))
+        if st.button("Salva carico", type="primary", disabled=quantita <= 0):
+            dati["movimenti"].append(c.nuovo_movimento(tipo, data, formato=float(formato), quantita=int(quantita),
+                                                       causale=causale, documento=documento.strip()))
+            salva(dati, f"Registrate {quantita} bottiglie {c.etichetta_formato(formato)} ({causale}).")
+
+    elif tipo == c.CARICO_CONTRASSEGNI:
+        c1, c2, c3 = st.columns(3)
+        formato = c1.selectbox("Formato", formati, format_func=c.etichetta_formato, key=chiave("co_f"))
+        gradazione = c2.selectbox("Gradazione", gradazioni, format_func=c.etichetta_gradazione, key=chiave("co_g"))
+        quantita = c3.number_input("Contrassegni", min_value=0, step=1, key=chiave("co_q"))
+        documento = st.text_input("Documento", key=chiave("co_d"))
+        if st.button("Salva acquisto", type="primary", disabled=quantita <= 0):
+            dati["movimenti"].append(c.nuovo_movimento(tipo, data, formato=float(formato),
+                                                       gradazione=float(gradazione), quantita=int(quantita),
+                                                       documento=documento.strip()))
+            salva(dati, f"Registrati {quantita} contrassegni {c.etichetta_formato(formato)} · "
+                        f"{c.etichetta_gradazione(gradazione)}.")
+
+    elif tipo == c.LAVORAZIONE:
+        disponibile = max(c.alcol_disponibile(dati, data), 0.0)
+        c1, c2, c3 = st.columns(3)
+        alcol = c1.number_input("Alcol scaricato (litri)", min_value=0.0, step=1.0, value=disponibile,
+                                key=chiave("la_a"), help="Proposto: tutto l'alcol disponibile alla data scelta.")
+        manca = st.checkbox("Non conosco ancora l'alcolato ottenuto (lo completo dopo da «Movimenti»)",
+                            key=chiave("la_m"))
+        alcolato = c2.number_input("Alcolato ottenuto (litri)", min_value=0.0, step=1.0, key=chiave("la_l"),
+                                   disabled=manca)
+        perc = c3.number_input("% alcol dell'alcolato", min_value=0.0, max_value=100.0, step=0.01, format="%.2f",
+                               key=chiave("la_p"), disabled=manca)
+        note = st.text_input("Note", key=chiave("la_n"))
+        st.caption(f"Alcol disponibile al {data:%d/%m/%Y}: {c.numero(disponibile)} L")
+        troppo = alcol > disponibile + c.TOLLERANZA
+        if troppo:
+            st.error(f"L'alcol usato ({c.numero(alcol)} L) supera quello disponibile al {data:%d/%m/%Y} "
+                     f"({c.numero(disponibile)} L). Registra prima l'acquisto mancante o correggi i litri.")
+        if not manca and alcolato and perc:
+            st.caption(f"Alcol puro nell'alcolato: {c.numero(alcolato * perc / 100)} L")
+        if st.button("Salva lavorazione", type="primary",
+                     disabled=troppo or alcol <= 0 or (not manca and (alcolato <= 0 or perc <= 0))):
+            dati["movimenti"].append(c.nuovo_movimento(
+                tipo, data, alcol_litri=alcol, alcolato_litri=None if manca else alcolato,
+                percentuale=None if manca else perc, note=note.strip()))
+            salva(dati, f"Registrata la lavorazione di {c.numero(alcol)} L di alcol.")
+
+    elif tipo == c.PRODUZIONE:
+        st.caption("Litri di prodotto finito ottenuti dall'alcolato, per gradazione.")
+        colonne = st.columns(len(gradazioni))
+        litri = {g: col.number_input(f"Litri al {c.etichetta_gradazione(g)}", min_value=0.0, step=1.0,
+                                     key=chiave(f"pr_{g}")) for g, col in zip(gradazioni, colonne)}
+        note = st.text_input("Note", key=chiave("pr_n"))
+        puro = sum(l * float(g) / 100 for g, l in litri.items())
+        if puro:
+            st.caption(f"Alcol puro nel prodotto: {c.numero(puro)} L")
+        if st.button("Salva produzione", type="primary", disabled=not any(litri.values())):
+            dati["movimenti"].append(c.nuovo_movimento(tipo, data, litri={g: l for g, l in litri.items() if l},
+                                                       note=note.strip()))
+            salva(dati, "Registrata la produzione: " + ", ".join(
+                f"{c.numero(l)} L al {c.etichetta_gradazione(g)}" for g, l in litri.items() if l) + ".")
+
+    elif tipo == c.SCARICO:
+        gradazione = st.selectbox("Gradazione", gradazioni, format_func=c.etichetta_gradazione, key=chiave("sc_g"))
+        colonne = st.columns(len(formati))
+        bottiglie = {f: col.number_input(f"Bottiglie {c.etichetta_formato(f)}", min_value=0, step=1,
+                                         key=chiave(f"sc_{f}")) for f, col in zip(formati, colonne)}
+        note = st.text_input("Note", key=chiave("sc_n"))
+        litri = sum(float(f) * n for f, n in bottiglie.items())
+        disp_prodotto = attuale.prodotto.get(gradazione, {}).get("finale", 0.0)
+        st.info(f"Scarico: **{c.numero(litri)} L** al {c.etichetta_gradazione(gradazione)} "
+                f"(prodotto finito disponibile: {c.numero(disp_prodotto)} L)")
+        problemi = []
+        if litri > disp_prodotto + c.TOLLERANZA:
+            problemi.append(f"prodotto finito: servono {c.numero(litri)} L, ce ne sono {c.numero(disp_prodotto)}")
+        for f, n in bottiglie.items():
+            if n > attuale.bottiglie.get(f, {}).get("finale", 0):
+                problemi.append(f"bottiglie {c.etichetta_formato(f)}: ne restano "
+                                f"{c.numero(attuale.bottiglie.get(f, {}).get('finale', 0), 0)}")
+            k = c.kc(f, gradazione)
+            if n > attuale.contrassegni.get(k, {}).get("finale", 0):
+                problemi.append(f"contrassegni {c.etichetta_contrassegno(k)}: ne restano "
+                                f"{c.numero(attuale.contrassegni.get(k, {}).get('finale', 0), 0)}")
+        if problemi:
+            st.warning("Con questo scarico i registri non quadrerebbero:\n" + "\n".join(f"- {p}" for p in problemi))
+        forza = bool(problemi) and st.checkbox("Registra lo stesso (sistemerò i carichi mancanti)",
+                                               key=chiave("sc_forza"))
+        if st.button("Salva scarico", type="primary", disabled=litri <= 0 or (bool(problemi) and not forza)):
+            dati["movimenti"].append(c.nuovo_movimento(tipo, data, gradazione=float(gradazione),
+                                                       bottiglie={f: int(n) for f, n in bottiglie.items() if n},
+                                                       note=note.strip()))
+            salva(dati, f"Registrato lo scarico di {c.numero(litri)} L al {c.etichetta_gradazione(gradazione)}.")
+
+
+def vista_movimenti(dati: dict) -> None:
+    movimenti = list(reversed(c.ordina(dati["movimenti"])))
+    if not movimenti:
+        st.info("Nessun movimento registrato.")
+        return
+    tipi = st.multiselect("Tipo", list(c.NOMI_TIPI), format_func=c.NOMI_TIPI.get, key="contr_filtro",
+                          placeholder="Tutti i tipi")
+    scelti = [m for m in movimenti if not tipi or m["tipo"] in tipi]
+    st.dataframe(pd.DataFrame([{"Data": c.data_it(m["data"]), "Tipo": c.NOMI_TIPI[m["tipo"]],
+                                "Descrizione": c.descrivi(m), "Note": m.get("note", ""), "Rif.": m["id"][:4]}
+                               for m in scelti]), hide_index=True, use_container_width=True)
+    if not scelti:
+        return
+    st.divider()
+    etichette = {m["id"]: f"{c.data_it(m['data'])} · {c.NOMI_TIPI[m['tipo']]} · {c.descrivi(m)} (#{m['id'][:4]})"
+                 for m in scelti}
+    da_completare = [m["id"] for m in scelti if m["tipo"] == c.LAVORAZIONE and m.get("alcolato_litri") is None]
+    scelta = st.selectbox("Seleziona un movimento da modificare o eliminare", list(etichette),
+                          format_func=etichette.get, index=scelti.index(next(
+                              m for m in scelti if m["id"] == da_completare[0])) if da_completare else 0)
+    m = next(x for x in dati["movimenti"] if x["id"] == scelta)
+
+    if m["tipo"] == c.LAVORAZIONE:
+        st.markdown("**Completa o correggi la lavorazione**")
+        c1, c2, c3 = st.columns(3)
+        alcol = c1.number_input("Alcol scaricato (litri)", min_value=0.0, step=1.0, value=float(m["alcol_litri"]),
+                                key=f"ed_a{scelta}")
+        alcolato = c2.number_input("Alcolato ottenuto (litri)", min_value=0.0, step=1.0,
+                                   value=float(m.get("alcolato_litri") or 0), key=f"ed_l{scelta}")
+        perc = c3.number_input("% alcol", min_value=0.0, max_value=100.0, step=0.01, format="%.2f",
+                               value=float(m.get("percentuale") or 0), key=f"ed_p{scelta}")
+        senza = dict(dati, movimenti=[x for x in dati["movimenti"] if x["id"] != scelta])
+        disponibile = c.alcol_disponibile(senza, dt.date.fromisoformat(m["data"]))
+        st.caption(f"Alcol disponibile al {c.data_it(m['data'])}: {c.numero(disponibile)} L")
+        if st.button("Salva modifiche", type="primary", disabled=alcol <= 0 or alcolato <= 0 or perc <= 0):
+            m.update(alcol_litri=alcol, alcolato_litri=alcolato, percentuale=perc)
+            salva(dati, "Lavorazione aggiornata.")
+    else:
+        st.caption("Per correggere questo movimento eliminalo e registralo di nuovo.")
+
+    if st.button("🗑️ Elimina movimento", key=f"del{scelta}"):
+        st.session_state["contr_elimina"] = scelta
+    if st.session_state.get("contr_elimina") == scelta:
+        st.warning(f"Eliminare «{etichette[scelta]}»? Non si può annullare.")
+        if st.button("Sì, elimina", type="primary", key=f"delok{scelta}"):
+            dati["movimenti"] = [x for x in dati["movimenti"] if x["id"] != scelta]
+            st.session_state.pop("contr_elimina", None)
+            salva(dati, "Movimento eliminato.")
+
+
+def vista_percentuale(dati: dict) -> None:
+    andamento = c.andamento_percentuale(dati)
+    if not andamento:
+        st.info("Nessuna lavorazione con la % di alcol registrata.")
+        return
+    df = pd.DataFrame(andamento)
+    df["data"] = pd.to_datetime(df["data"])
+    media = (sum(a["percentuale"] * a["alcolato_litri"] for a in andamento)
+             / sum(a["alcolato_litri"] for a in andamento))
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Ultima lavorazione", f"{c.numero(andamento[-1]['percentuale'])}%",
+              delta=(f"{c.numero(andamento[-1]['percentuale'] - andamento[-2]['percentuale'])} punti"
+                     if len(andamento) > 1 else None))
+    c2.metric("Media ponderata", f"{c.numero(media)}%")
+    c3.metric("Lavorazioni", len(andamento))
+    import altair as alt
+    grafico = alt.Chart(df).mark_line(point=alt.OverlayMarkDef(size=80)).encode(
+        x=alt.X("data:T", title="Data lavorazione", axis=alt.Axis(format="%d/%m/%Y")),
+        y=alt.Y("percentuale:Q", title="% alcol dell'alcolato", scale=alt.Scale(zero=False, padding=20),
+                  axis=alt.Axis(format=".2f")),
+        tooltip=[alt.Tooltip("data:T", title="Data", format="%d/%m/%Y"),
+                 alt.Tooltip("percentuale:Q", title="% alcol", format=".2f"),
+                 alt.Tooltip("alcolato_litri:Q", title="Alcolato L")])
+    st.altair_chart(grafico, use_container_width=True)
+    st.dataframe(pd.DataFrame([{"Data": c.data_it(a["data"]), "Alcol L": c.numero(a["alcol_litri"]),
+                                "Alcolato L": c.numero(a["alcolato_litri"]), "% alcol": c.numero(a["percentuale"])}
+                               for a in reversed(andamento)]), hide_index=True, use_container_width=True)
+
+
+def vista_impostazioni(dati: dict) -> None:
+    ini = dati["iniziali"]
+    st.caption("Rimanenze da cui partono i registri. Gli acquisti, le lavorazioni e gli scarichi successivi si "
+               "registrano come movimenti.")
+    with st.form("contr_impostazioni"):
+        c1, c2 = st.columns(2)
+        formati_txt = c1.text_input("Formati bottiglie (litri, separati da ;)",
+                                    "; ".join(c.numero(f, 3) for f in dati["formati"]))
+        grad_txt = c2.text_input("Gradazioni del prodotto finito (%, separate da ;)",
+                                 "; ".join(c.numero(g) for g in dati["gradazioni"]))
+        formati = [c.kf(f) for f in dati["formati"]]
+        gradazioni = [c.kg(g) for g in dati["gradazioni"]]
+
+        def data_iniziale(nome, gruppo):
+            valore = dt.date.fromisoformat(ini[gruppo]["data"]) if ini[gruppo].get("data") else None
+            return st.date_input(f"Data rimanenza {nome}", valore, format="DD/MM/YYYY", key=f"ini_d_{gruppo}")
+
+        st.markdown("**Alcol**")
+        c1, c2 = st.columns(2)
+        with c1:
+            d_alcol = data_iniziale("alcol", "alcol")
+        alcol = c2.number_input("Litri", min_value=0.0, step=1.0, value=float(ini["alcol"].get("litri") or 0))
+
+        st.markdown("**Bottiglie**")
+        d_bott = data_iniziale("bottiglie", "bottiglie")
+        colonne = st.columns(len(formati))
+        bott = {f: col.number_input(c.etichetta_formato(f), min_value=0, step=1,
+                                    value=int(ini["bottiglie"]["quantita"].get(f, 0)), key=f"ini_b{f}")
+                for f, col in zip(formati, colonne)}
+
+        st.markdown("**Contrassegni**")
+        d_contr = data_iniziale("contrassegni", "contrassegni")
+        contr = {}
+        for g in gradazioni:
+            colonne = st.columns(len(formati))
+            for f, col in zip(formati, colonne):
+                k = c.kc(f, g)
+                contr[k] = col.number_input(c.etichetta_contrassegno(k), min_value=0, step=1,
+                                            value=int(ini["contrassegni"]["quantita"].get(k, 0)), key=f"ini_c{k}")
+
+        st.markdown("**Prodotto finito**")
+        d_prod = data_iniziale("prodotto finito", "prodotto")
+        colonne = st.columns(len(gradazioni))
+        prod = {g: col.number_input(f"Litri al {c.etichetta_gradazione(g)}", min_value=0.0, step=1.0,
+                                    value=float(ini["prodotto"]["litri"].get(g, 0)), key=f"ini_p{g}")
+                for g, col in zip(gradazioni, colonne)}
+
+        if st.form_submit_button("Salva", type="primary"):
+            try:
+                nuovi_formati, nuove_grad = leggi_numeri(formati_txt), leggi_numeri(grad_txt)
+            except ValueError:
+                st.error("Formati e gradazioni: scrivi solo numeri separati da ; (es. 0,03; 0,5; 1).")
+                return
+            if not nuovi_formati or not nuove_grad:
+                st.error("Serve almeno un formato e una gradazione.")
+                return
+            dati["formati"], dati["gradazioni"] = sorted(nuovi_formati), sorted(nuove_grad)
+            iso = lambda d: d.isoformat() if d else None  # noqa: E731
+            dati["iniziali"] = {
+                "alcol": {"data": iso(d_alcol), "litri": alcol},
+                "bottiglie": {"data": iso(d_bott), "quantita": {f: n for f, n in bott.items() if n}},
+                "contrassegni": {"data": iso(d_contr), "quantita": {k: n for k, n in contr.items() if n}},
+                "prodotto": {"data": iso(d_prod), "litri": {g: l for g, l in prod.items() if l}},
+            }
+            salva(dati, "Rimanenze iniziali e impostazioni salvate.")
+    st.caption(f"I dati sono salvati in `{archivio().percorso}`.")
+
+
+# --------------------------------------------------------------------------- #
+def mostra() -> None:
+    st.title("🏷️ Contrassegni")
+    dati = archivio().carica()
+    if messaggio := st.session_state.pop("contr_avviso", None):
+        st.success(messaggio)
+
+    schede = st.tabs(["📊 Registri", "➕ Registra", "📜 Movimenti", "📈 % alcolato",
+                      "⚙️ Rimanenze iniziali"])
+    with schede[0]:
+        da, a = scegli_periodo(dati)
+        r = c.riepiloga(dati, da, a)
+        mostra_controlli(r)
+        vista_registri(dati, r)
+    # Ogni scheda lavora su una copia: una modifica rifiutata non deve comparire nelle altre schede.
+    with schede[1]:
+        vista_registra(copy.deepcopy(dati))
+    with schede[2]:
+        vista_movimenti(copy.deepcopy(dati))
+    with schede[3]:
+        vista_percentuale(dati)
+    with schede[4]:
+        vista_impostazioni(copy.deepcopy(dati))

@@ -1,0 +1,545 @@
+"""
+Registri per l'ottenimento dei contrassegni – Alpes d'OC
+========================================================
+
+Logica (senza interfaccia) dei sei registri collegati tra loro:
+
+  ALCOL               rimanenza iniziale + acquisti − alcol scaricato nelle lavorazioni = rimanenza
+  BOTTIGLIE           per formato: rimanenza + acquisti + ristoro/riutilizzo − bottiglie scaricate = rimanenza
+  CONTRASSEGNI        per formato e gradazione: rimanenza + acquisti − bottiglie scaricate = rimanenza
+  SEMILAVORATO        per lavorazione: alcol scaricato → litri di alcolato ottenuti e loro % di alcol
+                      (processo produttivo, nessuna rimanenza; la % si tiene sotto controllo nel tempo)
+  PRODOTTO FINITO     per gradazione: rimanenza + litri prodotti − litri scaricati = rimanenza
+  SCARICO             bottiglie scaricate per gradazione e formato; i litri = bottiglie × capacità
+
+Ogni dato entra come "movimento" con una data: il riepilogo di un periodo si ricava sempre da lì,
+quindi i registri quadrano per costruzione e i controlli segnalano solo giacenze che andrebbero sotto zero
+o dati mancanti.
+
+I dati stanno in un file JSON (predefinito dati/contrassegni.json, oppure la variabile CONTRASSEGNI_FILE).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import io
+import json
+import os
+import tempfile
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+FORMATI_PREDEFINITI = [0.03, 0.5, 1.0]      # capacità delle bottiglie in litri
+GRADAZIONI_PREDEFINITE = [23.0, 36.0]       # % vol del prodotto finito
+TOLLERANZA = 1e-6
+
+ACQUISTO_ALCOL = "acquisto_alcol"
+CARICO_BOTTIGLIE = "carico_bottiglie"
+CARICO_CONTRASSEGNI = "carico_contrassegni"
+LAVORAZIONE = "lavorazione"
+PRODUZIONE = "produzione"
+SCARICO = "scarico"
+
+NOMI_TIPI = {
+    ACQUISTO_ALCOL: "Acquisto alcol",
+    CARICO_BOTTIGLIE: "Carico bottiglie",
+    CARICO_CONTRASSEGNI: "Acquisto contrassegni",
+    LAVORAZIONE: "Lavorazione (alcolato)",
+    PRODUZIONE: "Produzione prodotto finito",
+    SCARICO: "Scarico prodotto in bottiglie",
+}
+# Nello stesso giorno prima i carichi, poi le lavorazioni, poi la produzione, infine gli scarichi.
+ORDINE_TIPI = {ACQUISTO_ALCOL: 0, CARICO_BOTTIGLIE: 0, CARICO_CONTRASSEGNI: 0, LAVORAZIONE: 1, PRODUZIONE: 2,
+               SCARICO: 3}
+CAUSALE_ACQUISTO = "acquisto"
+CAUSALE_RIUTILIZZO = "ristoro/riutilizzo"
+
+
+# --------------------------------------------------------------------------- #
+# Chiavi ed etichette
+# --------------------------------------------------------------------------- #
+def kf(formato) -> str:
+    """Chiave di un formato di bottiglia (litri): 0.03 → "0.03", 1.0 → "1"."""
+    return f"{float(formato):g}"
+
+
+def kg(gradazione) -> str:
+    """Chiave di una gradazione (% vol): 23.0 → "23"."""
+    return f"{float(gradazione):g}"
+
+
+def kc(formato, gradazione) -> str:
+    """Chiave di un contrassegno: formato|gradazione."""
+    return f"{kf(formato)}|{kg(gradazione)}"
+
+
+def numero(x: float, decimali: int = 2) -> str:
+    """Numero all'italiana senza zeri inutili: 1210.0 → "1.210", 51.22 → "51,22"."""
+    testo = f"{x:,.{decimali}f}".replace(",", "§").replace(".", ",").replace("§", ".")
+    if "," in testo:
+        testo = testo.rstrip("0").rstrip(",")
+    return "0" if testo in ("-0", "") else testo
+
+
+def etichetta_formato(formato) -> str:
+    return f"L {numero(float(formato), 3)}"
+
+
+def etichetta_gradazione(gradazione) -> str:
+    return f"{numero(float(gradazione))}%"
+
+
+def etichetta_contrassegno(chiave: str) -> str:
+    f, g = chiave.split("|")
+    return f"{etichetta_formato(f)} · {etichetta_gradazione(g)}"
+
+
+def data_it(iso: str | None) -> str:
+    return dt.date.fromisoformat(iso).strftime("%d/%m/%Y") if iso else ""
+
+
+# --------------------------------------------------------------------------- #
+# Archivio
+# --------------------------------------------------------------------------- #
+def dati_vuoti() -> dict:
+    return {
+        "versione": 1,
+        "formati": list(FORMATI_PREDEFINITI),
+        "gradazioni": list(GRADAZIONI_PREDEFINITE),
+        "iniziali": {
+            "alcol": {"data": None, "litri": 0.0},
+            "bottiglie": {"data": None, "quantita": {}},
+            "contrassegni": {"data": None, "quantita": {}},
+            "prodotto": {"data": None, "litri": {}},
+        },
+        "movimenti": [],
+    }
+
+
+class Archivio:
+    """Legge e scrive i registri su un file JSON (scrittura atomica)."""
+
+    def __init__(self, percorso: str | Path | None = None):
+        self.percorso = Path(percorso or os.environ.get("CONTRASSEGNI_FILE", "dati/contrassegni.json"))
+
+    def carica(self) -> dict:
+        if not self.percorso.exists():
+            return dati_vuoti()
+        dati = json.loads(self.percorso.read_text(encoding="utf-8"))
+        base = dati_vuoti()
+        for chiave, valore in base.items():
+            dati.setdefault(chiave, valore)
+        for chiave, valore in base["iniziali"].items():
+            dati["iniziali"].setdefault(chiave, valore)
+        return dati
+
+    def salva(self, dati: dict) -> None:
+        self.percorso.parent.mkdir(parents=True, exist_ok=True)
+        fd, provvisorio = tempfile.mkstemp(dir=self.percorso.parent, suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(dati, f, ensure_ascii=False, indent=2)
+        os.replace(provvisorio, self.percorso)
+
+
+def nuovo_movimento(tipo: str, data: dt.date, **campi) -> dict:
+    if tipo not in NOMI_TIPI:
+        raise ValueError(f"Tipo di movimento sconosciuto: {tipo}")
+    return {"id": uuid.uuid4().hex[:10], "tipo": tipo, "data": data.isoformat(), **campi}
+
+
+def ordina(movimenti: list[dict]) -> list[dict]:
+    return sorted(movimenti, key=lambda m: (m["data"], ORDINE_TIPI[m["tipo"]]))
+
+
+def litri_scarico(mov: dict) -> dict[str, float]:
+    """Litri per formato di uno scarico: bottiglie × capacità."""
+    return {f: round(float(f) * float(n), 6) for f, n in mov.get("bottiglie", {}).items()}
+
+
+def descrivi(mov: dict) -> str:
+    """Riassunto leggibile di un movimento, per l'elenco."""
+    t = mov["tipo"]
+    doc = f" – {mov['documento']}" if mov.get("documento") else ""
+    if t == ACQUISTO_ALCOL:
+        return f"{numero(mov['litri'])} L di alcol{doc}"
+    if t == CARICO_BOTTIGLIE:
+        return f"{numero(mov['quantita'], 0)} bottiglie {etichetta_formato(mov['formato'])} ({mov['causale']}){doc}"
+    if t == CARICO_CONTRASSEGNI:
+        return (f"{numero(mov['quantita'], 0)} contrassegni {etichetta_formato(mov['formato'])} · "
+                f"{etichetta_gradazione(mov['gradazione'])}{doc}")
+    if t == LAVORAZIONE:
+        if mov.get("alcolato_litri") is None:
+            return f"{numero(mov['alcol_litri'])} L di alcol → alcolato non ancora indicato"
+        perc = f" al {numero(mov['percentuale'])}%" if mov.get("percentuale") is not None else ""
+        return f"{numero(mov['alcol_litri'])} L di alcol → {numero(mov['alcolato_litri'])} L di alcolato{perc}"
+    if t == PRODUZIONE:
+        return " + ".join(f"{numero(l)} L al {etichetta_gradazione(g)}" for g, l in mov["litri"].items() if l)
+    if t == SCARICO:
+        parti = [f"{numero(n, 0)} × {etichetta_formato(f)}" for f, n in mov["bottiglie"].items() if n]
+        return (f"{etichetta_gradazione(mov['gradazione'])}: " + ", ".join(parti) +
+                f" = {numero(sum(litri_scarico(mov).values()))} L")
+    return ""
+
+
+# --------------------------------------------------------------------------- #
+# Calcolo
+# --------------------------------------------------------------------------- #
+@dataclass
+class Controllo:
+    livello: str        # "errore" | "avviso"
+    messaggio: str
+    registro: str = ""  # "alcol", "bottiglie", "contrassegni", "prodotto" (solo per le giacenze sotto zero)
+
+
+@dataclass
+class Riepilogo:
+    da: dt.date | None
+    a: dt.date | None
+    formati: list[str]
+    gradazioni: list[str]
+    contrassegni_chiavi: list[str]
+    alcol: dict
+    bottiglie: dict[str, dict]
+    contrassegni: dict[str, dict]
+    lavorazioni: list[dict]
+    semilavorato: dict
+    prodotto: dict[str, dict]
+    scarico: dict[str, dict]
+    controlli: list[Controllo] = field(default_factory=list)
+
+    @property
+    def quadra(self) -> bool:
+        return not any(c.livello == "errore" for c in self.controlli)
+
+
+class _Giacenze:
+    """Giacenze correnti, aggiornate movimento per movimento."""
+
+    def __init__(self, dati: dict):
+        ini = dati["iniziali"]
+        self.alcol = float(ini["alcol"].get("litri") or 0)
+        self.bottiglie = {k: float(v) for k, v in ini["bottiglie"].get("quantita", {}).items()}
+        self.contrassegni = {k: float(v) for k, v in ini["contrassegni"].get("quantita", {}).items()}
+        self.prodotto = {k: float(v) for k, v in ini["prodotto"].get("litri", {}).items()}
+
+    def copia(self) -> dict:
+        return {"alcol": self.alcol, "bottiglie": dict(self.bottiglie), "contrassegni": dict(self.contrassegni),
+                "prodotto": dict(self.prodotto)}
+
+    def applica(self, m: dict) -> list[tuple[str, str, float]]:
+        """Applica un movimento; restituisce le giacenze toccate (registro, chiave, nuovo valore)."""
+        toccate = []
+
+        def somma(registro: str, chiave: str | None, delta: float):
+            if chiave is None:
+                self.alcol = round(self.alcol + delta, 6)
+                toccate.append((registro, "", self.alcol))
+            else:
+                diz = getattr(self, registro)
+                diz[chiave] = round(diz.get(chiave, 0.0) + delta, 6)
+                toccate.append((registro, chiave, diz[chiave]))
+
+        t = m["tipo"]
+        if t == ACQUISTO_ALCOL:
+            somma("alcol", None, float(m["litri"]))
+        elif t == LAVORAZIONE:
+            somma("alcol", None, -float(m["alcol_litri"]))
+        elif t == CARICO_BOTTIGLIE:
+            somma("bottiglie", kf(m["formato"]), float(m["quantita"]))
+        elif t == CARICO_CONTRASSEGNI:
+            somma("contrassegni", kc(m["formato"], m["gradazione"]), float(m["quantita"]))
+        elif t == PRODUZIONE:
+            for g, litri in m["litri"].items():
+                if litri:
+                    somma("prodotto", kg(g), float(litri))
+        elif t == SCARICO:
+            g = kg(m["gradazione"])
+            for f, n in m["bottiglie"].items():
+                if n:
+                    somma("bottiglie", kf(f), -float(n))
+                    somma("contrassegni", kc(f, g), -float(n))
+            totale = sum(litri_scarico(m).values())
+            if totale:
+                somma("prodotto", g, -totale)
+        return toccate
+
+
+def _nel_periodo(m: dict, da: dt.date | None, a: dt.date | None) -> bool:
+    d = dt.date.fromisoformat(m["data"])
+    return (da is None or d >= da) and (a is None or d <= a)
+
+
+def riepiloga(dati: dict, da: dt.date | None = None, a: dt.date | None = None) -> Riepilogo:
+    """Registri del periodo [da, a] (estremi inclusi; None = senza limite) con i controlli di quadratura."""
+    movimenti = ordina([m for m in dati["movimenti"] if a is None or dt.date.fromisoformat(m["data"]) <= a])
+
+    # Formati, gradazioni e contrassegni: quelli impostati più quelli comparsi nei dati.
+    formati = [kf(f) for f in dati.get("formati", FORMATI_PREDEFINITI)]
+    gradazioni = [kg(g) for g in dati.get("gradazioni", GRADAZIONI_PREDEFINITE)]
+    ini = dati["iniziali"]
+    for chiave in ini["bottiglie"].get("quantita", {}):
+        formati.append(kf(chiave))
+    for chiave in ini["prodotto"].get("litri", {}):
+        gradazioni.append(kg(chiave))
+    for chiave in ini["contrassegni"].get("quantita", {}):
+        f, g = chiave.split("|")
+        formati.append(kf(f))
+        gradazioni.append(kg(g))
+    for m in movimenti:
+        if "formato" in m:
+            formati.append(kf(m["formato"]))
+        if "gradazione" in m:
+            gradazioni.append(kg(m["gradazione"]))
+        formati += [kf(f) for f in m.get("bottiglie", {})]
+        if m["tipo"] == PRODUZIONE:
+            gradazioni += [kg(g) for g in m["litri"]]
+    formati = sorted(set(formati), key=float)
+    gradazioni = sorted(set(gradazioni), key=float)
+    chiavi_c = [kc(f, g) for f in formati for g in gradazioni]
+
+    giacenze = _Giacenze(dati)
+    controlli: list[Controllo] = []
+    gia_segnalate: set[tuple[str, str]] = set()
+    iniziali_periodo = None
+
+    alcol = {"acquisti": [], "totale_acquisti": 0.0, "utilizzato": 0.0}
+    bottiglie = {f: {"acquisti": 0.0, "riutilizzo": 0.0, "scaricate": 0.0} for f in formati}
+    contr = {c: {"acquisti": 0.0, "utilizzati": 0.0} for c in chiavi_c}
+    prodotto = {g: {"prodotto": 0.0, "scaricato": 0.0} for g in gradazioni}
+    scarico = {g: {"bottiglie": {f: 0.0 for f in formati}, "litri": {f: 0.0 for f in formati}, "totale_litri": 0.0}
+               for g in gradazioni}
+    lavorazioni: list[dict] = []
+    produzioni_anidro = 0.0
+
+    for m in movimenti:
+        if iniziali_periodo is None and _nel_periodo(m, da, a):
+            iniziali_periodo = giacenze.copia()
+        nel = _nel_periodo(m, da, a)
+        for registro, chiave, valore in giacenze.applica(m):
+            if valore < -TOLLERANZA and (registro, chiave) not in gia_segnalate:
+                gia_segnalate.add((registro, chiave))
+                controlli.append(Controllo("errore", _messaggio_negativo(registro, chiave, valore, m), registro))
+        if not nel:
+            continue
+        t = m["tipo"]
+        if t == ACQUISTO_ALCOL:
+            alcol["acquisti"].append(m)
+            alcol["totale_acquisti"] += float(m["litri"])
+        elif t == LAVORAZIONE:
+            alcol["utilizzato"] += float(m["alcol_litri"])
+            alcolato = m.get("alcolato_litri")
+            perc = m.get("percentuale")
+            lavorazioni.append({
+                "data": m["data"], "alcol_litri": float(m["alcol_litri"]),
+                "alcolato_litri": None if alcolato is None else float(alcolato),
+                "percentuale": None if perc is None else float(perc),
+                "anidro": None if alcolato is None or perc is None else float(alcolato) * float(perc) / 100,
+                "note": m.get("note", ""),
+            })
+            if alcolato is None or perc is None:
+                controlli.append(Controllo("avviso", f"Lavorazione del {data_it(m['data'])} "
+                                           f"({numero(m['alcol_litri'])} L di alcol): manca "
+                                           f"{'l’alcolato ottenuto' if alcolato is None else 'la % di alcol'}."))
+        elif t == CARICO_BOTTIGLIE:
+            voce = "riutilizzo" if m.get("causale") == CAUSALE_RIUTILIZZO else "acquisti"
+            bottiglie[kf(m["formato"])][voce] += float(m["quantita"])
+        elif t == CARICO_CONTRASSEGNI:
+            contr[kc(m["formato"], m["gradazione"])]["acquisti"] += float(m["quantita"])
+        elif t == PRODUZIONE:
+            for g, litri in m["litri"].items():
+                prodotto[kg(g)]["prodotto"] += float(litri or 0)
+                produzioni_anidro += float(litri or 0) * float(g) / 100
+        elif t == SCARICO:
+            g = kg(m["gradazione"])
+            litri = litri_scarico(m)
+            for f, n in m["bottiglie"].items():
+                f = kf(f)
+                bottiglie[f]["scaricate"] += float(n)
+                contr[kc(f, g)]["utilizzati"] += float(n)
+                scarico[g]["bottiglie"][f] += float(n)
+                scarico[g]["litri"][f] += litri[f]
+            scarico[g]["totale_litri"] += sum(litri.values())
+            prodotto[g]["scaricato"] += sum(litri.values())
+
+    if iniziali_periodo is None:          # nessun movimento nel periodo
+        iniziali_periodo = giacenze.copia()
+    finali = giacenze.copia()
+
+    alcol["iniziale"] = iniziali_periodo["alcol"]
+    alcol["finale"] = finali["alcol"]
+    alcol["totale"] = alcol["iniziale"] + alcol["totale_acquisti"]
+    for f, r in bottiglie.items():
+        r["iniziale"] = iniziali_periodo["bottiglie"].get(f, 0.0)
+        r["totale"] = r["iniziale"] + r["acquisti"] + r["riutilizzo"]
+        r["finale"] = finali["bottiglie"].get(f, 0.0)
+    for c, r in contr.items():
+        r["iniziale"] = iniziali_periodo["contrassegni"].get(c, 0.0)
+        r["totale"] = r["iniziale"] + r["acquisti"]
+        r["finale"] = finali["contrassegni"].get(c, 0.0)
+    for g, r in prodotto.items():
+        r["iniziale"] = iniziali_periodo["prodotto"].get(g, 0.0)
+        r["totale"] = r["iniziale"] + r["prodotto"]
+        r["finale"] = finali["prodotto"].get(g, 0.0)
+
+    complete = [l for l in lavorazioni if l["anidro"] is not None]
+    semilavorato = {
+        "alcol_litri": sum(l["alcol_litri"] for l in lavorazioni),
+        "alcolato_litri": sum(l["alcolato_litri"] for l in complete),
+        "anidro_alcolato": sum(l["anidro"] for l in complete),
+        "anidro_prodotto": produzioni_anidro,
+        "percentuale_media": (sum(l["anidro"] for l in complete) / sum(l["alcolato_litri"] for l in complete) * 100
+                              if complete and sum(l["alcolato_litri"] for l in complete) else None),
+    }
+    if semilavorato["anidro_prodotto"] > semilavorato["anidro_alcolato"] + 0.01 and not any(
+            l["anidro"] is None for l in lavorazioni):
+        controlli.append(Controllo(
+            "avviso", f"Nel periodo il prodotto finito contiene {numero(produzioni_anidro)} L di alcol puro, più dei "
+                      f"{numero(semilavorato['anidro_alcolato'])} L presenti nell'alcolato ottenuto: controlla litri "
+                      f"e % dell'alcolato o del prodotto."))
+
+    return Riepilogo(da=da, a=a, formati=formati, gradazioni=gradazioni, contrassegni_chiavi=chiavi_c, alcol=alcol,
+                     bottiglie=bottiglie, contrassegni=contr, lavorazioni=lavorazioni, semilavorato=semilavorato,
+                     prodotto=prodotto, scarico=scarico, controlli=controlli)
+
+
+def _messaggio_negativo(registro: str, chiave: str, valore: float, m: dict) -> str:
+    quando = f"il {data_it(m['data'])} ({NOMI_TIPI[m['tipo']].lower()})"
+    manca = numero(-valore)
+    if registro == "alcol":
+        return (f"Alcol: {quando} l'alcol usato supera quello disponibile di {manca} L. "
+                f"Non è possibile: manca un acquisto oppure i litri della lavorazione sono sbagliati.")
+    if registro == "bottiglie":
+        return (f"Bottiglie {etichetta_formato(chiave)}: {quando} la giacenza va a {numero(valore, 0)}. "
+                f"Mancano {numero(-valore, 0)} bottiglie: manca un carico?")
+    if registro == "contrassegni":
+        return (f"Contrassegni {etichetta_contrassegno(chiave)}: {quando} la giacenza va a {numero(valore, 0)}. "
+                f"Mancano {numero(-valore, 0)} contrassegni.")
+    return (f"Prodotto finito al {etichetta_gradazione(chiave)}: {quando} la giacenza va a {numero(valore)} L. "
+            f"Mancano {manca} L: manca una produzione?")
+
+
+def errori_alcol(dati: dict) -> list[str]:
+    """Giacenze di alcol che andrebbero sotto zero: l'alcol usato non può mai superare quello disponibile."""
+    return [k.messaggio for k in riepiloga(dati).controlli if k.livello == "errore" and k.registro == "alcol"]
+
+
+def alcol_disponibile(dati: dict, data: dt.date) -> float:
+    """Alcol in giacenza a fine giornata della data indicata (prima di nuovi movimenti)."""
+    return riepiloga(dati, a=data).alcol["finale"]
+
+
+def andamento_percentuale(dati: dict) -> list[dict]:
+    """Tutte le lavorazioni con la % di alcol dell'alcolato, in ordine di data (per il monitoraggio interno)."""
+    return [{"data": m["data"], "percentuale": float(m["percentuale"]), "alcolato_litri": m.get("alcolato_litri"),
+             "alcol_litri": m["alcol_litri"]}
+            for m in ordina(dati["movimenti"]) if m["tipo"] == LAVORAZIONE and m.get("percentuale") is not None]
+
+
+# --------------------------------------------------------------------------- #
+# Esportazione in Excel (stesso ordine dei registri)
+# --------------------------------------------------------------------------- #
+def esporta_excel(dati: dict, r: Riepilogo) -> bytes:
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Registri"
+    grassetto = Font(bold=True)
+    titolo_sez = Font(bold=True, size=13)
+    sfondo = PatternFill("solid", fgColor="DDEBF7")
+    riga = 1
+
+    def scrivi(valori, font=None, fill=None):
+        nonlocal riga
+        for col, v in enumerate(valori, start=1):
+            cella = ws.cell(row=riga, column=col, value=v)
+            if font:
+                cella.font = font
+            if fill:
+                cella.fill = fill
+        riga += 1
+
+    def sezione(nome):
+        nonlocal riga
+        riga += 1
+        scrivi([nome], titolo_sez)
+
+    periodo = (f"dal {r.da:%d/%m/%Y}" if r.da else "dall'inizio") + (f" al {r.a:%d/%m/%Y}" if r.a else " a oggi")
+    scrivi(["Registri contrassegni – Alpes d'OC", "", periodo], titolo_sez)
+    scrivi(["Quadratura", "OK" if r.quadra else "DA SISTEMARE"], grassetto)
+    for c in r.controlli:
+        scrivi([c.livello.upper(), c.messaggio])
+
+    sezione("ALCOL (litri)")
+    scrivi(["Rimanenza iniziale", r.alcol["iniziale"]])
+    for m in r.alcol["acquisti"]:
+        scrivi([f"Acquisto {data_it(m['data'])}", m["litri"], m.get("documento", "")])
+    scrivi(["Totale acquisti", r.alcol["totale_acquisti"]], grassetto)
+    scrivi(["Totale", r.alcol["totale"]], grassetto)
+    scrivi(["Scaricato in lavorazione", r.alcol["utilizzato"]])
+    scrivi(["Rimanenza finale", r.alcol["finale"]], grassetto)
+
+    sezione("BOTTIGLIE (pezzi)")
+    scrivi([""] + [etichetta_formato(f) for f in r.formati], grassetto, sfondo)
+    for nome, chiave in (("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"),
+                         ("Ristoro/riutilizzo", "riutilizzo"), ("Totale", "totale"),
+                         ("Scaricate", "scaricate"), ("Rimanenza finale", "finale")):
+        scrivi([nome] + [r.bottiglie[f][chiave] for f in r.formati],
+               grassetto if chiave in ("totale", "finale") else None)
+
+    sezione("CONTRASSEGNI (pezzi)")
+    scrivi([""] + [etichetta_contrassegno(c) for c in r.contrassegni_chiavi], grassetto, sfondo)
+    for nome, chiave in (("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"), ("Totale", "totale"),
+                         ("Utilizzati", "utilizzati"), ("Rimanenza finale", "finale")):
+        scrivi([nome] + [r.contrassegni[c][chiave] for c in r.contrassegni_chiavi],
+               grassetto if chiave in ("totale", "finale") else None)
+
+    sezione("PRODOTTO SEMILAVORATO (processo produttivo)")
+    scrivi(["Data", "Alcol scaricato L", "Alcolato L", "% alcol", "Alcol puro L", "Note"], grassetto, sfondo)
+    for l in r.lavorazioni:
+        scrivi([data_it(l["data"]), l["alcol_litri"], l["alcolato_litri"], l["percentuale"], l["anidro"], l["note"]])
+    s = r.semilavorato
+    scrivi(["Totale", s["alcol_litri"], s["alcolato_litri"], s["percentuale_media"], s["anidro_alcolato"]], grassetto)
+
+    sezione("PRODOTTO FINITO (litri)")
+    scrivi([""] + [etichetta_gradazione(g) for g in r.gradazioni], grassetto, sfondo)
+    for nome, chiave in (("Rimanenza iniziale", "iniziale"), ("Prodotto", "prodotto"), ("Totale", "totale"),
+                         ("Scaricato", "scaricato"), ("Rimanenza finale", "finale")):
+        scrivi([nome] + [r.prodotto[g][chiave] for g in r.gradazioni],
+               grassetto if chiave in ("totale", "finale") else None)
+
+    sezione("SCARICO PRODOTTO IN BOTTIGLIE (pezzi)")
+    scrivi(["Gradazione"] + [etichetta_formato(f) for f in r.formati], grassetto, sfondo)
+    for g in r.gradazioni:
+        scrivi([etichetta_gradazione(g)] + [r.scarico[g]["bottiglie"][f] for f in r.formati])
+
+    sezione("SCARICO PRODOTTO IN LITRI")
+    scrivi(["Gradazione"] + [etichetta_formato(f) for f in r.formati] + ["Totale scarico litri"], grassetto, sfondo)
+    for g in r.gradazioni:
+        scrivi([etichetta_gradazione(g)] + [r.scarico[g]["litri"][f] for f in r.formati]
+               + [r.scarico[g]["totale_litri"]])
+
+    ws.column_dimensions["A"].width = 30
+    for col in "BCDEFGHIJ":
+        ws.column_dimensions[col].width = 16
+    for riga_celle in ws.iter_rows():
+        for cella in riga_celle:
+            if isinstance(cella.value, float):
+                cella.number_format = "#,##0.###"
+            cella.alignment = Alignment(vertical="top")
+
+    wm = wb.create_sheet("Movimenti")
+    wm.append(["Data", "Tipo", "Descrizione", "Documento", "Note"])
+    for cella in wm[1]:
+        cella.font = grassetto
+    for m in ordina(dati["movimenti"]):
+        if _nel_periodo(m, r.da, r.a):
+            wm.append([data_it(m["data"]), NOMI_TIPI[m["tipo"]], descrivi(m), m.get("documento", ""),
+                       m.get("note", "")])
+    for col, larghezza in zip("ABCDE", (12, 28, 60, 20, 30)):
+        wm.column_dimensions[col].width = larghezza
+
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
