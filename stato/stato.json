@@ -1,0 +1,55 @@
+{
+  "Appartamento Annalisa": {
+    "notti_yesalps": [
+      "2026-12-31",
+      "2027-01-01",
+      "2027-01-02"
+    ]
+  },
+  "Appartamento Isabella": {
+    "notti_yesalps": [
+      "2026-12-30",
+      "2026-12-31",
+      "2027-01-01",
+      "2027-01-02"
+    ]
+  },
+  "Appartamento Isotta": {
+    "notti_yesalps": [
+      "2026-12-31",
+      "2027-01-01",
+      "2027-01-02"
+    ]
+  },
+  "Appartamento Panorama": {
+    "notti_yesalps": [
+      "2026-12-27",
+      "2026-12-28",
+      "2026-12-29",
+      "2026-12-30",
+      "2027-01-01",
+      "2027-01-02",
+      "2027-01-03",
+      "2027-01-04",
+      "2027-01-05"
+    ]
+  },
+  "Appartamento Regina delle Alpi": {
+    "notti_yesalps": [
+      "2026-12-31"
+    ]
+  },
+  "Camera Anemone": {
+    "notti_yesalps": []
+  },
+  "Camera Bucaneve": {
+    "notti_yesalps": [
+      "2026-12-25",
+      "2026-12-31",
+      "2027-01-01"
+    ]
+  },
+  "Camera Rododendro": {
+    "notti_yesalps": []
+  }
+}
