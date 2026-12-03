@@ -1,0 +1,25 @@
+# Aspetto del cruscotto: colori e caratteri del sito www.alpesdoc.com
+# (crema, marrone, oliva; titoli in Playfair Display). Testo grande per una lettura comoda.
+[theme]
+base = "light"
+primaryColor = "#6E4F31"
+backgroundColor = "#F6F2EA"
+secondaryBackgroundColor = "#EDE6D8"
+textColor = "#3A2516"
+linkColor = "#6E4F31"
+borderColor = "#D2CCC1"
+showWidgetBorder = true
+baseFontSize = 18
+baseRadius = "0.6rem"
+buttonRadius = "0.6rem"
+font = "Geist:https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap, system-ui, sans-serif"
+headingFont = "Playfair Display:https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&display=swap, Georgia, serif"
+headingFontWeights = 700
+redColor = "#910004"
+greenColor = "#4F7A3A"
+yellowColor = "#9A7418"
+blueColor = "#4A6878"
+dataframeHeaderBackgroundColor = "#EDE6D8"
+
+[client]
+toolbarMode = "minimal"

@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 
 import contrassegni as c
+import esporta
 
 MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre",
         "novembre", "dicembre"]
@@ -40,7 +41,8 @@ def leggi_numeri(testo: str) -> list[float]:
     return [float(x.strip().replace(",", ".")) for x in testo.replace(";", " ").split() if x.strip()]
 
 
-def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2) -> None:
+def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2, prima: str = "Voce") -> pd.DataFrame:
+    """Mostra la tabella e la restituisce (con la prima colonna `prima`) per le esportazioni."""
     def testo(x):
         if x is None or (isinstance(x, float) and pd.isna(x)):
             return "—"
@@ -49,14 +51,15 @@ def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2) -> No
     df = pd.DataFrame.from_dict({k: [testo(x) for x in v] for k, v in righe.items()}, orient="index",
                                 columns=colonne)
     st.dataframe(df, width="stretch")
+    return df.reset_index(names=prima)
 
 
 # --------------------------------------------------------------------------- #
 # Periodo e controlli
 # --------------------------------------------------------------------------- #
 def scegli_periodo(dati: dict) -> tuple[dt.date | None, dt.date | None]:
-    modo = st.radio("Periodo", ["Tutto il registro", "Un mese", "Un anno", "Date a scelta"], horizontal=True,
-                    key="contr_periodo")
+    modo = st.segmented_control("Periodo", ["Tutto il registro", "Un mese", "Un anno", "Date a scelta"],
+                                default="Tutto il registro", key="contr_periodo") or "Tutto il registro"
     oggi = dt.date.today()
     anni = sorted({int(m["data"][:4]) for m in dati["movimenti"]} | {oggi.year}, reverse=True)
     if modo == "Un mese":
@@ -93,6 +96,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
     F = [c.etichetta_formato(f) for f in r.formati]
     G = [c.etichetta_gradazione(g) for g in r.gradazioni]
 
+    tabelle: list[tuple[str, pd.DataFrame]] = []
     st.subheader("Alcol (litri)")
     righe = {"Rimanenza iniziale": [r.alcol["iniziale"], ""]}
     for m in r.alcol["acquisti"]:
@@ -104,18 +108,19 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
     righe.update({"Totale acquisti": [r.alcol["totale_acquisti"], ""], "Totale": [r.alcol["totale"], ""],
                   "Scaricato in lavorazione": [r.alcol["utilizzato"], ""],
                   "Rimanenza finale": [r.alcol["finale"], "✅" if r.alcol["finale"] >= 0 else "❌"]})
-    tabella(righe, ["Litri", ""])
+    tabelle.append(("Alcol (litri)", tabella(righe, ["Litri", "Esito"])))
 
     st.subheader("Bottiglie (pezzi)")
     voci = [("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"), ("Ristoro/riutilizzo", "riutilizzo"),
             ("Totale", "totale"), ("Scaricate", "scaricate"), ("Rimanenza finale", "finale")]
-    tabella({n: [r.bottiglie[f][k] for f in r.formati] for n, k in voci}, F, 0)
+    tabelle.append(("Bottiglie (pezzi)", tabella({n: [r.bottiglie[f][k] for f in r.formati] for n, k in voci}, F, 0)))
 
     st.subheader("Contrassegni (pezzi)")
     voci = [("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"), ("Totale", "totale"),
             ("Utilizzati", "utilizzati"), ("Rimanenza finale", "finale")]
-    tabella({n: [r.contrassegni[k2][k] for k2 in r.contrassegni_chiavi] for n, k in voci},
-            [c.etichetta_contrassegno(k2) for k2 in r.contrassegni_chiavi], 0)
+    tabelle.append(("Contrassegni (pezzi)", tabella(
+        {n: [r.contrassegni[k2][k] for k2 in r.contrassegni_chiavi] for n, k in voci},
+        [c.etichetta_contrassegno(k2) for k2 in r.contrassegni_chiavi], 0)))
 
     st.subheader("Prodotto semilavorato (processo produttivo, senza rimanenza)")
     if r.lavorazioni:
@@ -124,7 +129,8 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                  for i, l in enumerate(r.lavorazioni)}
         s = r.semilavorato
         righe["Totale"] = [s["alcol_litri"], s["alcolato_litri"], s["percentuale_media"], s["anidro_alcolato"], ""]
-        tabella(righe, ["Alcol scaricato L", "Alcolato L", "% alcol", "Alcol puro L", "Note"])
+        tabelle.append(("Prodotto semilavorato", tabella(
+            righe, ["Alcol scaricato L", "Alcolato L", "% alcol", "Alcol puro L", "Note"], prima="Lavorazione")))
         st.caption(f"Alcol puro nell'alcolato: {c.numero(s['anidro_alcolato'])} L · nel prodotto finito del periodo: "
                    f"{c.numero(s['anidro_prodotto'])} L (litri × gradazione). % media ponderata sui litri.")
     else:
@@ -133,29 +139,35 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
     st.subheader("Prodotto finito (litri)")
     voci = [("Rimanenza iniziale", "iniziale"), ("Prodotto", "prodotto"), ("Totale", "totale"),
             ("Scaricato", "scaricato"), ("Rimanenza finale", "finale")]
-    tabella({n: [r.prodotto[g][k] for g in r.gradazioni] for n, k in voci}, G)
+    tabelle.append(("Prodotto finito (litri)", tabella({n: [r.prodotto[g][k] for g in r.gradazioni] for n, k in voci}, G)))
 
     c1, c2 = st.columns(2)
     with c1:
         st.subheader("Scarico prodotto in bottiglie")
-        tabella({c.etichetta_gradazione(g): [r.scarico[g]["bottiglie"][f] for f in r.formati] for g in r.gradazioni},
-                F, 0)
+        tabelle.append(("Scarico prodotto in bottiglie", tabella(
+            {c.etichetta_gradazione(g): [r.scarico[g]["bottiglie"][f] for f in r.formati] for g in r.gradazioni},
+            F, 0, prima="Gradazione")))
     with c2:
         st.subheader("Scarico prodotto in litri")
-        tabella({c.etichetta_gradazione(g): [r.scarico[g]["litri"][f] for f in r.formati]
-                 + [r.scarico[g]["totale_litri"]] for g in r.gradazioni}, F + ["Totale scarico"])
+        tabelle.append(("Scarico prodotto in litri", tabella(
+            {c.etichetta_gradazione(g): [r.scarico[g]["litri"][f] for f in r.formati]
+             + [r.scarico[g]["totale_litri"]] for g in r.gradazioni}, F + ["Totale scarico"], prima="Gradazione")))
 
-    nome = "registri-contrassegni" + (f"-{r.da:%Y%m%d}-{r.a:%Y%m%d}" if r.da and r.a else "") + ".xlsx"
-    st.download_button("⬇️ Scarica i registri in Excel", c.esporta_excel(dati, r), file_name=nome,
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    st.write("")
+    periodo = f"Periodo: dal {r.da:%d/%m/%Y} al {r.a:%d/%m/%Y}" if r.da and r.a else "Periodo: tutto il registro"
+    esporta.barra("Registri contrassegni", tabelle, sottotitolo=periodo, chiave="registri",
+                  excel_pronto=c.esporta_excel(dati, r))
 
 
 def vista_registra(dati: dict) -> None:
     formati = [c.kf(f) for f in dati["formati"]]
     gradazioni = [c.kg(g) for g in dati["gradazioni"]]
     attuale = c.riepiloga(dati)       # giacenze di oggi, per i suggerimenti
-    tipo = st.radio("Cosa registri?", list(c.NOMI_TIPI), format_func=c.NOMI_TIPI.get, horizontal=True,
-                    key="contr_tipo")
+    tipo = st.pills("Cosa vuoi registrare?", list(c.NOMI_TIPI), format_func=c.NOMI_TIPI.get, key="contr_tipo",
+                    default=list(c.NOMI_TIPI)[0])
+    if tipo is None:
+        st.info("Scegli qui sopra cosa vuoi registrare.")
+        return
     data = st.date_input("Data", dt.date.today(), format="DD/MM/YYYY", key=chiave("data"))
 
     if tipo == c.ACQUISTO_ALCOL:
@@ -272,11 +284,15 @@ def vista_movimenti(dati: dict) -> None:
     tipi = st.multiselect("Tipo", list(c.NOMI_TIPI), format_func=c.NOMI_TIPI.get, key="contr_filtro",
                           placeholder="Tutti i tipi")
     scelti = [m for m in movimenti if not tipi or m["tipo"] in tipi]
-    st.dataframe(pd.DataFrame([{"Data": c.data_it(m["data"]), "Tipo": c.NOMI_TIPI[m["tipo"]],
-                                "Descrizione": c.descrivi(m), "Note": m.get("note", ""), "Rif.": m["id"][:4]}
-                               for m in scelti]), hide_index=True, width="stretch")
+    elenco = pd.DataFrame([{"Data": c.data_it(m["data"]), "Tipo": c.NOMI_TIPI[m["tipo"]],
+                            "Descrizione": c.descrivi(m), "Note": m.get("note", ""), "Rif.": m["id"][:4]}
+                           for m in scelti], columns=["Data", "Tipo", "Descrizione", "Note", "Rif."])
+    st.dataframe(elenco, hide_index=True, width="stretch")
     if not scelti:
         return
+    esporta.barra("Movimenti contrassegni", [("Movimenti", elenco)], chiave="movimenti",
+                  sottotitolo="Tipi: " + (", ".join(c.NOMI_TIPI[t] for t in tipi) if tipi else "tutti"),
+                  tabelle_whatsapp=[("Movimenti", elenco[["Data", "Tipo", "Descrizione"]])])
     st.divider()
     etichette = {m["id"]: f"{c.data_it(m['data'])} · {c.NOMI_TIPI[m['tipo']]} · {c.descrivi(m)} (#{m['id'][:4]})"
                  for m in scelti}
@@ -338,9 +354,12 @@ def vista_percentuale(dati: dict) -> None:
                  alt.Tooltip("percentuale:Q", title="% alcol", format=".2f"),
                  alt.Tooltip("alcolato_litri:Q", title="Alcolato L")])
     st.altair_chart(grafico, width="stretch")
-    st.dataframe(pd.DataFrame([{"Data": c.data_it(a["data"]), "Alcol L": c.numero(a["alcol_litri"]),
-                                "Alcolato L": c.numero(a["alcolato_litri"]), "% alcol": c.numero(a["percentuale"])}
-                               for a in reversed(andamento)]), hide_index=True, width="stretch")
+    elenco = pd.DataFrame([{"Data": c.data_it(a["data"]), "Alcol L": c.numero(a["alcol_litri"]),
+                            "Alcolato L": c.numero(a["alcolato_litri"]), "% alcol": c.numero(a["percentuale"])}
+                           for a in reversed(andamento)])
+    st.dataframe(elenco, hide_index=True, width="stretch")
+    esporta.barra("Percentuale alcol delle lavorazioni", [("Lavorazioni", elenco)], chiave="percentuale",
+                  sottotitolo=f"Media ponderata: {c.numero(media)}%")
 
 
 def vista_impostazioni(dati: dict) -> None:
@@ -413,7 +432,7 @@ def vista_impostazioni(dati: dict) -> None:
 
 # --------------------------------------------------------------------------- #
 def mostra() -> None:
-    st.title("🏷️ Contrassegni")
+    st.title("Contrassegni")
     dati = archivio().carica()
     if messaggio := st.session_state.pop("contr_avviso", None):
         st.success(messaggio)

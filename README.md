@@ -18,7 +18,25 @@ tiene allineati agriturismo.it e YesAlps.
    prenota le stesse notti mentre decidi.
 2. **Conferma** dal cruscotto: la prenotazione diventa definitiva e i portali la registrano come date occupate.
 3. **Rifiuta**: le date tornano libere su tutti i portali alla sincronizzazione successiva.
-4. Dopo ogni decisione il cruscotto prepara una **email per l'ospite** (si apre nel tuo programma di posta).
+4. Dopo ogni decisione il cruscotto prepara un **messaggio per l'ospite**, già scritto: un pulsante lo apre
+   in WhatsApp (se c'è il telefono), un altro nel programma di posta (se c'è l'email).
+
+### Le pagine del cruscotto
+Menu in alto (sul telefono si apre con il pulsante **»** in alto a sinistra):
+
+| Pagina | A cosa serve |
+|---|---|
+| **Oggi** | Chi arriva e chi parte, alloggi liberi stanotte, richieste da decidere, prossimi arrivi |
+| **Richieste** | Conferma o rifiuta (con una finestra di conferma); assegna le richieste YesAlps senza alloggio |
+| **Calendario** | Il mese di tutti gli alloggi, con il nome dell'ospite su ogni prenotazione |
+| **Nuova prenotazione** | Quattro passi: date e notti, alloggio (🟢 libero / 🔴 occupato), ospite, stato |
+| **Prenotazioni** | Ricerca per nome, telefono o email; filtri; annullamento |
+| **Contrassegni** | Registri di alcol, bottiglie e contrassegni |
+
+Sotto ogni elenco (prenotazioni, calendario del mese, registri, movimenti, % alcolato) ci sono tre pulsanti:
+**Excel**, **PDF** (con logo, pronto da stampare; il calendario esce come griglia del mese) e
+**Invia su WhatsApp**: dal telefono apre il menu Condividi con il PDF allegato, dal computer apre WhatsApp
+con l'elenco in testo. L'aspetto riprende colori, logo e caratteri del sito (`stile.py`, `.streamlit/config.toml`).
 
 Preferisci che le richieste non blocchino nulla finché non confermi? Imposta `blocca_richieste = false`
 nella sezione `[generale]`.
@@ -49,7 +67,7 @@ Le date invece si aggiornano da sole.
   liberare le date sul sito l'evento va tolto dal calendario dell'alloggio.
 - Rifiutate e annullate dal cruscotto vengono spostate nel calendario **"Archivio prenotazioni"**
   (`generale.calendario_archivio`): le date tornano libere ovunque, sito compreso, e restano come storico
-  (scheda Prenotazioni del cruscotto → filtro "Rifiutata/annullata"). La sincronizzazione non le ricrea.
+  (pagina Prenotazioni del cruscotto → filtro "Rifiutate e annullate"). La sincronizzazione non le ricrea.
 - Nel feed pubblico c'è solo "Non disponibile": nessun nome di ospite.
 
 ---

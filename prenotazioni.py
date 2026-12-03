@@ -249,10 +249,8 @@ def nuova(google, alloggio: dict, inizio: dt.date, fine: dt.date, nome: str, ema
     return google.crea(alloggio["google_calendar_id"], corpo)
 
 
-def link_email(voce: Voce, confermata: bool, struttura: str = "Alpes d'OC") -> str:
-    """Link mailto: con un messaggio già scritto per l'ospite (si apre nel programma di posta)."""
-    if not voce.email:
-        return ""
+def messaggio_ospite(voce: Voce, confermata: bool, struttura: str = "Alpes d'OC") -> tuple[str, str]:
+    """(oggetto, testo) del messaggio già pronto per l'ospite: conferma o risposta negativa."""
     periodo = f"dal {voce.inizio:%d/%m/%Y} al {voce.fine:%d/%m/%Y}"
     nome = voce.ospite.split()[0].title() if voce.ospite else ""
     if confermata:
@@ -263,7 +261,33 @@ def link_email(voce: Voce, confermata: bool, struttura: str = "Alpes d'OC") -> s
         oggetto = f"{struttura} – la sua richiesta di prenotazione"
         testo = (f"Gentile {nome},\n\nla ringraziamo per la richiesta per {voce.alloggio} {periodo}. "
                  f"Purtroppo l'alloggio non è disponibile per queste date.\n\nCordiali saluti,\n{struttura}")
+    return oggetto, testo
+
+
+def link_email(voce: Voce, confermata: bool, struttura: str = "Alpes d'OC") -> str:
+    """Link mailto: con un messaggio già scritto per l'ospite (si apre nel programma di posta)."""
+    if not voce.email:
+        return ""
+    oggetto, testo = messaggio_ospite(voce, confermata, struttura)
     return f"mailto:{quote(voce.email)}?subject={quote(oggetto)}&body={quote(testo)}"
+
+
+def numero_whatsapp(telefono: str) -> str:
+    """Numero nel formato di wa.me (solo cifre, con prefisso internazionale; italiano se manca)."""
+    cifre = re.sub(r"\D", "", telefono or "")
+    if (telefono or "").strip().startswith("00"):
+        cifre = cifre[2:]
+    elif len(cifre) in (9, 10) and cifre[0] in "03":      # cellulare o fisso italiano senza prefisso
+        cifre = "39" + cifre
+    return cifre if len(cifre) >= 8 else ""
+
+
+def link_whatsapp(voce: Voce, confermata: bool, struttura: str = "Alpes d'OC") -> str:
+    """Link WhatsApp all'ospite con lo stesso messaggio dell'email ("" se manca il telefono)."""
+    numero = numero_whatsapp(voce.telefono)
+    if not numero:
+        return ""
+    return f"https://wa.me/{numero}?text={quote(messaggio_ospite(voce, confermata, struttura)[1])}"
 
 
 # --------------------------------------------------------------------------- #

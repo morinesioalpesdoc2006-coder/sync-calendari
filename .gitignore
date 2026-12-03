@@ -1,4 +1,4 @@
-config.toml
+/config.toml
 *.json
 !stato/*.json
 __pycache__/
