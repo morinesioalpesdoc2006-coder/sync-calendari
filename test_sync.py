@@ -473,6 +473,26 @@ class TestYesAlpsPrenotazioni(unittest.TestCase):
         pr.importa_da_yesalps(g, config, [nuova], TZ)
         self.assertEqual(sum(1 for e in g.eventi.values() if "YesAlps" in e.get("summary", "")), 1)
 
+    def test_richiesta_senza_alloggio_solo_avviso(self):
+        """Le richieste generiche alla struttura (come quelle reali di YesAlps) non toccano i calendari."""
+        import datetime as dt
+        import prenotazioni as pr
+        from yesalps_alpinebits import RichiestaOspite
+        gruppo = RichiestaOspite("6518772", "14", 0, "Requested", "", None, dt.date(2026, 12, 24),
+                                 dt.date(2026, 12, 27), nome="Mario Rossi", ospiti=16)
+        ritirata = RichiestaOspite("6518773", "15", 0, "Cancelled", "", None, dt.date(2027, 6, 14),
+                                   dt.date(2027, 6, 21))
+        config = {"alloggi": [{"nome": "Isotta", "google_calendar_id": "c1", "yesalps": True,
+                               "yesalps_codice_categoria": "ISOTTA"}]}
+        g = GoogleFinto([])
+        messaggi, errori, registrate = pr.importa_da_yesalps(g, config, [gruppo, ritirata], TZ)
+        self.assertFalse(errori)
+        self.assertEqual(g.eventi, {})                                # nessun calendario bloccato
+        self.assertEqual(registrate, [gruppo, ritirata])              # confermate: l'avviso arriva una volta sola
+        self.assertIn("24/12/2026 → 27/12/2026 (3 notti, 16 ospiti)", messaggi[0])
+        self.assertNotIn("Rossi", " ".join(messaggi))                 # niente dati dell'ospite negli avvisi
+        self.assertIn("ritirata", messaggi[1])
+
 
 if __name__ == "__main__":
     unittest.main()

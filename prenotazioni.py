@@ -269,6 +269,20 @@ def importa_da_yesalps(google, config: dict, richieste: list, tz, dry_run: bool 
     for r in richieste:
         try:
             esistenti = [(cal, ev) for cal in calendari for ev in google.cerca(cal, "sync_res", r.id_yesalps)]
+            if not r.categoria and not r.camera and not esistenti:
+                # Richiesta alla struttura senza alloggio (es. preventivo per un gruppo): non si sa quale
+                # calendario bloccare, quindi solo un avviso (senza dati dell'ospite) e conferma di ricezione.
+                # L'alloggio lo sceglie Ed quando risponde dal portale.
+                periodo = f"{r.inizio:%d/%m/%Y} → {r.fine:%d/%m/%Y}"
+                if r.annullata:
+                    messaggi.append(f"❌ YesAlps: richiesta {periodo} ritirata dall'ospite")
+                else:
+                    tipo = "prenotazione" if r.stato.lower() == "reserved" else "richiesta di disponibilità"
+                    notti = (r.fine - r.inizio).days
+                    messaggi.append(f"📩 YesAlps: nuova {tipo} {periodo} ({notti} notti, {r.ospiti} ospiti), "
+                                    "alloggio non indicato: rispondi dal portale YesAlps")
+                registrate.append(r)
+                continue
             if r.annullata:
                 for cal, ev in esistenti:
                     if not dry_run:
