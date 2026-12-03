@@ -10,6 +10,10 @@ credenziali_google = "service_account.json"    # ignorato se c'è GOOGLE_SERVICE
 # Le richieste dal sito (eventi "provvisori" [RICHIESTA]) bloccano le date sui portali?
 # true = sì, evita doppie prenotazioni mentre decidi; false = solo le prenotazioni confermate.
 blocca_richieste = true
+# Calendario dove finiscono le richieste rifiutate e le prenotazioni annullate dal cruscotto.
+# Toglierle dal calendario dell'alloggio serve al sito alpesdoc.com, che conta come occupato
+# qualunque evento lì. Vuoto = restano nell'alloggio (il sito non libera le date).
+calendario_archivio = ""
 
 # Opzionale: riepilogo su Telegram (in alternativa usa i secret TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID)
 [telegram]

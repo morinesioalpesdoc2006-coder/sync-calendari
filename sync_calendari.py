@@ -248,9 +248,15 @@ class CalendarioGoogle:
 
     def cerca(self, calendario: str, chiave: str, valore: str) -> list[dict]:
         """Eventi con una certa proprietà privata (es. sync_res = codice YesAlps)."""
-        risposta = self._api.events().list(calendarId=calendario, privateExtendedProperty=f"{chiave}={valore}",
-                                           maxResults=50).execute()
-        return [e for e in risposta.get("items", []) if e.get("status") != "cancelled"]
+        eventi: list[dict] = []
+        token = None
+        while True:
+            risposta = self._api.events().list(calendarId=calendario, privateExtendedProperty=f"{chiave}={valore}",
+                                               maxResults=250, pageToken=token).execute()
+            eventi += [e for e in risposta.get("items", []) if e.get("status") != "cancelled"]
+            token = risposta.get("nextPageToken")
+            if not token:
+                return eventi
 
     def crea(self, calendario: str, corpo: dict) -> dict:
         return self._api.events().insert(calendarId=calendario, body=corpo).execute()
@@ -341,10 +347,17 @@ def _intervalli(notti: Iterable[dt.date]) -> list[tuple[dt.date, dt.date]]:
 def importa_da_agriturismo(
     alloggio: dict, native: list[Prenotazione], importate: dict[str, Prenotazione],
     google, oggi: dt.date, tz: ZoneInfo, dry_run: bool, scarica: Callable[[str], str], esito: Esito,
+    rifiutate: set[str] | None = frozenset(),
 ) -> None:
+    """`rifiutate`: UID delle prenotazioni del portale che Ed ha rifiutato o annullato (spostate
+    nell'archivio): non vanno reimportate. None = archivio non leggibile → import saltato per sicurezza."""
     nome, calendario = alloggio["nome"], alloggio["google_calendar_id"]
     url = (alloggio.get("agriturismo_it_export_url") or "").strip()
     if not url:
+        return
+    if rifiutate is None:
+        esito.errori.append(f"⚠️ {nome}: archivio non leggibile, import da agriturismo.it saltato "
+                            "(altrimenti tornerebbero le prenotazioni rifiutate).")
         return
     try:
         testo = scarica(url)
@@ -360,6 +373,7 @@ def importa_da_agriturismo(
         and not p.uid.endswith(UID_SUFFIX)          # nostri blocchi riesportati
         and p.titolo != TITOLO_FEED
         and (p.inizio, p.fine) not in periodi_nativi  # eco di una prenotazione già in Google
+        and p.uid not in rifiutate                     # rifiutata/annullata da Ed, ora in archivio
     ]
 
     visti: set[str] = set()
@@ -394,7 +408,7 @@ def importa_da_agriturismo(
 def sincronizza_alloggio(
     alloggio: dict, google, stato: dict, generale: dict, oggi: dt.date,
     dry_run: bool = False, scarica: Callable[[str], str] = scarica_ics,
-    promemoria_yesalps: bool = True,
+    promemoria_yesalps: bool = True, rifiutate_agri: set[str] | None = frozenset(),
 ) -> Esito:
     esito = Esito()
     nome, calendario = alloggio["nome"], alloggio["google_calendar_id"]
@@ -410,7 +424,7 @@ def sincronizza_alloggio(
     log.info("%s: %d prenotazioni in Google (%d importate da agriturismo.it)", nome, len(prenotazioni), len(importate))
 
     # 2. agriturismo.it -> Google
-    importa_da_agriturismo(alloggio, native, importate, google, oggi, tz, dry_run, scarica, esito)
+    importa_da_agriturismo(alloggio, native, importate, google, oggi, tz, dry_run, scarica, esito, rifiutate_agri)
     tutte = [p for p in native + list(importate.values()) if p.blocca(blocca_richieste)]
 
     # 3. Feed iCal per agriturismo.it (senza le prenotazioni che arrivano già da lì)
@@ -593,6 +607,20 @@ def importa_richieste_yesalps(config: dict, google, client, dry_run: bool, stato
     return messaggi, errori
 
 
+def uid_rifiutate_agriturismo(google, generale: dict) -> set[str] | None:
+    """UID delle prenotazioni agriturismo.it rifiutate o annullate da Ed (nel calendario d'archivio).
+    Insieme vuoto se l'archivio non è configurato; None se non si riesce a leggerlo."""
+    archivio = (generale.get("calendario_archivio") or "").strip()
+    if not archivio:
+        return set()
+    try:
+        return {uid for ev in google.cerca(archivio, "sync_source", ORIGINE_AGRI)
+                if (uid := ev.get("extendedProperties", {}).get("private", {}).get("sync_uid"))}
+    except Exception:  # noqa: BLE001
+        log.exception("Archivio non leggibile")
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Sincronizza i calendari delle prenotazioni.")
     parser.add_argument("--config", default="config.toml", type=Path)
@@ -636,11 +664,12 @@ def main(argv: list[str] | None = None) -> int:
             log.exception("YesAlps: lettura prenotazioni")
             errori.append(f"⚠️ YesAlps: prenotazioni non lette ({errore}).")
 
+    rifiutate_agri = uid_rifiutate_agriturismo(google, generale)
     notti_per_alloggio: dict[str, set[dt.date]] = {}
     for alloggio in config["alloggi"]:
         try:
             esito = sincronizza_alloggio(alloggio, google, stato, generale, oggi, args.dry_run,
-                                         promemoria_yesalps=not yesalps_auto)
+                                         promemoria_yesalps=not yesalps_auto, rifiutate_agri=rifiutate_agri)
         except Exception as errore:  # noqa: BLE001
             log.exception("Errore su %s", alloggio["nome"])
             errori.append(f"⚠️ {alloggio['nome']}: errore imprevisto ({errore})")

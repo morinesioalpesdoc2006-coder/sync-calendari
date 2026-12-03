@@ -7,8 +7,11 @@ giornata intera. Lo stato della prenotazione è salvato nell'evento stesso:
   in_attesa  → evento "provvisorio" (tentative). Arriva dal sito, da agriturismo.it o da YesAlps.
                Blocca le date sui portali se `blocca_richieste = true`.
   confermata → evento normale. Blocca le date ovunque.
-  rifiutata  → evento "Disponibile" (trasparente) con titolo [RIFIUTATA]/[ANNULLATA]: resta come
-               storico ma non blocca nulla e la sincronizzazione non lo ricrea.
+  rifiutata  → evento con titolo [RIFIUTATA]/[ANNULLATA], spostato nel calendario d'archivio
+               (`generale.calendario_archivio`): esce dal calendario dell'alloggio, così anche il sito
+               (che conta come occupato qualunque evento dell'alloggio) torna a mostrare le date libere.
+               Resta come storico e la sincronizzazione non lo ricrea. Senza archivio configurato resta
+               nell'alloggio come evento trasparente (vecchio comportamento: il sito non lo libera).
 
 Il cruscotto (cruscotto.py) e la sincronizzazione (sync_calendari.py) usano entrambi queste funzioni.
 """
@@ -171,16 +174,48 @@ def conferma(google, voce: Voce) -> dict:
     return google.aggiorna(voce.calendario, voce.evento["id"], corpo)
 
 
-def rifiuta(google, voce: Voce, annullata: bool = False) -> dict:
-    """Rifiuta una richiesta (o annulla una prenotazione confermata): le date tornano libere."""
+def calendario_archivio(config: dict) -> str:
+    """Calendario dove finiscono le richieste rifiutate e le prenotazioni annullate ("" se non configurato)."""
+    return (config.get("generale", {}) or {}).get("calendario_archivio", "") or ""
+
+
+def rifiuta(google, voce: Voce, annullata: bool = False, archivio: str = "") -> dict:
+    """Rifiuta una richiesta (o annulla una prenotazione confermata): le date tornano libere ovunque.
+
+    Con `archivio`: l'evento viene ricreato lì (con l'alloggio di provenienza) e cancellato dall'alloggio.
+    Prima si crea la copia, poi si cancella l'originale: se qualcosa va storto non si perde nulla.
+    """
     corpo = {
         "status": "confirmed",
         "transparency": "transparent",
         "colorId": "8",
         "summary": f"{'[ANNULLATA]' if annullata else '[RIFIUTATA]'} {voce.titolo}",
-        "extendedProperties": _privato(voce.evento, sync_stato=STATO_RIFIUTATA),
+        "extendedProperties": _privato(voce.evento, sync_stato=STATO_RIFIUTATA, sync_alloggio=voce.alloggio),
     }
-    return google.aggiorna(voce.calendario, voce.evento["id"], corpo)
+    if not archivio:
+        return google.aggiorna(voce.calendario, voce.evento["id"], corpo)
+    copia = {k: voce.evento[k] for k in ("description", "start", "end") if k in voce.evento}
+    # Nel calendario d'archivio il titolo deve dire di che alloggio era.
+    copia["summary"] = corpo["summary"] + ("" if voce.alloggio in voce.titolo else f" ({voce.alloggio})")
+    archiviato = google.crea(archivio, dict(copia, **{k: v for k, v in corpo.items() if k != "summary"}))
+    google.elimina(voce.calendario, voce.evento["id"])
+    return archiviato
+
+
+def archiviate(google, config: dict, da: dt.date, a: dt.date, tz) -> list[Voce]:
+    """Richieste rifiutate e prenotazioni annullate finite nell'archivio, come voci del loro alloggio."""
+    cal = calendario_archivio(config)
+    if not cal:
+        return []
+    voci = []
+    for ev in google.elenca(cal, da, a):
+        alloggio = ev.get("extendedProperties", {}).get("private", {}).get("sync_alloggio", "Archivio")
+        if v := voce_da_evento({"nome": alloggio, "google_calendar_id": cal}, ev, tz):
+            coda = f" ({alloggio})"                                    # aggiunta da rifiuta()
+            v.titolo = v.titolo.removesuffix(coda)
+            v.ospite = v.ospite.removesuffix(coda)
+            voci.append(v)
+    return voci
 
 
 def descrizione_prenotazione(nome: str, email: str = "", telefono: str = "", ospiti: int | str = "",
@@ -303,6 +338,8 @@ def importa_da_yesalps(google, config: dict, richieste: list, tz, dry_run: bool 
     cal_richieste = calendario_richieste(config)
     calendari = [a["google_calendar_id"] for a in config["alloggi"] if a.get("yesalps")]
     calendari += [cal_richieste] if cal_richieste else []
+    cal_archivio = calendario_archivio(config)
+    calendari += [cal_archivio] if cal_archivio else []    # già rifiutate: non vanno ricreate
     nomi = {a["google_calendar_id"]: a["nome"] for a in config["alloggi"]}
     for r in richieste:
         try:
@@ -311,6 +348,8 @@ def importa_da_yesalps(google, config: dict, richieste: list, tz, dry_run: bool 
             esistenti = [(cal, ev) for cal in calendari for ev in google.cerca(cal, "sync_res", r.id_yesalps)]
             if r.annullata:
                 for cal, ev in esistenti:
+                    if cal == cal_archivio:
+                        continue                   # già rifiutata o annullata da Ed
                     if cal == cal_richieste:
                         if not dry_run:
                             google.aggiorna(cal, ev["id"], {

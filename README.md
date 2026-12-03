@@ -44,8 +44,12 @@ Le date invece si aggiornano da sole.
 - Usa il **cruscotto** per inserire, confermare, rifiutare e annullare. Evita di modificare a mano gli
   eventi in Google Calendar: funziona lo stesso, ma il cruscotto è più sicuro (controlla le sovrapposizioni).
 - Ogni alloggio ha il suo calendario Google dedicato.
-- Un evento creato a mano in Google Calendar conta come prenotazione confermata; se lo segni come "Disponibile" non blocca nulla.
-- Rifiutate e annullate restano visibili in grigio in Google Calendar come storico, ma non bloccano niente.
+- Un evento creato a mano in Google Calendar conta come prenotazione confermata. Se lo segni come "Disponibile"
+  non blocca agriturismo.it e YesAlps, **ma il sito alpesdoc.com lo conta comunque come occupato**: per
+  liberare le date sul sito l'evento va tolto dal calendario dell'alloggio.
+- Rifiutate e annullate dal cruscotto vengono spostate nel calendario **"Archivio prenotazioni"**
+  (`generale.calendario_archivio`): le date tornano libere ovunque, sito compreso, e restano come storico
+  (scheda Prenotazioni del cruscotto → filtro "Rifiutata/annullata"). La sincronizzazione non le ricrea.
 - Nel feed pubblico c'è solo "Non disponibile": nessun nome di ospite.
 
 ---

@@ -72,7 +72,7 @@ def controlla_password() -> None:
 # Dati
 # --------------------------------------------------------------------------- #
 CONFIG_DEMO = {
-    "generale": {"fuso_orario": "Europe/Rome", "blocca_richieste": True},
+    "generale": {"fuso_orario": "Europe/Rome", "blocca_richieste": True, "calendario_archivio": "demo-archivio"},
     "yesalps": {"calendario_richieste": "demo-richieste"},
     "alloggi": [{"nome": n, "google_calendar_id": f"demo-{i}", "yesalps": True}
                 for i, n in enumerate(["Appartamento Regina delle Alpi", "Appartamento Annalisa",
@@ -133,6 +133,9 @@ class GoogleDemo:
     def aggiorna(self, cal, eid, corpo):
         self.eventi[eid].update(corpo)
         return self.eventi[eid]
+
+    def elimina(self, cal, eid):
+        self.eventi.pop(eid, None)
 
     def cerca(self, cal, chiave, valore):
         return [e for e in self.eventi.values() if e.get("extendedProperties", {}).get("private", {}).get(chiave) == valore]
@@ -274,7 +277,7 @@ def scheda(v: pr.Voce, google, config: dict, azioni: str, sezione: str) -> None:
                 if st.session_state.get(f"conferma_no{chiave}"):
                     st.caption("Le date torneranno libere.")
                     if st.button("Sì, rifiuta", key=f"si{chiave}", width="stretch"):
-                        pr.rifiuta(google, v)
+                        pr.rifiuta(google, v, archivio=pr.calendario_archivio(config))
                         dopo_azione(f"Rifiutata: {v.ospite} – {v.alloggio}. Le date sono di nuovo libere.",
                                     config, v, False)
             elif azioni == "annulla":
@@ -282,7 +285,7 @@ def scheda(v: pr.Voce, google, config: dict, azioni: str, sezione: str) -> None:
                     st.session_state[f"conferma_an{chiave}"] = True
                 if st.session_state.get(f"conferma_an{chiave}"):
                     if st.button("Sì, annulla", key=f"sian{chiave}", type="primary", width="stretch"):
-                        pr.rifiuta(google, v, annullata=True)
+                        pr.rifiuta(google, v, annullata=True, archivio=pr.calendario_archivio(config))
                         dopo_azione(f"Annullata: {v.ospite} – {v.alloggio}. Le date sono di nuovo libere.", config, v)
 
 
@@ -443,6 +446,10 @@ def prenotazioni_main() -> None:
     voci, errori = pr.elenca(google, config, oggi - dt.timedelta(days=1), oggi + dt.timedelta(days=31 * mesi), tz)
     for errore in errori:
         st.error(errore)
+    try:   # rifiutate e annullate: stanno nel calendario d'archivio, servono solo all'elenco
+        voci += pr.archiviate(google, config, oggi - dt.timedelta(days=1), oggi + dt.timedelta(days=31 * mesi), tz)
+    except Exception as errore:  # noqa: BLE001
+        st.warning(f"Archivio delle prenotazioni rifiutate non leggibile ({errore})")
     voci = [v for v in voci if v.fine > oggi]
 
     try:

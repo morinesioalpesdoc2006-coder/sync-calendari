@@ -348,6 +348,81 @@ class TestStatiAgriturismo(unittest.TestCase):
         self.assertFalse(esito.messaggi)
 
 
+class GoogleCalendariMultipli(GoogleFinto):
+    """Come GoogleFinto, ma ricorda in quale calendario sta ogni evento (default "cal")."""
+
+    def elenca(self, cal, da, a):
+        return [e for e in self.eventi.values() if e.get("cal", "cal") == cal]
+
+    def crea(self, cal, corpo):
+        return super().crea(cal, dict(corpo, cal=cal))
+
+    def cerca(self, cal, chiave, valore):
+        return [e for e in super().cerca(cal, chiave, valore) if e.get("cal", "cal") == cal]
+
+
+class TestArchivio(unittest.TestCase):
+    """Rifiutate/annullate escono dal calendario dell'alloggio: il sito conta come occupato ogni evento lì."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.generale = {"cartella_feed": self.tmp.name, "calendario_archivio": "arc"}
+        self.alloggio = {"nome": "Camera", "google_calendar_id": "cal", "feed_file": "f.ics",
+                         "agriturismo_it_export_url": "https://x"}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def sync(self, google, rifiutate):
+        return s.sincronizza_alloggio(self.alloggio, google, {}, self.generale, OGGI,
+                                      scarica=lambda u: ICS_UNA, rifiutate_agri=rifiutate)
+
+    def test_rifiuto_dal_cruscotto_sposta_in_archivio(self):
+        import prenotazioni as pr
+        g = GoogleCalendariMultipli([dict(EVENTO_SITO, cal="i")])
+        config = {"generale": self.generale, "alloggi": [{"nome": "Appartamento Isabella", "google_calendar_id": "i"}]}
+        (v,), _ = pr.elenca(g, config, OGGI, OGGI, TZ)
+        pr.rifiuta(g, v, archivio=pr.calendario_archivio(config))
+        self.assertEqual(pr.elenca(g, config, OGGI, OGGI, TZ)[0], [])        # alloggio libero (anche per il sito)
+        (archiviato,) = g.eventi.values()
+        self.assertEqual(archiviato["cal"], "arc")
+        self.assertEqual(archiviato["summary"], "[RIFIUTATA] Appartamento Isabella - Mario Rossi")
+        (a,) = pr.archiviate(g, config, OGGI, OGGI, TZ)
+        self.assertEqual((a.alloggio, a.stato, a.ospite, a.email), ("Appartamento Isabella", "rifiutata",
+                                                                     "Mario Rossi", "mario@example.com"))
+
+    def test_titolo_archivio_indica_alloggio(self):
+        import prenotazioni as pr
+        g = GoogleCalendariMultipli([dict(ev("x", "2026-12-10", "2026-12-12", "Paolo Gallo"), cal="cal")])
+        (v,), _ = pr.elenca(g, {"alloggi": [self.alloggio]}, OGGI, OGGI, TZ)
+        pr.rifiuta(g, v, annullata=True, archivio="arc")
+        self.assertEqual(g.eventi["nuovo1"]["summary"], "[ANNULLATA] Paolo Gallo (Camera)")
+        (a,) = pr.archiviate(g, {"generale": self.generale}, OGGI, OGGI, TZ)
+        self.assertEqual((a.alloggio, a.titolo, a.ospite), ("Camera", "Paolo Gallo", "Paolo Gallo"))
+
+    def test_agriturismo_rifiutata_non_torna(self):
+        import prenotazioni as pr
+        g = GoogleCalendariMultipli([])
+        self.sync(g, set())
+        (evento,) = g.eventi.values()
+        pr.rifiuta(g, pr.voce_da_evento(self.alloggio, evento, TZ), archivio="arc")
+        rifiutate = s.uid_rifiutate_agriturismo(g, self.generale)
+        self.assertEqual(rifiutate, {"agri-1"})
+        esito = self.sync(g, rifiutate)
+        self.assertEqual([e["cal"] for e in g.eventi.values()], ["arc"])    # non reimportata
+        self.assertEqual((esito.notti, esito.messaggi, esito.errori), (set(), [], []))
+
+    def test_archivio_illeggibile_salta_import(self):
+        g = GoogleCalendariMultipli([])
+        g.cerca = lambda *a: (_ for _ in ()).throw(RuntimeError("rete"))
+        rifiutate = s.uid_rifiutate_agriturismo(g, self.generale)
+        self.assertIsNone(rifiutate)
+        esito = self.sync(g, rifiutate)
+        self.assertFalse(g.eventi)
+        self.assertIn("archivio non leggibile", esito.errori[0])
+        self.assertEqual(s.uid_rifiutate_agriturismo(g, {}), set())         # archivio non configurato
+
+
 EVENTO_SITO = {
     "id": "booking7e", "status": "tentative", "summary": "[RICHIESTA] Appartamento Isabella - Mario Rossi",
     "creator": {"email": "booking-calendar-bot@alpesdoc-sito.iam.gserviceaccount.com"},
@@ -483,6 +558,14 @@ class TestYesAlpsPrenotazioni(unittest.TestCase):
         # una seconda lettura della stessa richiesta non la duplica
         pr.importa_da_yesalps(g, config, [nuova], TZ)
         self.assertEqual(sum(1 for e in g.eventi.values() if "YesAlps" in e.get("summary", "")), 1)
+        # Ed la rifiuta (va in archivio): una nuova lettura non la ricrea e il ritiro non tocca l'archivio
+        config["generale"] = {"calendario_archivio": "arc"}
+        (voce,) = [v for v in pr.elenca(g, config, OGGI, OGGI, TZ)[0] if v.origine == "yesalps"]
+        pr.rifiuta(g, voce, archivio="arc")
+        pr.importa_da_yesalps(g, config, [nuova], TZ)
+        import dataclasses
+        pr.importa_da_yesalps(g, config, [dataclasses.replace(nuova, stato="Cancelled")], TZ)
+        self.assertEqual([e["cal"] for e in g.eventi.values() if "YesAlps" in e.get("summary", "")], ["arc"])
 
     def test_richiesta_senza_alloggio_solo_avviso(self):
         """Senza calendario delle richieste: le richieste generiche danno solo un avviso."""
