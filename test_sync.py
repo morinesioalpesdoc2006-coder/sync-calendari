@@ -566,5 +566,68 @@ class TestYesAlpsPrenotazioni(unittest.TestCase):
         self.assertIn("ritirata", messaggi[0])
         self.assertEqual(registrate, [ritiro])
 
+    def test_rilettura_finestra_senza_doppioni(self):
+        """YesAlps consegna le richieste alla lettura: si rilegge l'ultimo mese e si scartano le già gestite."""
+        import datetime as dt
+        import sync_calendari as sc
+        from yesalps_alpinebits import RichiestaOspite
+
+        class ClientFinto:
+            def __init__(self, richieste):
+                self.richieste, self.letture, self.conferme = richieste, [], []
+
+            def leggi_richieste(self, hotel_code, da=None):
+                self.letture.append(da)
+                return list(self.richieste)
+
+            def conferma_ricezione(self, richieste):
+                self.conferme.append([r.id_yesalps for r in richieste])
+
+        config = {"yesalps": {"hotel_code": "H1"}, "alloggi": []}
+        r1 = RichiestaOspite("A", "14", 0, "Requested", "", None, dt.date(2027, 1, 2), dt.date(2027, 1, 4), ospiti=2)
+        client = ClientFinto([r1])
+        stato = {"_yesalps_richieste": {"da": "2026-11-28T00:00:00"}}
+        adesso = dt.datetime(2026, 12, 3, 9, 0, tzinfo=dt.timezone.utc)
+        g = GoogleFinto([])
+
+        messaggi, errori = sc.importa_richieste_yesalps(config, g, client, True, stato, adesso)   # prova
+        self.assertEqual(len(messaggi), 1)
+        self.assertEqual(client.conferme, [])                                  # la prova non conferma
+        self.assertEqual(stato["_yesalps_richieste"]["gestite"], {})          # e non segna nulla
+        self.assertEqual(client.letture[-1], dt.datetime(2026, 11, 28))          # dall'attivazione
+
+        messaggi, errori = sc.importa_richieste_yesalps(config, g, client, False, stato, adesso)
+        self.assertEqual((len(messaggi), client.conferme), (1, [["A"]]))
+        messaggi, _ = sc.importa_richieste_yesalps(config, g, client, False, stato, adesso)
+        self.assertEqual(messaggi, [])                                         # riletta: già gestita
+        self.assertEqual(len(client.conferme), 1)
+
+        # l'ospite la ritira: stesso uid, stato diverso → gestita di nuovo
+        client.richieste = [RichiestaOspite("A", "15", 0, "Cancelled", "", None, r1.inizio, r1.fine)]
+        messaggi, _ = sc.importa_richieste_yesalps(config, g, client, False, stato, adesso)
+        self.assertIn("ritirata", messaggi[0])
+        # dopo un mese la finestra non va oltre 30 giorni indietro
+        sc.importa_richieste_yesalps(config, g, client, False, stato, adesso + dt.timedelta(days=60))
+        self.assertEqual(client.letture[-1], dt.datetime(2027, 1, 2, 9, 0))    # 1/2 meno 30 giorni
+        # primo avvio senza stato: si parte da adesso, le richieste vecchie non entrano
+        nuovo = {}
+        sc.importa_richieste_yesalps(config, g, ClientFinto([]), True, nuovo, adesso)
+        self.assertEqual(nuovo["_yesalps_richieste"]["da"], "2026-12-03T09:00:00")
+
+    def test_lettura_con_data(self):
+        from yesalps_alpinebits import ClientAlpineBits
+        import datetime as dt
+        server = ServerAlpineBitsFinto(guest_requests=True)
+        post_originale = server.post
+
+        def post(url, auth, headers, files, timeout):
+            if files["action"][1] == "OTA_Read:GuestRequests":
+                server.richieste.append(("read", files["request"][1].decode(), headers))
+                return RispostaFinta(XML_GUEST_REQUESTS)
+            return post_originale(url, auth, headers, files, timeout)
+        server.post = post
+        ClientAlpineBits("https://x", "u", "p", sessione=server).leggi_richieste("H1", da=dt.datetime(2026, 11, 28))
+        self.assertIn('<SelectionCriteria Start="2026-11-28T00:00:00"/>', server.richieste[-1][1])
+
 if __name__ == "__main__":
     unittest.main()

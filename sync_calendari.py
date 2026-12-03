@@ -552,15 +552,40 @@ def aggiorna_yesalps(
     return esito
 
 
-def importa_richieste_yesalps(config: dict, google, client, dry_run: bool) -> tuple[list[str], list[str]]:
+GIORNI_RILETTURA_YESALPS = 30      # YesAlps considera al massimo l'ultimo mese
+
+
+def importa_richieste_yesalps(config: dict, google, client, dry_run: bool, stato: dict | None = None,
+                              adesso: dt.datetime | None = None) -> tuple[list[str], list[str]]:
+    """Legge da YesAlps le richieste dell'ultimo mese e registra solo quelle non ancora gestite.
+
+    Si rilegge sempre una finestra (e non solo "le non consegnate") perché YesAlps segna le richieste come
+    consegnate già alla lettura: se un giro si interrompe dopo la lettura, al giro dopo vengono riprese.
+    In `stato["_yesalps_richieste"]`: `da` = attivazione (le richieste precedenti non vengono importate)
+    e `gestite` = uid|stato già registrati (così un cambio di stato, es. annullata, viene visto).
+    """
     from prenotazioni import importa_da_yesalps
 
+    stato = stato if stato is not None else {}
+    adesso = adesso or dt.datetime.now(dt.timezone.utc)
+    memoria = stato.setdefault("_yesalps_richieste", {})
+    attivazione = dt.datetime.fromisoformat(memoria.setdefault("da", adesso.strftime("%Y-%m-%dT%H:%M:%S")))
+    da = max(attivazione.replace(tzinfo=None),
+             (adesso - dt.timedelta(days=GIORNI_RILETTURA_YESALPS)).replace(tzinfo=None))
+    gestite: dict[str, str] = memoria.setdefault("gestite", {})
+
     tz = ZoneInfo(config.get("generale", {}).get("fuso_orario", "Europe/Rome"))
-    richieste = client.leggi_richieste(config_yesalps(config).get("hotel_code", ""))
-    log.info("YesAlps: %d prenotazioni/richieste nuove", len(richieste))
-    messaggi, errori, registrate = importa_da_yesalps(google, config, richieste, tz, dry_run)
+    lette = client.leggi_richieste(config_yesalps(config).get("hotel_code", ""), da=da)
+    chiave = lambda r: f"{r.uid}|{r.stato}"  # noqa: E731
+    nuove = [r for r in lette if chiave(r) not in gestite]
+    log.info("YesAlps: %d richieste dal %s, %d da gestire", len(lette), f"{da:%d/%m/%Y}", len(nuove))
+    messaggi, errori, registrate = importa_da_yesalps(google, config, nuove, tz, dry_run)
     if registrate and not dry_run:
         client.conferma_ricezione(registrate)
+        oggi = adesso.date().isoformat()
+        gestite.update({chiave(r): oggi for r in registrate})
+        limite = (adesso - dt.timedelta(days=2 * GIORNI_RILETTURA_YESALPS)).date().isoformat()
+        memoria["gestite"] = {k: v for k, v in gestite.items() if v >= limite}
     return messaggi, errori
 
 
@@ -600,7 +625,7 @@ def main(argv: list[str] | None = None) -> int:
     if config.get("yesalps", {}).get("importa_prenotazioni", False):
         try:
             client = client_yesalps(config_yesalps(config))
-            m, e = importa_richieste_yesalps(config, google, client, args.dry_run)
+            m, e = importa_richieste_yesalps(config, google, client, args.dry_run, stato)
             messaggi += m
             errori += e
         except Exception as errore:  # noqa: BLE001

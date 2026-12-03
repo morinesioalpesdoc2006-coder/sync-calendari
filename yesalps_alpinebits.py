@@ -276,13 +276,20 @@ class ClientAlpineBits:
         self._invia(azione_freerooms(self.versione), xml)
         return modalita
 
-    def leggi_richieste(self, hotel_code: str) -> list[RichiestaOspite]:
-        """Scarica le richieste/prenotazioni non ancora confermate come ricevute."""
+    def leggi_richieste(self, hotel_code: str, da: dt.datetime | None = None) -> list[RichiestaOspite]:
+        """Scarica le richieste/prenotazioni.
+
+        Senza `da`: quelle non ancora consegnate (YesAlps le considera consegnate anche senza conferma di
+        ricezione, verificato il 3/12/2026). Con `da`: tutte quelle dal momento indicato (YesAlps considera al
+        massimo l'ultimo mese), anche già consegnate: è il modo sicuro, i doppioni li scarta chi chiama.
+        """
         capacita = self.handshake()
         if capacita and "action_OTA_Read" not in capacita:
             raise ErroreAlpineBits("Il server YesAlps non permette di leggere le prenotazioni (GuestRequests).")
+        criterio = f'<SelectionCriteria Start="{da:%Y-%m-%dT%H:%M:%S}"/>' if da else ""
         xml = (f'<?xml version="1.0" encoding="UTF-8"?><OTA_ReadRQ xmlns="{NS}" Version="7.000">'
-               f'<ReadRequests><HotelReadRequest HotelCode="{_attr(hotel_code)}"/></ReadRequests></OTA_ReadRQ>')
+               f'<ReadRequests><HotelReadRequest HotelCode="{_attr(hotel_code)}">{criterio}</HotelReadRequest>'
+               f'</ReadRequests></OTA_ReadRQ>')
         return leggi_guest_requests(self._invia("OTA_Read:GuestRequests", xml))
 
     def conferma_ricezione(self, richieste: list[RichiestaOspite]) -> None:
