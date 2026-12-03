@@ -26,7 +26,8 @@ from sync_calendari import (ORIGINE_AGRI, ORIGINE_GOOGLE, ORIGINE_YESALPS, STATO
 log = logging.getLogger("sync.prenotazioni")
 
 ORIGINE_CRUSCOTTO = "cruscotto"
-PREFISSI = ("[RICHIESTA]", "[DA CONFERMARE]", "[CONFERMATA]", "[RIFIUTATA]", "[ANNULLATA]")
+PREFISSI = ("[RICHIESTA]", "[DA CONFERMARE]", "[CONFERMATA]", "[RIFIUTATA]", "[ANNULLATA]",
+            "[DA ASSEGNARE]", "[ASSEGNATA]", "[SCARTATA]", "[RITIRATA]")
 NOMI_ORIGINE = {ORIGINE_AGRI: "agriturismo.it", ORIGINE_YESALPS: "YesAlps",
                 ORIGINE_CRUSCOTTO: "Cruscotto", "sito": "Sito web", ORIGINE_GOOGLE: "Google Calendar"}
 COLORE = {ORIGINE_AGRI: "6", ORIGINE_YESALPS: "9"}       # arancione, blu
@@ -256,44 +257,84 @@ def corpo_da_yesalps(richiesta, alloggio: dict) -> dict:
     }
 
 
+def calendario_richieste(config: dict) -> str:
+    """Calendario delle richieste YesAlps senza alloggio ("" se non configurato)."""
+    return (config.get("yesalps", {}) or {}).get("calendario_richieste", "") or ""
+
+
+def corpo_richiesta_generica(richiesta) -> dict:
+    """Evento per una richiesta YesAlps senza alloggio: aspetta che Ed scelga gli alloggi dal cruscotto."""
+    tipo = "Prenotazione" if richiesta.stato.lower() == "reserved" else "Richiesta di disponibilità"
+    return {
+        "summary": f"[DA ASSEGNARE] YesAlps - {richiesta.nome or 'Ospite'}",
+        "description": descrizione_prenotazione(
+            richiesta.nome or "Ospite", richiesta.email, richiesta.telefono, richiesta.ospiti or "", "",
+            richiesta.note, f"{tipo} da YesAlps (alloggio non indicato)\nRiferimento YesAlps: {richiesta.id_yesalps}"),
+        "start": {"date": richiesta.inizio.isoformat()},
+        "end": {"date": richiesta.fine.isoformat()},
+        "status": "tentative",
+        "transparency": "transparent",          # questo calendario non va sui portali: non deve segnare "occupato"
+        "colorId": COLORE[ORIGINE_YESALPS],
+        "extendedProperties": {"private": {"sync_source": ORIGINE_YESALPS, "sync_uid": richiesta.uid,
+                                           "sync_res": richiesta.id_yesalps, "sync_stato": STATO_IN_ATTESA}},
+    }
+
+
 def importa_da_yesalps(google, config: dict, richieste: list, tz, dry_run: bool = False) -> tuple[list[str], list[str], list]:
     """Registra in Google le richieste lette da YesAlps.
 
+    Con l'alloggio indicato: evento "da confermare" nel primo alloggio libero di quella tipologia.
+    Senza alloggio (richieste generiche alla struttura): evento nel calendario `calendario_richieste`,
+    da cui Ed sceglie gli alloggi nel cruscotto; se il calendario non è configurato, solo un avviso.
+
     Restituisce (messaggi, errori, richieste_registrate): solo le registrate vanno confermate come
     ricevute a YesAlps, così quelle non registrate vengono riproposte alla prossima esecuzione.
+    I messaggi finiscono nel registro di GitHub Actions, che è pubblico: mai nomi o contatti degli ospiti.
     """
     messaggi: list[str] = []
     errori: list[str] = []
     registrate = []
+    cal_richieste = calendario_richieste(config)
     calendari = [a["google_calendar_id"] for a in config["alloggi"] if a.get("yesalps")]
+    calendari += [cal_richieste] if cal_richieste else []
+    nomi = {a["google_calendar_id"]: a["nome"] for a in config["alloggi"]}
     for r in richieste:
         try:
+            periodo = f"{r.inizio:%d/%m/%Y} → {r.fine:%d/%m/%Y}"
+            generica = not r.categoria and not r.camera
             esistenti = [(cal, ev) for cal in calendari for ev in google.cerca(cal, "sync_res", r.id_yesalps)]
-            if not r.categoria and not r.camera and not esistenti:
-                # Richiesta alla struttura senza alloggio (es. preventivo per un gruppo): non si sa quale
-                # calendario bloccare, quindi solo un avviso (senza dati dell'ospite) e conferma di ricezione.
-                # L'alloggio lo sceglie Ed quando risponde dal portale.
-                periodo = f"{r.inizio:%d/%m/%Y} → {r.fine:%d/%m/%Y}"
-                if r.annullata:
-                    messaggi.append(f"❌ YesAlps: richiesta {periodo} ritirata dall'ospite")
-                else:
-                    tipo = "prenotazione" if r.stato.lower() == "reserved" else "richiesta di disponibilità"
-                    notti = (r.fine - r.inizio).days
-                    messaggi.append(f"📩 YesAlps: nuova {tipo} {periodo} ({notti} notti, {r.ospiti} ospiti), "
-                                    "alloggio non indicato: rispondi dal portale YesAlps")
-                registrate.append(r)
-                continue
             if r.annullata:
                 for cal, ev in esistenti:
-                    if not dry_run:
-                        google.elimina(cal, ev["id"])
-                    messaggi.append(f"❌ YesAlps: prenotazione {r.id_yesalps} annullata dall'ospite "
-                                    f"({titolo_pulito(ev.get('summary', ''))})")
+                    if cal == cal_richieste:
+                        if not dry_run:
+                            google.aggiorna(cal, ev["id"], {
+                                "summary": f"[RITIRATA] {titolo_pulito(ev.get('summary', ''))}",
+                                "extendedProperties": _privato(ev, sync_stato=STATO_RIFIUTATA)})
+                        messaggi.append(f"❌ YesAlps: richiesta {periodo} ritirata dall'ospite")
+                    else:
+                        if not dry_run:
+                            google.elimina(cal, ev["id"])
+                        messaggi.append(f"❌ YesAlps: prenotazione {r.id_yesalps} annullata dall'ospite "
+                                        f"({nomi.get(cal, 'alloggio')}, {periodo})")
+                if not esistenti and generica:
+                    messaggi.append(f"❌ YesAlps: richiesta {periodo} ritirata dall'ospite")
                 registrate.append(r)
                 continue
             if any(ev.get("extendedProperties", {}).get("private", {}).get("sync_uid") == r.uid
                    for _, ev in esistenti):
                 registrate.append(r)       # già registrata (es. conferma di ricezione non arrivata)
+                continue
+            if generica:
+                tipo = "prenotazione" if r.stato.lower() == "reserved" else "richiesta di disponibilità"
+                dettagli = f"{periodo} ({(r.fine - r.inizio).days} notti, {r.ospiti} ospiti)"
+                if cal_richieste:
+                    if not dry_run:
+                        google.crea(cal_richieste, corpo_richiesta_generica(r))
+                    messaggi.append(f"📩 YesAlps: nuova {tipo} {dettagli}: scegli gli alloggi nel cruscotto")
+                else:
+                    messaggi.append(f"📩 YesAlps: nuova {tipo} {dettagli}, alloggio non indicato: "
+                                    "rispondi dal portale YesAlps")
+                registrate.append(r)
                 continue
             alloggio, era_libero = scegli_alloggio(google, config, r, tz)
             if alloggio is None:
@@ -303,9 +344,60 @@ def importa_da_yesalps(google, config: dict, richieste: list, tz, dry_run: bool 
             if not dry_run:
                 google.crea(alloggio["google_calendar_id"], corpo_da_yesalps(r, alloggio))
             avviso = "" if era_libero else " ⚠️ DATE GIÀ OCCUPATE: controlla nel cruscotto"
-            messaggi.append(f"🕓 {alloggio['nome']}: nuova richiesta da YesAlps "
-                            f"{r.inizio:%d/%m/%Y} → {r.fine:%d/%m/%Y} ({r.nome}) – da confermare{avviso}")
+            messaggi.append(f"🕓 {alloggio['nome']}: nuova richiesta da YesAlps {periodo} – da confermare{avviso}")
             registrate.append(r)
         except Exception as errore:  # noqa: BLE001
             errori.append(f"⚠️ YesAlps: prenotazione {r.id_yesalps} non registrata ({errore}).")
     return messaggi, errori, registrate
+
+
+# --------------------------------------------------------------------------- #
+# Richieste YesAlps senza alloggio (azioni del cruscotto)
+# --------------------------------------------------------------------------- #
+def richieste_da_assegnare(google, config: dict, da: dt.date, a: dt.date, tz) -> list[Voce]:
+    """Richieste del calendario `calendario_richieste` ancora da assegnare (non scartate, non ritirate)."""
+    cal = calendario_richieste(config)
+    if not cal:
+        return []
+    contenitore = {"nome": "Richiesta YesAlps", "google_calendar_id": cal}
+    voci = [v for ev in google.elenca(cal, da, a) if (v := voce_da_evento(contenitore, ev, tz))]
+    return sorted((v for v in voci if v.stato == STATO_IN_ATTESA), key=lambda v: v.inizio)
+
+
+def assegna(google, richiesta: Voce, alloggi: list[dict], confermata: bool) -> list[dict]:
+    """Blocca le date della richiesta negli alloggi scelti e segna la richiesta come assegnata."""
+    if not alloggi:
+        raise ValueError("Scegli almeno un alloggio.")
+    privato = richiesta.evento.get("extendedProperties", {}).get("private", {})
+    riferimento = privato.get("sync_res", "")
+    stato = STATO_CONFERMATA if confermata else STATO_IN_ATTESA
+    creati = []
+    for alloggio in alloggi:
+        creati.append(google.crea(alloggio["google_calendar_id"], {
+            "summary": f"{'[CONFERMATA]' if confermata else '[DA CONFERMARE]'} YesAlps – {alloggio['nome']} - "
+                       f"{richiesta.ospite or 'Ospite'}",
+            "description": richiesta.evento.get("description", ""),
+            "start": {"date": richiesta.inizio.isoformat()},
+            "end": {"date": richiesta.fine.isoformat()},
+            "status": "confirmed" if confermata else "tentative",
+            "transparency": "opaque",
+            "colorId": COLORE[ORIGINE_YESALPS],
+            "extendedProperties": {"private": {
+                "sync_source": ORIGINE_YESALPS, "sync_res": riferimento,
+                "sync_uid": f"{privato.get('sync_uid', riferimento)}@{alloggio['google_calendar_id']}",
+                "sync_stato": stato}},
+        }))
+    google.aggiorna(richiesta.calendario, richiesta.evento["id"], {
+        "summary": f"[ASSEGNATA] {richiesta.titolo} → {', '.join(a['nome'] for a in alloggi)}",
+        "extendedProperties": _privato(richiesta.evento, sync_stato=STATO_CONFERMATA),
+    })
+    return creati
+
+
+def scarta(google, richiesta: Voce) -> dict:
+    """Richiesta non accettata: esce dalla lista, resta nel calendario come storico."""
+    return google.aggiorna(richiesta.calendario, richiesta.evento["id"], {
+        "summary": f"[SCARTATA] {richiesta.titolo}",
+        "colorId": "8",
+        "extendedProperties": _privato(richiesta.evento, sync_stato=STATO_RIFIUTATA),
+    })

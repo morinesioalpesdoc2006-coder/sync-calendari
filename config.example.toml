@@ -30,6 +30,10 @@ client_id = "alpesdoc-sync"
 # Scarica da YesAlps richieste e prenotazioni (AlpineBits GuestRequests) e le mette "da confermare".
 # Da attivare solo se YesAlps conferma che il suo server lo supporta.
 importa_prenotazioni = false
+# Calendario Google dove finiscono le richieste YesAlps SENZA alloggio (es. preventivi per gruppi):
+# non blocca date; dal cruscotto scegli gli alloggi e le date vengono bloccate lì.
+# Vuoto = per queste richieste solo un avviso.
+calendario_richieste = ""
 
 # Cruscotto (cruscotto.py)
 [cruscotto]

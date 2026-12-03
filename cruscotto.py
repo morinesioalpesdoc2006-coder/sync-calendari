@@ -18,6 +18,7 @@ Prova senza Google:   CRUSCOTTO_DEMO=1 streamlit run cruscotto.py
 """
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import hmac
 import os
@@ -72,6 +73,7 @@ def controlla_password() -> None:
 # --------------------------------------------------------------------------- #
 CONFIG_DEMO = {
     "generale": {"fuso_orario": "Europe/Rome", "blocca_richieste": True},
+    "yesalps": {"calendario_richieste": "demo-richieste"},
     "alloggi": [{"nome": n, "google_calendar_id": f"demo-{i}", "yesalps": True}
                 for i, n in enumerate(["Appartamento Regina delle Alpi", "Appartamento Annalisa",
                                        "Appartamento Isotta", "Appartamento Isabella", "Appartamento Panorama",
@@ -104,6 +106,11 @@ class GoogleDemo:
         self._ev("demo-6", d(3), d(5), "Paolo Gallo", "confirmed", "Nome: Paolo Gallo")
         self._ev("demo-7", d(20), d(27), "[CONFERMATA] Camera Bucaneve - Sara Ricci", "confirmed",
                  "Nome: Sara Ricci\nOspiti: 2")
+        self._ev("demo-richieste", d(21), d(24), "[DA ASSEGNARE] YesAlps - Famiglia Weber", "tentative",
+                 "Richiesta di disponibilità da YesAlps (alloggio non indicato)\nRiferimento YesAlps: 6518772\n"
+                 "OSPITE\nNome: Famiglia Weber\nEmail: weber@example.com\nDETTAGLI\nOspiti: 16\n\n"
+                 "Note: Due famiglie con un cane", privato={"sync_source": ORIGINE_YESALPS, "sync_stato": STATO_IN_ATTESA,
+                                                            "sync_uid": "6518772", "sync_res": "6518772"})
 
     def _ev(self, cal, inizio, fine, titolo, stato, descrizione="", privato=None, creatore="morinesio@example.com"):
         self.n += 1
@@ -155,6 +162,54 @@ def avvia_sincronizzazione(config: dict) -> str:
         return "Sincronizzazione avviata: i portali si aggiornano tra pochi minuti."
     except requests.RequestException as errore:
         return f"Sincronizzazione non avviata ({errore}): partirà da sola entro 20 minuti."
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def ultima_sincronizzazione(repo: str) -> dict | None:
+    """Ultima esecuzione del workflow su GitHub (repository pubblico: basta l'API senza token)."""
+    if DEMO or not repo:
+        return None
+    token = os.environ.get("GITHUB_TOKEN_SYNC", "")
+    try:
+        r = requests.get(f"https://api.github.com/repos/{repo}/actions/workflows/sync.yml/runs",
+                         params={"per_page": 5}, timeout=10,
+                         headers={"Accept": "application/vnd.github+json",
+                                  **({"Authorization": f"Bearer {token}"} if token else {})})
+        r.raise_for_status()
+        finite = [x for x in r.json().get("workflow_runs", []) if x.get("status") == "completed"]
+    except (requests.RequestException, ValueError):
+        return None
+    if not finite:
+        return None
+    x = finite[0]
+    return {"esito": x.get("conclusion"), "url": x.get("html_url", ""),
+            "quando": dt.datetime.fromisoformat(x["updated_at"].replace("Z", "+00:00"))}
+
+
+def mostra_notifiche(config: dict, tz, da_confermare: int, da_assegnare: int) -> None:
+    """Notifiche dell'app: novità da gestire e salute della sincronizzazione (a ogni apertura)."""
+    novita = []
+    if da_assegnare:
+        novita.append(f"📩 {da_assegnare} richiest{'a' if da_assegnare == 1 else 'e'} YesAlps da assegnare a un alloggio")
+    if da_confermare:
+        novita.append(f"🕓 {da_confermare} prenotazion{'e' if da_confermare == 1 else 'i'} da confermare")
+    sync = ultima_sincronizzazione(config.get("cruscotto", {}).get("github_repo", ""))
+    if sync:
+        ora = sync["quando"].astimezone(tz)
+        quando = f"{'oggi' if ora.date() == dt.datetime.now(tz).date() else f'il {ora:%d/%m}'} alle {ora:%H:%M}"
+        vecchia = dt.datetime.now(dt.timezone.utc) - sync["quando"] > dt.timedelta(hours=3)
+        if sync["esito"] != "success":
+            novita.append(f"⚠️ L'ultima sincronizzazione ({quando}) non è riuscita")
+            st.error(f"⚠️ L'ultima sincronizzazione dei portali ({quando}) non è riuscita. "
+                     f"[Vedi i dettagli su GitHub]({sync['url']})")
+        elif vecchia:
+            st.warning(f"⏳ Ultima sincronizzazione dei portali {quando}: da più di 3 ore non ne parte una.")
+        else:
+            st.caption(f"✅ Portali sincronizzati {quando}.")
+    if novita and not st.session_state.get("notifiche_mostrate"):
+        for testo in novita:
+            st.toast(testo, icon="🔔")
+        st.session_state["notifiche_mostrate"] = True
 
 
 def dopo_azione(testo: str, config: dict, voce: pr.Voce | None = None, confermata: bool | None = None) -> None:
@@ -231,10 +286,69 @@ def scheda(v: pr.Voce, google, config: dict, azioni: str, sezione: str) -> None:
                         dopo_azione(f"Annullata: {v.ospite} – {v.alloggio}. Le date sono di nuovo libere.", config, v)
 
 
-def vista_da_confermare(voci, google, config) -> None:
+def occupato(voci: list[pr.Voce], alloggio: str, inizio: dt.date, fine: dt.date) -> list[pr.Voce]:
+    return [v for v in voci if v.alloggio == alloggio and v.stato != STATO_RIFIUTATA
+            and v.inizio < fine and inizio < v.fine]
+
+
+def scheda_da_assegnare(r: pr.Voce, voci, google, config) -> None:
+    chiave = r.evento["id"]
+    with st.container(border=True):
+        st.markdown(f"🔵 **YesAlps · alloggio non indicato**")
+        st.markdown(f"### {r.ospite or 'Ospite'}")
+        st.write(periodo(r))
+        dettagli = [x for x in (f"👥 {r.ospiti}" if r.ospiti else "", f"📞 {r.telefono}" if r.telefono else "",
+                                f"✉️ {r.email}" if r.email else "") if x]
+        if dettagli:
+            st.write(" · ".join(dettagli))
+        if r.note:
+            st.write(f"📝 {r.note}")
+        occupati = {a["nome"]: occupato(voci, a["nome"], r.inizio, r.fine) for a in config["alloggi"]}
+        nomi = [a["nome"] for a in config["alloggi"]]
+        liberi = [n for n in nomi if not occupati[n]]
+        st.caption("Liberi in queste date: " + (", ".join(liberi) if liberi else "nessuno"))
+        scelti = st.multiselect("Alloggi da bloccare", nomi, key=f"all{chiave}", placeholder="Scegli uno o più alloggi",
+                                format_func=lambda n: n if not occupati[n] else f"{n} (occupato)")
+        presi = [n for n in scelti if occupati[n]]
+        forza = False
+        if presi:
+            st.warning("Già occupati in queste date: " + "; ".join(
+                f"{n} ({', '.join(f'{o.ospite} {o.inizio:%d/%m}→{o.fine:%d/%m}' for o in occupati[n])})" for n in presi))
+            forza = st.checkbox("Blocca lo stesso", key=f"forza{chiave}")
+        stato = st.radio("Stato", ["In attesa di conferma", "Confermata"], horizontal=True, key=f"st{chiave}")
+        c1, c2 = st.columns(2)
+        if c1.button("📌 Blocca le date", key=f"ass{chiave}", type="primary", use_container_width=True,
+                     disabled=not scelti or (bool(presi) and not forza)):
+            alloggi = [a for a in config["alloggi"] if a["nome"] in scelti]
+            confermata = stato == "Confermata"
+            pr.assegna(google, r, alloggi, confermata)
+            per_mail = dataclasses.replace(r, alloggio=", ".join(scelti), origine=ORIGINE_YESALPS)
+            dopo_azione(f"Date bloccate: {r.ospite} – {', '.join(scelti)}, {periodo(r)} "
+                        f"({'confermata' if confermata else 'in attesa di conferma'}).",
+                        config, per_mail, True if confermata else None)
+        if c2.button("🗑️ Scarta", key=f"sc{chiave}", use_container_width=True):
+            st.session_state[f"conferma_sc{chiave}"] = True
+        if st.session_state.get(f"conferma_sc{chiave}"):
+            st.caption("La richiesta esce dall'elenco e non blocca nulla.")
+            if st.button("Sì, scarta", key=f"sisc{chiave}"):
+                pr.scarta(google, r)
+                per_mail = dataclasses.replace(r, alloggio="Alpes d'OC", origine=ORIGINE_YESALPS)
+                dopo_azione(f"Scartata: richiesta di {r.ospite}, {periodo(r)}.", config, per_mail, False)
+
+
+def vista_da_confermare(voci, google, config, richieste=()) -> None:
     attesa = [v for v in voci if v.stato == STATO_IN_ATTESA]
+    if richieste:
+        st.subheader(f"📩 Richieste YesAlps da assegnare ({len(richieste)})")
+        st.caption("Richieste alla struttura senza alloggio: non bloccano ancora nessuna data. "
+                   "Scegli gli alloggi e premi «Blocca le date».")
+        for r in richieste:
+            scheda_da_assegnare(r, voci, google, config)
+        if attesa:
+            st.subheader(f"🕓 Da confermare ({len(attesa)})")
     if not attesa:
-        st.info("Nessuna richiesta da confermare. 🎉")
+        if not richieste:
+            st.info("Nessuna richiesta da confermare. 🎉")
         return
     if config.get("generale", {}).get("blocca_richieste", True):
         st.caption("Le date di queste richieste sono già bloccate su tutti i portali finché non decidi.")
@@ -331,18 +445,28 @@ def prenotazioni_main() -> None:
         st.error(errore)
     voci = [v for v in voci if v.fine > oggi]
 
+    try:
+        richieste = pr.richieste_da_assegnare(google, config, oggi - dt.timedelta(days=1),
+                                              oggi + dt.timedelta(days=31 * mesi), tz)
+    except Exception as errore:  # noqa: BLE001
+        richieste = []
+        st.error(f"Richieste YesAlps non leggibili ({errore})")
+    richieste = [r for r in richieste if r.fine > oggi]
     in_attesa = sum(1 for v in voci if v.stato == STATO_IN_ATTESA)
+    mostra_notifiche(config, tz, in_attesa, len(richieste))
+    da_fare = in_attesa + len(richieste)
+
     c1, c2, c3 = st.columns(3)
-    c1.metric("Da confermare", in_attesa)
+    c1.metric("Da confermare", da_fare)
     c2.metric("Arrivi nei prossimi 7 giorni",
               sum(1 for v in voci if v.stato == STATO_CONFERMATA and oggi <= v.inizio < oggi + dt.timedelta(days=7)))
     c3.metric("Alloggi occupati stanotte",
               f"{len({v.alloggio for v in voci if v.stato == STATO_CONFERMATA and v.inizio <= oggi < v.fine})}"
               f" / {len(config['alloggi'])}")
 
-    schede = st.tabs([f"🕓 Da confermare ({in_attesa})", "📅 Occupazione", "➕ Nuova prenotazione", "📋 Prenotazioni"])
+    schede = st.tabs([f"🕓 Da confermare ({da_fare})", "📅 Occupazione", "➕ Nuova prenotazione", "📋 Prenotazioni"])
     with schede[0]:
-        vista_da_confermare(voci, google, config)
+        vista_da_confermare(voci, google, config, richieste)
     with schede[1]:
         vista_occupazione(voci, config, oggi)
     with schede[2]:
@@ -351,6 +475,7 @@ def prenotazioni_main() -> None:
         vista_elenco(voci, google, config)
 
     if st.button("🔄 Aggiorna"):
+        ultima_sincronizzazione.clear()
         st.rerun()
 
 

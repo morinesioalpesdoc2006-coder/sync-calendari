@@ -151,7 +151,7 @@ def _prenotazione_da_ics(ev: dict[str, str], origine: str, tz: ZoneInfo) -> Pren
         inizio = _data_ics(ev["DTSTART"], tz)
         fine = _data_ics(ev["DTEND"], tz) if "DTEND" in ev else inizio + UN_GIORNO
     except ValueError:
-        log.warning("Evento iCal con date non leggibili, ignorato: %s", ev)
+        log.warning("Evento iCal con date non leggibili, ignorato (UID %s).", ev.get("UID", "?"))  # niente nomi: log pubblico
         return None
     if fine <= inizio:
         fine = inizio + UN_GIORNO
@@ -595,8 +595,9 @@ def main(argv: list[str] | None = None) -> int:
     errori: list[str] = []
     client = None
 
-    # YesAlps -> Google: nuove richieste e prenotazioni, registrate come "da confermare"
-    if yesalps_auto and config.get("yesalps", {}).get("importa_prenotazioni", False):
+    # YesAlps -> Google: nuove richieste e prenotazioni, registrate come "da confermare".
+    # Indipendente da `attivo` (invio delle disponibilità): leggere non cambia niente su YesAlps.
+    if config.get("yesalps", {}).get("importa_prenotazioni", False):
         try:
             client = client_yesalps(config_yesalps(config))
             m, e = importa_richieste_yesalps(config, google, client, args.dry_run)

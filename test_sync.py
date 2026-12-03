@@ -474,7 +474,7 @@ class TestYesAlpsPrenotazioni(unittest.TestCase):
         self.assertEqual(sum(1 for e in g.eventi.values() if "YesAlps" in e.get("summary", "")), 1)
 
     def test_richiesta_senza_alloggio_solo_avviso(self):
-        """Le richieste generiche alla struttura (come quelle reali di YesAlps) non toccano i calendari."""
+        """Senza calendario delle richieste: le richieste generiche danno solo un avviso."""
         import datetime as dt
         import prenotazioni as pr
         from yesalps_alpinebits import RichiestaOspite
@@ -490,9 +490,81 @@ class TestYesAlpsPrenotazioni(unittest.TestCase):
         self.assertEqual(g.eventi, {})                                # nessun calendario bloccato
         self.assertEqual(registrate, [gruppo, ritirata])              # confermate: l'avviso arriva una volta sola
         self.assertIn("24/12/2026 → 27/12/2026 (3 notti, 16 ospiti)", messaggi[0])
-        self.assertNotIn("Rossi", " ".join(messaggi))                 # niente dati dell'ospite negli avvisi
+        self.assertNotIn("Rossi", " ".join(messaggi))                 # niente dati dell'ospite (log pubblico)
         self.assertIn("ritirata", messaggi[1])
 
+    def test_richiesta_senza_alloggio_assegnata_dal_cruscotto(self):
+        """Richiesta generica → calendario delle richieste → Ed sceglie gli alloggi → date bloccate lì."""
+        import datetime as dt
+        import prenotazioni as pr
+        from sync_calendari import STATO_CONFERMATA, STATO_IN_ATTESA, STATO_RIFIUTATA
+        from yesalps_alpinebits import RichiestaOspite
+
+        class GoogleCalendari(GoogleFinto):
+            def elenca(self, cal, da, a):
+                return [e for e in self.eventi.values() if e.get("cal") == cal]
+
+            def crea(self, cal, corpo):
+                return super().crea(cal, dict(corpo, cal=cal))
+
+            def cerca(self, cal, chiave, valore):
+                return [e for e in super().cerca(cal, chiave, valore) if e.get("cal") == cal]
+
+        config = {"yesalps": {"calendario_richieste": "rich"}, "alloggi": [
+            {"nome": "Isotta", "google_calendar_id": "c1", "yesalps": True},
+            {"nome": "Isabella", "google_calendar_id": "c2", "yesalps": True}]}
+        gruppo = RichiestaOspite("6518772", "14", 0, "Requested", "", None, dt.date(2026, 12, 24),
+                                 dt.date(2026, 12, 27), nome="Mario Rossi", email="m@example.com", ospiti=8)
+        altra = RichiestaOspite("6518774", "14", 0, "Requested", "", None, dt.date(2027, 1, 2),
+                                dt.date(2027, 1, 4), nome="Anna Neri", ospiti=2)
+        g = GoogleCalendari([])
+        messaggi, errori, registrate = pr.importa_da_yesalps(g, config, [gruppo, altra], TZ)
+        self.assertFalse(errori)
+        self.assertEqual(registrate, [gruppo, altra])
+        self.assertEqual({e["cal"] for e in g.eventi.values()}, {"rich"})   # nessun alloggio bloccato
+        self.assertIn("scegli gli alloggi nel cruscotto", messaggi[0])
+        self.assertNotIn("Rossi", " ".join(messaggi))
+        # la stessa richiesta riletta (conferma di ricezione persa) non si duplica
+        pr.importa_da_yesalps(g, config, [gruppo], TZ)
+        self.assertEqual(len(g.eventi), 2)
+
+        da_fare = pr.richieste_da_assegnare(g, config, dt.date(2026, 12, 1), dt.date(2027, 12, 1), TZ)
+        self.assertEqual([(r.ospite, r.email, r.ospiti) for r in da_fare],
+                         [("Mario Rossi", "m@example.com", "8"), ("Anna Neri", "", "2")])
+
+        alloggi = config["alloggi"]
+        creati = pr.assegna(g, da_fare[0], alloggi, confermata=False)
+        self.assertEqual([c["cal"] for c in creati], ["c1", "c2"])
+        for c in creati:
+            privato = c["extendedProperties"]["private"]
+            self.assertEqual((c["status"], c["transparency"], privato["sync_stato"], privato["sync_res"]),
+                             ("tentative", "opaque", STATO_IN_ATTESA, "6518772"))
+            self.assertEqual((c["start"]["date"], c["end"]["date"]), ("2026-12-24", "2026-12-27"))
+        self.assertEqual(len({c["extendedProperties"]["private"]["sync_uid"] for c in creati}), 2)
+        # le prenotazioni create bloccano le date nel cruscotto (e quindi sui portali)
+        voci, _ = pr.elenca(g, config, dt.date(2026, 12, 1), dt.date(2027, 1, 31), TZ)
+        self.assertEqual(sorted(v.alloggio for v in voci if v.stato == STATO_IN_ATTESA), ["Isabella", "Isotta"])
+
+        pr.scarta(g, da_fare[1])
+        self.assertEqual(pr.richieste_da_assegnare(g, config, dt.date(2026, 12, 1), dt.date(2027, 12, 1), TZ), [])
+        richiesta = g.eventi[da_fare[0].evento["id"]]
+        self.assertTrue(richiesta["summary"].startswith("[ASSEGNATA]"))
+        self.assertEqual(richiesta["extendedProperties"]["private"]["sync_stato"], STATO_CONFERMATA)
+        self.assertEqual(g.eventi[da_fare[1].evento["id"]]["extendedProperties"]["private"]["sync_stato"],
+                         STATO_RIFIUTATA)
+        with self.assertRaises(ValueError):
+            pr.assegna(g, da_fare[0], [], confermata=True)
+
+        # l'ospite ritira la richiesta non ancora assegnata: segnata come ritirata, non cancellata
+        g2 = GoogleCalendari([])
+        pr.importa_da_yesalps(g2, config, [altra], TZ)
+        ritiro = RichiestaOspite("6518774", "15", 0, "Cancelled", "", None, altra.inizio, altra.fine)
+        messaggi, _, registrate = pr.importa_da_yesalps(g2, config, [ritiro], TZ)
+        (evento,) = g2.eventi.values()
+        self.assertTrue(evento["summary"].startswith("[RITIRATA]"))
+        self.assertEqual(evento["extendedProperties"]["private"]["sync_stato"], STATO_RIFIUTATA)
+        self.assertIn("ritirata", messaggi[0])
+        self.assertEqual(registrate, [ritiro])
 
 if __name__ == "__main__":
     unittest.main()
