@@ -61,7 +61,8 @@ except Exception:  # noqa: BLE001  (nessun file di segreti: va bene in locale)
 # Accesso
 # --------------------------------------------------------------------------- #
 def controlla_password() -> None:
-    if DEMO or st.session_state.get("entrato"):
+    # Senza password: prova, oppure avvio dall'icona sul desktop (raggiungibile solo da questo computer).
+    if DEMO or os.environ.get("CRUSCOTTO_SOLO_QUESTO_PC") == "1" or st.session_state.get("entrato"):
         return
     attesa = os.environ.get("CRUSCOTTO_PASSWORD", "")
     _, centro, _ = st.columns([1, 1.3, 1])
