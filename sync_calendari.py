@@ -519,6 +519,10 @@ def aggiorna_yesalps(
         if not alloggio.get("yesalps_codice_categoria"):
             esito.errori.append(f"⚠️ YesAlps: manca 'yesalps_codice_categoria' per {alloggio['nome']}.")
             return esito
+        if len(alloggio["yesalps_codice_categoria"]) > 8:   # limite dello schema AlpineBits (InvTypeCode)
+            esito.errori.append(f"⚠️ YesAlps: il codice '{alloggio['yesalps_codice_categoria']}' di {alloggio['nome']} "
+                                "supera gli 8 caratteri ammessi da AlpineBits. Invio saltato.")
+            return esito
         unita.append(UnitaYesAlps(alloggio["yesalps_codice_categoria"], alloggio.get("yesalps_codice_camera"),
                                   frozenset(notti_per_alloggio[alloggio["nome"]])))
     if not unita:

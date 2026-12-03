@@ -277,6 +277,17 @@ class TestYesAlps(unittest.TestCase):
                            adesso=ora + dt.timedelta(hours=2))
         self.assertEqual(len(server.richieste), 3)          # cambiata la disponibilità: reinvio (handshake già fatto)
 
+    def test_codice_troppo_lungo_non_invia(self):
+        """AlpineBits ammette InvTypeCode di al massimo 8 caratteri (YesAlps rifiutava 'RODODENDRO')."""
+        server = ServerAlpineBitsFinto()
+        from yesalps_alpinebits import ClientAlpineBits
+        client = ClientAlpineBits("https://x", "u", "p", sessione=server)
+        config = {"yesalps": {"attivo": True, "hotel_code": "H1"},
+                  "alloggi": [{"nome": "Rododendro", "yesalps": True, "yesalps_codice_categoria": "RODODENDRO"}]}
+        esito = s.aggiorna_yesalps(config, {"Rododendro": set()}, {}, OGGI, False, client=client)
+        self.assertIn("8 caratteri", esito.errori[0])
+        self.assertEqual(server.richieste, [])
+
 
 
 class TestRichiesteDalSito(unittest.TestCase):
