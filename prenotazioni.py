@@ -93,6 +93,12 @@ def _campo(descrizione: str, *etichette: str) -> str:
     return ""
 
 
+def _note(descrizione: str) -> str:
+    """Le note sono l'ultima voce della descrizione e possono essere su più righe (es. quelle di YesAlps)."""
+    trovato = re.search(r"^\s*Note\s*:\s*(.+)", descrizione, re.IGNORECASE | re.MULTILINE | re.DOTALL)
+    return trovato.group(1).strip() if trovato else ""
+
+
 def voce_da_evento(alloggio: dict, evento: dict, tz) -> Voce | None:
     p = da_evento_google(evento, tz)
     if p is None:
@@ -106,7 +112,7 @@ def voce_da_evento(alloggio: dict, evento: dict, tz) -> Voce | None:
         alloggio=alloggio["nome"], calendario=alloggio["google_calendar_id"], evento=evento,
         inizio=p.inizio, fine=p.fine, stato=p.stato, origine=origine_evento(evento), titolo=titolo,
         ospite=ospite, email=_campo(descrizione, "Email", "E-mail"), telefono=_campo(descrizione, "Telefono", "Tel"),
-        ospiti=_campo(descrizione, "Ospiti"), prezzo=_campo(descrizione, "Prezzo"), note=_campo(descrizione, "Note"),
+        ospiti=_campo(descrizione, "Ospiti"), prezzo=_campo(descrizione, "Prezzo"), note=_note(descrizione),
     )
 
 

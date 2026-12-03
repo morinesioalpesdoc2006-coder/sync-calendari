@@ -529,6 +529,9 @@ class TestYesAlpsPrenotazioni(unittest.TestCase):
         self.assertEqual(len(g.eventi), 2)
 
         da_fare = pr.richieste_da_assegnare(g, config, dt.date(2026, 12, 1), dt.date(2027, 12, 1), TZ)
+        self.assertEqual(da_fare[0].note, "")
+        self.assertEqual(pr._note("Nome: X\n\nNote: Arrivo: lunedì\nAnimali: no\nPROVA"),
+                         "Arrivo: lunedì\nAnimali: no\nPROVA")
         self.assertEqual([(r.ospite, r.email, r.ospiti) for r in da_fare],
                          [("Mario Rossi", "m@example.com", "8"), ("Anna Neri", "", "2")])
 

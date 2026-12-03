@@ -153,7 +153,7 @@ def avvia_sincronizzazione(config: dict) -> str:
     if DEMO:
         return "Modalità prova: nessuna sincronizzazione reale."
     if not (repo and token):
-        return "I portali si aggiorneranno alla prossima sincronizzazione automatica (entro 20 minuti)."
+        return "I portali si aggiorneranno alla prossima sincronizzazione automatica."
     try:
         r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/sync.yml/dispatches",
                           headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
@@ -161,7 +161,7 @@ def avvia_sincronizzazione(config: dict) -> str:
         r.raise_for_status()
         return "Sincronizzazione avviata: i portali si aggiornano tra pochi minuti."
     except requests.RequestException as errore:
-        return f"Sincronizzazione non avviata ({errore}): partirà da sola entro 20 minuti."
+        return f"Sincronizzazione non avviata ({errore}): partirà da sola al prossimo giro automatico."
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -260,7 +260,7 @@ def scheda(v: pr.Voce, google, config: dict, azioni: str, sezione: str) -> None:
             if dettagli:
                 st.write(" · ".join(dettagli))
             if v.note:
-                st.write(f"📝 {v.note}")
+                st.markdown("📝 " + v.note.replace("\n", "  \n"))
             if v.conflitto:
                 st.warning("Queste date si sovrappongono a un'altra prenotazione dello stesso alloggio.")
         with destra:
@@ -302,7 +302,7 @@ def scheda_da_assegnare(r: pr.Voce, voci, google, config) -> None:
         if dettagli:
             st.write(" · ".join(dettagli))
         if r.note:
-            st.write(f"📝 {r.note}")
+            st.markdown("📝 " + r.note.replace("\n", "  \n"))
         occupati = {a["nome"]: occupato(voci, a["nome"], r.inizio, r.fine) for a in config["alloggi"]}
         nomi = [a["nome"] for a in config["alloggi"]]
         liberi = [n for n in nomi if not occupati[n]]
