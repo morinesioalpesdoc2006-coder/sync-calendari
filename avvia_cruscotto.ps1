@@ -6,12 +6,12 @@ $Host.UI.RawUI.WindowTitle = "Prenotazioni Alpes d'OC - non chiudere questa fine
 Set-Location -LiteralPath $PSScriptRoot
 $indirizzo = "http://localhost:8510"
 
-# Già acceso? Basta riaprirlo nel browser.
-try {
-    Invoke-WebRequest "$indirizzo/_stcore/health" -UseBasicParsing -TimeoutSec 2 | Out-Null
+# Già acceso? Basta riaprirlo nel browser. (Si guarda se la porta è in ascolto: Invoke-WebRequest su
+# "localhost" in Windows PowerShell può andare in timeout anche quando il cruscotto risponde.)
+if (Get-NetTCPConnection -LocalPort 8510 -State Listen -ErrorAction SilentlyContinue) {
     Start-Process $indirizzo
     exit
-} catch {}
+}
 
 # Sul computer niente password: il cruscotto si raggiunge solo da qui (server.address localhost).
 $env:CRUSCOTTO_SOLO_QUESTO_PC = "1"
@@ -26,11 +26,11 @@ Start-Job -ArgumentList $indirizzo -ScriptBlock {
     param($indirizzo)
     for ($i = 0; $i -lt 120; $i++) {
         Start-Sleep -Seconds 1
-        try {
-            Invoke-WebRequest "$indirizzo/_stcore/health" -UseBasicParsing -TimeoutSec 2 | Out-Null
+        if (Get-NetTCPConnection -LocalPort 8510 -State Listen -ErrorAction SilentlyContinue) {
+            Start-Sleep -Seconds 1
             Start-Process $indirizzo
             return
-        } catch {}
+        }
     }
 } | Out-Null
 & "$PSScriptRoot\.venv\Scripts\python.exe" -m streamlit run cruscotto.py `
