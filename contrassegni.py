@@ -16,7 +16,9 @@ Ogni dato entra come "movimento" con una data: il riepilogo di un periodo si ric
 quindi i registri quadrano per costruzione e i controlli segnalano solo giacenze che andrebbero sotto zero
 o dati mancanti.
 
-I dati stanno in un file JSON (predefinito dati/contrassegni.json, oppure la variabile CONTRASSEGNI_FILE).
+I dati stanno in un file JSON: su Google Drive (ArchivioDrive, usato dal cruscotto quando in configurazione c'è
+[contrassegni].drive_id, così il PC e la versione online vedono gli stessi dati) oppure su disco (Archivio,
+predefinito dati/contrassegni.json o la variabile CONTRASSEGNI_FILE).
 """
 from __future__ import annotations
 
@@ -116,8 +118,20 @@ def dati_vuoti() -> dict:
     }
 
 
+def completa(dati: dict) -> dict:
+    """Aggiunge le parti mancanti (file nuovo o creato da una versione precedente)."""
+    base = dati_vuoti()
+    for chiave, valore in base.items():
+        dati.setdefault(chiave, valore)
+    for chiave, valore in base["iniziali"].items():
+        dati["iniziali"].setdefault(chiave, valore)
+    return dati
+
+
 class Archivio:
     """Legge e scrive i registri su un file JSON (scrittura atomica)."""
+
+    descrizione = property(lambda self: f"nel file `{self.percorso}` di questo computer")
 
     def __init__(self, percorso: str | Path | None = None):
         self.percorso = Path(percorso or os.environ.get("CONTRASSEGNI_FILE", "dati/contrassegni.json"))
@@ -125,13 +139,7 @@ class Archivio:
     def carica(self) -> dict:
         if not self.percorso.exists():
             return dati_vuoti()
-        dati = json.loads(self.percorso.read_text(encoding="utf-8"))
-        base = dati_vuoti()
-        for chiave, valore in base.items():
-            dati.setdefault(chiave, valore)
-        for chiave, valore in base["iniziali"].items():
-            dati["iniziali"].setdefault(chiave, valore)
-        return dati
+        return completa(json.loads(self.percorso.read_text(encoding="utf-8")))
 
     def salva(self, dati: dict) -> None:
         self.percorso.parent.mkdir(parents=True, exist_ok=True)
@@ -139,6 +147,47 @@ class Archivio:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(dati, f, ensure_ascii=False, indent=2)
         os.replace(provvisorio, self.percorso)
+
+
+class ArchivioDrive:
+    """Legge e scrive i registri in un file JSON su Google Drive, con il service account della sincronizzazione.
+
+    Il file appartiene all'account Google dell'agriturismo ed è condiviso con il service account come editor
+    (un service account non ha spazio suo su Drive, quindi non può crearlo, solo aggiornarlo).
+    """
+
+    SCOPES = ["https://www.googleapis.com/auth/drive"]
+    descrizione = "su Google Drive (file «Contrassegni - dati del cruscotto»)"
+
+    def __init__(self, id_file: str, credenziali_file: str | None = None, api=None):
+        self.id_file = id_file
+        self._api = api or self._collega(credenziali_file)
+
+    def _collega(self, credenziali_file: str | None):
+        from google.oauth2 import service_account
+        from googleapiclient.discovery import build
+
+        info = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
+        if info:
+            cred = service_account.Credentials.from_service_account_info(json.loads(info), scopes=self.SCOPES)
+        elif credenziali_file and Path(credenziali_file).exists():
+            cred = service_account.Credentials.from_service_account_file(credenziali_file, scopes=self.SCOPES)
+        else:
+            raise RuntimeError("Credenziali Google mancanti per leggere i Contrassegni da Drive.")
+        return build("drive", "v3", credentials=cred, cache_discovery=False)
+
+    def carica(self) -> dict:
+        testo = self._api.files().get_media(fileId=self.id_file).execute()
+        testo = testo.decode("utf-8") if isinstance(testo, bytes) else (testo or "")
+        dati = json.loads(testo) if testo.strip() else {}
+        return completa(dati) if dati else dati_vuoti()
+
+    def salva(self, dati: dict) -> None:
+        from googleapiclient.http import MediaIoBaseUpload
+
+        corpo = json.dumps(dati, ensure_ascii=False, indent=2).encode("utf-8")
+        media = MediaIoBaseUpload(io.BytesIO(corpo), mimetype="application/json", resumable=False)
+        self._api.files().update(fileId=self.id_file, media_body=media).execute()
 
 
 def nuovo_movimento(tipo: str, data: dt.date, **campi) -> dict:

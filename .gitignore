@@ -7,3 +7,4 @@ __pycache__/
 dati/
 CLAUDE.md
 .claude/
+segreti_streamlit_cloud.toml

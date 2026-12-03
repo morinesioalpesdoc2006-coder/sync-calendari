@@ -144,8 +144,9 @@ CRUSCOTTO_DEMO=1 streamlit run cruscotto.py
 
 Per usarlo davvero, anche dal telefono:
 1. Vai su <https://share.streamlit.io>, accedi con l'account GitHub e scegli **Create app**.
-2. Scegli il repository, il branch `main` e il file `cruscotto.py`.
-3. In **Advanced settings → Secrets** incolla:
+2. Scegli il repository, il branch `main`, il file `cruscotto.py` e (in **Advanced settings**) Python 3.12.
+3. In **Advanced settings → Secrets** incolla (il file `segreti_streamlit_cloud.toml`, se l'hai fatto preparare,
+   ha già tutto pronto; dopo l'uso cancellalo):
    ```toml
    CRUSCOTTO_PASSWORD = "una-password-lunga-a-tua-scelta"
    SYNC_CONFIG = """
@@ -158,6 +159,12 @@ Per usarlo davvero, anche dal telefono:
    GITHUB_TOKEN_SYNC = "github_pat_..."
    ```
 4. Salva l'indirizzo dell'app nei preferiti del telefono. Senza password non entra nessuno.
+
+**Contrassegni online.** Sul server di Streamlit i file si cancellano a ogni riavvio, quindi i dati dei
+Contrassegni stanno in un file su Google Drive (account dell'agriturismo, «Contrassegni - dati del cruscotto»),
+condiviso come editor con il service account: `[contrassegni] drive_id` in `config.toml`. Nel progetto Google
+Cloud dev'essere abilitata anche la *Google Drive API*. Il cruscotto sul PC usa lo stesso file: i dati sono uguali
+ovunque. Non modificare a mano il file su Drive.
 
 L'app gratuita "si addormenta" dopo qualche giorno senza visite: al primo accesso basta un clic su
 "Wake up" e qualche secondo di attesa. La sincronizzazione su GitHub continua comunque.

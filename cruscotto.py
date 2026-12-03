@@ -884,7 +884,12 @@ def pagina_elenco() -> None:
 # --------------------------------------------------------------------------- #
 def pagina_contrassegni() -> None:
     import vista_contrassegni
-    vista_contrassegni.mostra()
+    if CTX.config is None and not DEMO:     # senza configurazione non so dove sono i dati: meglio non scrivere
+        st.error(CTX.errore or "Configurazione mancante.")
+        return
+    config = CTX.config or {}
+    vista_contrassegni.mostra(config.get("contrassegni", {}).get("drive_id") or None,
+                              config.get("generale", {}).get("credenziali_google"))
 
 
 # --------------------------------------------------------------------------- #

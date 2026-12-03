@@ -143,6 +143,26 @@ class TestControlli(unittest.TestCase):
             archivio.salva(dati_foglio())
             self.assertEqual(c.riepiloga(archivio.carica()).bottiglie["0.5"]["finale"], 727)
 
+    def test_archivio_drive(self):
+        class Richiesta:
+            def __init__(self, fare): self.fare = fare
+            def execute(self): return self.fare()
+
+        class DriveFinto:
+            contenuto = b"{}"
+            def files(self): return self
+            def get_media(self, fileId): return Richiesta(lambda: self.contenuto)
+            def update(self, fileId, media_body):
+                def fare():
+                    self.contenuto = media_body.getbytes(0, media_body.size())
+                    return {}
+                return Richiesta(fare)
+
+        archivio = c.ArchivioDrive("id-finto", api=DriveFinto())
+        self.assertEqual(archivio.carica()["movimenti"], [])          # file appena creato: "{}"
+        archivio.salva(dati_foglio())
+        self.assertEqual(c.riepiloga(archivio.carica()).bottiglie["0.5"]["finale"], 727)
+
 
 if __name__ == "__main__":
     unittest.main()

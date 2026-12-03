@@ -14,9 +14,16 @@ MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", 
         "novembre", "dicembre"]
 
 
+_SORGENTE: dict = {}   # id del file su Drive e credenziali, impostati da mostra()
+
+
 @st.cache_resource
-def archivio() -> c.Archivio:
-    return c.Archivio()
+def _apri(id_drive: str | None, credenziali: str | None):
+    return c.ArchivioDrive(id_drive, credenziali) if id_drive else c.Archivio()
+
+
+def archivio():
+    return _apri(_SORGENTE.get("id_drive"), _SORGENTE.get("credenziali"))
 
 
 def salva(dati: dict, messaggio: str) -> None:
@@ -427,13 +434,21 @@ def vista_impostazioni(dati: dict) -> None:
                 "prodotto": {"data": iso(d_prod), "litri": {g: l for g, l in prod.items() if l}},
             }
             salva(dati, "Rimanenze iniziali e impostazioni salvate.")
-    st.caption(f"I dati sono salvati in `{archivio().percorso}`.")
+    st.caption(f"I dati sono salvati {archivio().descrizione}.")
 
 
 # --------------------------------------------------------------------------- #
-def mostra() -> None:
+def mostra(id_drive: str | None = None, credenziali: str | None = None) -> None:
+    """id_drive: file dei dati su Google Drive (se manca, file locale dati/contrassegni.json)."""
+    _SORGENTE.update(id_drive=id_drive, credenziali=credenziali)
     st.title("Contrassegni")
-    dati = archivio().carica()
+    try:
+        dati = archivio().carica()
+    except Exception as errore:  # noqa: BLE001
+        st.error("Non riesco a leggere i dati dei Contrassegni da Google Drive. Controlla la connessione a "
+                 "internet e riprova tra poco; se il problema resta, chiedi aiuto.")
+        st.caption(f"Dettaglio tecnico: {type(errore).__name__}: {str(errore)[:200]}")
+        return
     if messaggio := st.session_state.pop("contr_avviso", None):
         st.success(messaggio)
 
