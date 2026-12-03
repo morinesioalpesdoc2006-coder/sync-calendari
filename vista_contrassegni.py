@@ -48,7 +48,7 @@ def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2) -> No
 
     df = pd.DataFrame.from_dict({k: [testo(x) for x in v] for k, v in righe.items()}, orient="index",
                                 columns=colonne)
-    st.dataframe(df, use_container_width=True)
+    st.dataframe(df, width="stretch")
 
 
 # --------------------------------------------------------------------------- #
@@ -274,7 +274,7 @@ def vista_movimenti(dati: dict) -> None:
     scelti = [m for m in movimenti if not tipi or m["tipo"] in tipi]
     st.dataframe(pd.DataFrame([{"Data": c.data_it(m["data"]), "Tipo": c.NOMI_TIPI[m["tipo"]],
                                 "Descrizione": c.descrivi(m), "Note": m.get("note", ""), "Rif.": m["id"][:4]}
-                               for m in scelti]), hide_index=True, use_container_width=True)
+                               for m in scelti]), hide_index=True, width="stretch")
     if not scelti:
         return
     st.divider()
@@ -337,10 +337,10 @@ def vista_percentuale(dati: dict) -> None:
         tooltip=[alt.Tooltip("data:T", title="Data", format="%d/%m/%Y"),
                  alt.Tooltip("percentuale:Q", title="% alcol", format=".2f"),
                  alt.Tooltip("alcolato_litri:Q", title="Alcolato L")])
-    st.altair_chart(grafico, use_container_width=True)
+    st.altair_chart(grafico, width="stretch")
     st.dataframe(pd.DataFrame([{"Data": c.data_it(a["data"]), "Alcol L": c.numero(a["alcol_litri"]),
                                 "Alcolato L": c.numero(a["alcolato_litri"]), "% alcol": c.numero(a["percentuale"])}
-                               for a in reversed(andamento)]), hide_index=True, use_container_width=True)
+                               for a in reversed(andamento)]), hide_index=True, width="stretch")
 
 
 def vista_impostazioni(dati: dict) -> None:

@@ -266,22 +266,22 @@ def scheda(v: pr.Voce, google, config: dict, azioni: str, sezione: str) -> None:
         with destra:
             chiave = f"{sezione}-{v.evento['id']}"
             if azioni == "decidi":
-                if st.button("✅ Conferma", key=f"ok{chiave}", type="primary", use_container_width=True):
+                if st.button("✅ Conferma", key=f"ok{chiave}", type="primary", width="stretch"):
                     pr.conferma(google, v)
                     dopo_azione(f"Confermata: {v.ospite} – {v.alloggio}, {periodo(v)}.", config, v, True)
-                if st.button("❌ Rifiuta", key=f"no{chiave}", use_container_width=True):
+                if st.button("❌ Rifiuta", key=f"no{chiave}", width="stretch"):
                     st.session_state[f"conferma_no{chiave}"] = True
                 if st.session_state.get(f"conferma_no{chiave}"):
                     st.caption("Le date torneranno libere.")
-                    if st.button("Sì, rifiuta", key=f"si{chiave}", use_container_width=True):
+                    if st.button("Sì, rifiuta", key=f"si{chiave}", width="stretch"):
                         pr.rifiuta(google, v)
                         dopo_azione(f"Rifiutata: {v.ospite} – {v.alloggio}. Le date sono di nuovo libere.",
                                     config, v, False)
             elif azioni == "annulla":
-                if st.button("Annulla prenotazione", key=f"an{chiave}", use_container_width=True):
+                if st.button("Annulla prenotazione", key=f"an{chiave}", width="stretch"):
                     st.session_state[f"conferma_an{chiave}"] = True
                 if st.session_state.get(f"conferma_an{chiave}"):
-                    if st.button("Sì, annulla", key=f"sian{chiave}", type="primary", use_container_width=True):
+                    if st.button("Sì, annulla", key=f"sian{chiave}", type="primary", width="stretch"):
                         pr.rifiuta(google, v, annullata=True)
                         dopo_azione(f"Annullata: {v.ospite} – {v.alloggio}. Le date sono di nuovo libere.", config, v)
 
@@ -317,7 +317,7 @@ def scheda_da_assegnare(r: pr.Voce, voci, google, config) -> None:
             forza = st.checkbox("Blocca lo stesso", key=f"forza{chiave}")
         stato = st.radio("Stato", ["In attesa di conferma", "Confermata"], horizontal=True, key=f"st{chiave}")
         c1, c2 = st.columns(2)
-        if c1.button("📌 Blocca le date", key=f"ass{chiave}", type="primary", use_container_width=True,
+        if c1.button("📌 Blocca le date", key=f"ass{chiave}", type="primary", width="stretch",
                      disabled=not scelti or (bool(presi) and not forza)):
             alloggi = [a for a in config["alloggi"] if a["nome"] in scelti]
             confermata = stato == "Confermata"
@@ -326,7 +326,7 @@ def scheda_da_assegnare(r: pr.Voce, voci, google, config) -> None:
             dopo_azione(f"Date bloccate: {r.ospite} – {', '.join(scelti)}, {periodo(r)} "
                         f"({'confermata' if confermata else 'in attesa di conferma'}).",
                         config, per_mail, True if confermata else None)
-        if c2.button("🗑️ Scarta", key=f"sc{chiave}", use_container_width=True):
+        if c2.button("🗑️ Scarta", key=f"sc{chiave}", width="stretch"):
             st.session_state[f"conferma_sc{chiave}"] = True
         if st.session_state.get(f"conferma_sc{chiave}"):
             st.caption("La richiesta esce dall'elenco e non blocca nulla.")
@@ -372,7 +372,7 @@ def vista_occupazione(voci, config, oggi: dt.date) -> None:
     tabella = pd.DataFrame.from_dict(righe, orient="index",
                                      columns=[f"{GIORNI_SETTIMANA[g.weekday()]} {g:%d/%m}" for g in date])
     colori = {"■": "background-color:#2e7d32;color:#2e7d32", "◐": "background-color:#f9a825;color:#f9a825"}
-    st.dataframe(tabella.style.map(lambda x: colori.get(x, "")), use_container_width=True)
+    st.dataframe(tabella.style.map(lambda x: colori.get(x, "")), width="stretch")
     st.caption("🟩 confermata · 🟨 in attesa di conferma · bianco = libero")
 
 
