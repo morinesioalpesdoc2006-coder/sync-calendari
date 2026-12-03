@@ -26,7 +26,7 @@ nella sezione `[generale]`.
 | Piattaforma | Cosa fa il programma | Automatico? |
 |---|---|---|
 | **Sito web** | Le richieste che il sito scrive in Google Calendar compaiono nel cruscotto | ✅ |
-| **agriturismo.it → cruscotto** | Ogni 20 minuti legge il calendario esportato dal portale; le nuove prenotazioni entrano "da confermare" | ✅ |
+| **agriturismo.it → cruscotto** | Ogni 15 minuti legge il calendario esportato dal portale; le nuove prenotazioni entrano "da confermare" | ✅ |
 | **cruscotto → agriturismo.it** | Il portale importa il feed iCal con le date occupate | ✅ |
 | **YesAlps → cruscotto** | Legge richieste e prenotazioni via AlpineBits (GuestRequests) | ✅ se YesAlps lo supporta |
 | **cruscotto → YesAlps** | Invia le disponibilità via AlpineBits | ✅ dopo l'attivazione |
@@ -71,6 +71,11 @@ Area riservata → sotto la foto dell'annuncio **Calendario → Esporta** → co
    - `GOOGLE_SERVICE_ACCOUNT_JSON` → il contenuto del file `.json` scaricato
    - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` → opzionali, per il riepilogo
 4. *Actions → Sincronizza calendari → Run workflow* per il primo avvio.
+5. **Avvio ogni 15 minuti (consigliato).** Gli orari pianificati di GitHub non sono garantiti: nei repository
+   gratuiti la sincronizzazione partiva circa ogni 2 ore. Il file `avvio_programmato.gs` è uno script di
+   Google Apps Script (gratuito, nel tuo account Google) che la fa partire ogni 15 minuti; le istruzioni sono
+   in cima al file. Serve un token GitHub *fine-grained* limitato a questo repository con il solo permesso
+   *Actions: Read and write* (lo stesso può servire come `GITHUB_TOKEN_SYNC` del cruscotto).
 
 ### 4. agriturismo.it – importazione del feed
 Dopo il primo avvio il feed è su
@@ -135,7 +140,7 @@ Per usarlo davvero, anche dal telefono:
 L'app gratuita "si addormenta" dopo qualche giorno senza visite: al primo accesso basta un clic su
 "Wake up" e qualche secondo di attesa. La sincronizzazione su GitHub continua comunque.
 
-**Sincronizzazione immediata (facoltativa).** Senza token i portali si aggiornano entro 20 minuti.
+**Sincronizzazione immediata (facoltativa).** Senza token i portali si aggiornano al giro successivo (ogni 15 minuti con `avvio_programmato.gs`).
 Con un token GitHub "fine-grained" limitato a questo repository (permesso *Actions: Read and write*)
 e `github_repo` compilato in `[cruscotto]`, il cruscotto lancia la sincronizzazione appena confermi.
 
@@ -158,7 +163,7 @@ python3 -m unittest test_sync.py                # test offline
 Consiglio: al primo collegamento con agriturismo.it lancia `--dry-run` e controlla che le prenotazioni "importate" siano davvero del portale.
 
 ## Limiti da conoscere
-- **Ritardo agriturismo.it:** lo script gira ogni 20 minuti, ma agriturismo.it decide quando rileggere il feed (di solito ogni poche ore). Per le prenotazioni dell'ultimo minuto, blocca le date anche a mano. YesAlps invece riceve i dati direttamente, senza questo ritardo.
+- **Ritardo agriturismo.it:** lo script gira ogni 15 minuti, ma agriturismo.it decide quando rileggere il feed (di solito ogni poche ore). Per le prenotazioni dell'ultimo minuto, blocca le date anche a mano. YesAlps invece riceve i dati direttamente, senza questo ritardo.
 - **AlpineBits non ancora provato sul server reale:** il modulo segue la specifica ufficiale ed è testato contro un server simulato. Il primo collegamento va verificato con `--test-yesalps` e con YesAlps.
 - **Inattività:** GitHub sospende i workflow pianificati dopo 60 giorni senza attività nel repository. Ti avvisa via email: si riattivano con un clic.
 - Se agriturismo.it non risponde, lo script salta solo l'importazione: il feed e YesAlps vengono aggiornati comunque. Se il portale restituisce un calendario vuoto, non cancella in blocco le prenotazioni importate.
