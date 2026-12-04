@@ -22,9 +22,10 @@ from urllib.parse import quote
 
 import pandas as pd
 
+import tema
+
 LOGO = Path(__file__).with_name("static") / "logo.png"
-MARRONE, MARRONE_CHIARO, CREMA, CREMA_SCURA, PIETRA, ORO = (
-    "#3A2516", "#6E4F31", "#F6F2EA", "#EDE6D8", "#D2CCC1", "#D9B45A")
+T = tema.COLORI     # colori: solo quelli del tema (tema.py)
 SIGLE_GIORNI = ["lu", "ma", "me", "gi", "ve", "sa", "do"]
 Tabelle = list[tuple[str, pd.DataFrame]]
 
@@ -55,7 +56,7 @@ def excel(tabelle: Tabelle) -> bytes:
             foglio = scrittore.sheets[nome]
             for cella in foglio[1]:
                 cella.font = Font(bold=True, color="FFFFFF")
-                cella.fill = PatternFill("solid", fgColor=MARRONE_CHIARO[1:])
+                cella.fill = PatternFill("solid", fgColor=T["prenotazioni"][1:])
                 cella.alignment = Alignment(vertical="center", wrap_text=True)
             for i, colonna in enumerate(df.columns, start=1):
                 larghezza = max([len(str(colonna))] + [len(_cella(v)) for v in df[colonna].head(300)])
@@ -84,11 +85,9 @@ def _stili() -> dict:
     from reportlab.lib.enums import TA_LEFT
     from reportlab.lib.styles import ParagraphStyle
 
-    s = {nome: colors.HexColor(valore) for nome, valore in (
-        ("marrone", MARRONE), ("marrone_chiaro", MARRONE_CHIARO), ("crema", CREMA), ("crema_scura", CREMA_SCURA),
-        ("pietra", PIETRA), ("oro", ORO))}
+    s = {nome: colors.HexColor(valore) for nome, valore in T.items()}
     s["titolo"] = ParagraphStyle("t", fontName="Times-Bold", fontSize=20, leading=24, textColor=s["marrone"])
-    s["sotto"] = ParagraphStyle("s", fontName="Helvetica", fontSize=10, leading=13, textColor=s["marrone_chiaro"])
+    s["sotto"] = ParagraphStyle("s", fontName="Helvetica", fontSize=10, leading=13, textColor=s["prenotazioni"])
     s["sezione"] = ParagraphStyle("z", fontName="Times-Bold", fontSize=14, leading=18, textColor=s["marrone"],
                                   spaceBefore=10, spaceAfter=4)
     s["cella"] = ParagraphStyle("c", fontName="Helvetica", fontSize=8.5, leading=10.5, textColor=s["marrone"],
@@ -122,7 +121,7 @@ def _blocco_tabella(nome: str, df: pd.DataFrame, s: dict) -> list:
     dati = ([[Paragraph(html.escape(c), s["testa"]) for c in colonne]]
             + [[Paragraph(html.escape(v).replace("\n", "<br/>"), s["cella"]) for v in r] for r in righe])
     tabella = Table(dati, colWidths=larghezze, repeatRows=1)
-    comandi = [("BACKGROUND", (0, 0), (-1, 0), s["marrone_chiaro"]),
+    comandi = [("BACKGROUND", (0, 0), (-1, 0), s["prenotazioni"]),
                ("GRID", (0, 0), (-1, -1), 0.4, s["pietra"]),
                ("VALIGN", (0, 0), (-1, -1), "TOP"),
                ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]
@@ -156,10 +155,10 @@ def _documento(titolo: str, sottotitolo: str, contenuto: list, s: dict) -> bytes
     def piede(tela, doc):
         tela.saveState()
         tela.setFont("Helvetica", 8)
-        tela.setFillColor(s["marrone_chiaro"])
+        tela.setFillColor(s["prenotazioni"])
         tela.drawString(1.2 * cm, 0.7 * cm, "Alpes d'OC - Morinesio")
         tela.drawRightString(pagina[0] - 1.2 * cm, 0.7 * cm, f"Pagina {doc.page}")
-        tela.setStrokeColor(s["crema_scura"])
+        tela.setStrokeColor(s["pietra"])
         tela.line(1.2 * cm, 1.0 * cm, pagina[0] - 1.2 * cm, 1.0 * cm)
         tela.restoreState()
 
@@ -191,7 +190,7 @@ def pdf_calendario(titolo: str, giorni: list[dt.date], righe: list[RigaCalendari
     dati = [["Alloggio"] + [f"{SIGLE_GIORNI[g.weekday()]}\n{g.day}" for g in giorni]]
     comandi = [("FONT", (0, 0), (-1, -1), "Helvetica", corpo), ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", corpo),
                ("FONT", (0, 1), (0, -1), "Helvetica-Bold", 9), ("TEXTCOLOR", (0, 0), (-1, -1), s["marrone"]),
-               ("BACKGROUND", (0, 0), (-1, 0), s["crema_scura"]), ("ALIGN", (1, 0), (-1, 0), "CENTER"),
+               ("BACKGROUND", (0, 0), (-1, 0), s["pietra"]), ("ALIGN", (1, 0), (-1, 0), "CENTER"),
                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("GRID", (0, 0), (-1, -1), 0.4, s["pietra"]),
                ("LEFTPADDING", (1, 1), (-1, -1), 2), ("RIGHTPADDING", (1, 1), (-1, -1), 1)]
     comandi += [("BACKGROUND", (j, 1), (j, -1), s["crema"]) for j, g in enumerate(giorni, 1) if g.weekday() >= 5]
@@ -204,14 +203,14 @@ def pdf_calendario(titolo: str, giorni: list[dt.date], righe: list[RigaCalendari
             riga[c0] = testo if len(testo) <= massimo else testo[:max(massimo - 1, 1)] + "\u2026"
             if n > 1:
                 comandi.append(("SPAN", (c0, i), (c1, i)))
-            comandi += [("BACKGROUND", (c0, i), (c1, i), s["marrone_chiaro"] if confermata else s["oro"]),
-                        ("TEXTCOLOR", (c0, i), (c1, i), colors.white if confermata else s["marrone"])]
+            comandi += [("BACKGROUND", (c0, i), (c1, i), s["verde"] if confermata else s["ambra"]),
+                        ("TEXTCOLOR", (c0, i), (c1, i), s["bianco"] if confermata else s["marrone"])]
         dati.append(riga)
     griglia = Table(dati, colWidths=[larghezza_nome] + [larghezza_giorno] * len(giorni),
                     rowHeights=[0.9 * cm] + [0.85 * cm] * len(righe), repeatRows=1)
     griglia.setStyle(TableStyle(comandi))
-    legenda = Paragraph(f'<font backColor="{MARRONE_CHIARO}" color="white">&nbsp;Confermata&nbsp;</font>'
-                        f'&nbsp;&nbsp;&nbsp;<font backColor="{ORO}">&nbsp;Da confermare&nbsp;</font>'
+    legenda = Paragraph(f'<font backColor="{T["verde"]}" color="white">&nbsp;Confermata&nbsp;</font>'
+                        f'&nbsp;&nbsp;&nbsp;<font backColor="{T["ambra"]}">&nbsp;Da confermare&nbsp;</font>'
                         f'&nbsp;&nbsp;&nbsp;Le caselle vuote sono notti libere.', s["sotto"])
     contenuto = [griglia, Spacer(1, 0.25 * cm), legenda]
     if elenco is not None:
@@ -265,10 +264,10 @@ def barra(titolo: str, tabelle: Tabelle, sottotitolo: str = "", chiave: str = "e
     with st.container(key=f"barra-{chiave}"):
         st.markdown("**Scarica o invia questo elenco**")
         c1, c2, c3 = st.columns(3)
-        c1.download_button("📊 Excel", excel_pronto or excel(tabelle), file_name=f"{nome}.xlsx", width="stretch",
+        c1.download_button("Excel", excel_pronto or excel(tabelle), file_name=f"{nome}.xlsx", width="stretch",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                           key=f"xls-{chiave}", on_click="ignore")
-        c2.download_button("📄 PDF", documento, file_name=f"{nome}.pdf", mime="application/pdf",
+                           key=f"xls-{chiave}", on_click="ignore", icon=":material/table_view:")
+        c2.download_button("PDF", documento, icon=":material/picture_as_pdf:", file_name=f"{nome}.pdf", mime="application/pdf",
                            width="stretch", key=f"pdf-{chiave}", on_click="ignore")
         with c3:
             pulsante_whatsapp(documento, f"{nome}.pdf", titolo,
@@ -282,7 +281,7 @@ def pulsante_whatsapp(documento: bytes, nome_file: str, titolo: str, testo: str,
     identificativo = "wa-" + re.sub(r"[^a-zA-Z0-9_-]", "", chiave)
     st.html(f"""
 <button class="pulsante-whatsapp" id="{identificativo}" type="button">
-  <span aria-hidden="true">💬</span> Invia su WhatsApp
+  <span class="ico" aria-hidden="true">chat</span>Invia su WhatsApp
 </button>
 <script>
 (function () {{

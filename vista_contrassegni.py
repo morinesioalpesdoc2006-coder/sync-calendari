@@ -91,7 +91,7 @@ def mostra_controlli(r: c.Riepilogo) -> None:
     if errori:
         st.error("**I registri non quadrano.**\n\n" + "\n".join(f"- {k.messaggio}" for k in errori))
     else:
-        st.success("✅ I registri quadrano: nessuna giacenza sotto zero.")
+        st.success("I registri quadrano: nessuna giacenza sotto zero.")
     if avvisi:
         st.warning("\n".join(f"- {k.messaggio}" for k in avvisi))
 
@@ -114,7 +114,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
         righe[nome] = [m["litri"], ""]
     righe.update({"Totale acquisti": [r.alcol["totale_acquisti"], ""], "Totale": [r.alcol["totale"], ""],
                   "Scaricato in lavorazione": [r.alcol["utilizzato"], ""],
-                  "Rimanenza finale": [r.alcol["finale"], "✅" if r.alcol["finale"] >= 0 else "❌"]})
+                  "Rimanenza finale": [r.alcol["finale"], "OK" if r.alcol["finale"] >= 0 else "Sotto zero"]})
     tabelle.append(("Alcol (litri)", tabella(righe, ["Litri", "Esito"])))
 
     st.subheader("Bottiglie (pezzi)")
@@ -327,7 +327,7 @@ def vista_movimenti(dati: dict) -> None:
     else:
         st.caption("Per correggere questo movimento eliminalo e registralo di nuovo.")
 
-    if st.button("🗑️ Elimina movimento", key=f"del{scelta}"):
+    if st.button("Elimina movimento", key=f"del{scelta}", icon=":material/delete:"):
         st.session_state["contr_elimina"] = scelta
     if st.session_state.get("contr_elimina") == scelta:
         st.warning(f"Eliminare «{etichette[scelta]}»? Non si può annullare.")
@@ -438,10 +438,19 @@ def vista_impostazioni(dati: dict) -> None:
 
 
 # --------------------------------------------------------------------------- #
+@st.cache_data(ttl=120, show_spinner=False)
+def da_verificare(id_drive: str | None, credenziali: str | None) -> int | None:
+    """Quanti controlli dei registri chiedono attenzione (errori e avvisi); None se i dati non si leggono."""
+    _SORGENTE.update(id_drive=id_drive, credenziali=credenziali)
+    try:
+        return len(c.riepiloga(archivio().carica()).controlli)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def mostra(id_drive: str | None = None, credenziali: str | None = None) -> None:
     """id_drive: file dei dati su Google Drive (se manca, file locale dati/contrassegni.json)."""
     _SORGENTE.update(id_drive=id_drive, credenziali=credenziali)
-    st.title("Contrassegni")
     try:
         dati = archivio().carica()
     except Exception as errore:  # noqa: BLE001
@@ -452,8 +461,9 @@ def mostra(id_drive: str | None = None, credenziali: str | None = None) -> None:
     if messaggio := st.session_state.pop("contr_avviso", None):
         st.success(messaggio)
 
-    schede = st.tabs(["📊 Registri", "➕ Registra", "📜 Movimenti", "📈 % alcolato",
-                      "⚙️ Rimanenze iniziali"])
+    schede = st.tabs([":material/table_chart: Registri", ":material/add: Registra", ":material/history: Movimenti",
+                      ":material/show_chart: % alcolato",
+                      ":material/tune: Rimanenze iniziali"])
     with schede[0]:
         da, a = scegli_periodo(dati)
         r = c.riepiloga(dati, da, a)

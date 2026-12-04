@@ -339,18 +339,19 @@ def scheda_html(v: pr.Voce, etichette: str = "", con_alloggio: bool = True) -> s
     stesso_anno = v.inizio.year == v.fine.year
     righe = [f"<div>{etichette}</div>", f'<div class="nome-ospite">{e(v.ospite or v.titolo)}</div>']
     if con_alloggio:
-        righe.append(f'<div class="riga-info">🏠 <b>{e(v.alloggio)}</b></div>')
-    righe.append(f'<div class="riga-info">📅 Arrivo <b>{stile.data_lunga(v.inizio, anno=not stesso_anno)}</b>'
+        righe.append(f'<div class="riga-info">{stile.icona("home")}<b>{e(v.alloggio)}</b></div>')
+    righe.append(f'<div class="riga-info">{stile.icona("calendar_month")}Arrivo <b>{stile.data_lunga(v.inizio, anno=not stesso_anno)}</b>'
                  f' · partenza <b>{stile.data_lunga(v.fine)}</b> · {stile.notti(v.notti)}</div>')
-    altro = [f"👥 {e(ospiti_testo(v))}" if v.ospiti else "", f"💶 {e(v.prezzo)}" if v.prezzo else ""]
+    altro = [f"{stile.icona('group')}{e(ospiti_testo(v))}" if v.ospiti else "",
+             f"{stile.icona('euro')}{e(v.prezzo)}" if v.prezzo else ""]
     if v.telefono:
-        altro.append(f'📞 <a href="tel:{e(re.sub(r"[^0-9+]", "", v.telefono))}">{e(v.telefono)}</a>')
+        altro.append(f'{stile.icona("call")}<a href="tel:{e(re.sub(r"[^0-9+]", "", v.telefono))}">{e(v.telefono)}</a>')
     if v.email:
-        altro.append(f'✉️ <a href="mailto:{e(v.email)}">{e(v.email)}</a>')
+        altro.append(f'{stile.icona("mail")}<a href="mailto:{e(v.email)}">{e(v.email)}</a>')
     if any(altro):
         righe.append(f'<div class="riga-info">{" &nbsp;·&nbsp; ".join(x for x in altro if x)}</div>')
     if v.note:
-        righe.append(f'<div class="riga-info nota">📝 {e(v.note).replace(chr(10), "<br>")}</div>')
+        righe.append(f'<div class="riga-info nota">{stile.icona("notes")}{e(v.note).replace(chr(10), "<br>")}</div>')
     return "".join(righe)
 
 
@@ -391,7 +392,7 @@ def mostra_avviso() -> None:
         return
     voce, confermata = avviso.get("voce"), avviso.get("confermata")
     with st.container(key="fatto"):
-        st.markdown(f"#### ✅ {avviso['testo']}")
+        st.markdown(f"#### :material/check_circle: {avviso['testo']}")
         st.markdown(avviso["sync"])
         if voce is not None and confermata is not None:
             whatsapp, email = pr.link_whatsapp(voce, confermata), pr.link_email(voce, confermata)
@@ -399,9 +400,9 @@ def mostra_avviso() -> None:
                 st.markdown("**Vuoi avvisare l'ospite?** Il messaggio è già scritto: controllalo e invialo.")
                 colonne = iter(st.columns(3))
                 if whatsapp:
-                    next(colonne).link_button("💬 Scrivi su WhatsApp", whatsapp, width="stretch")
+                    next(colonne).link_button("Scrivi su WhatsApp", whatsapp, icon=":material/chat:", width="stretch")
                 if email:
-                    next(colonne).link_button("✉️ Scrivi un'email", email, width="stretch")
+                    next(colonne).link_button("Scrivi un'email", email, icon=":material/mail:", width="stretch")
         link = CTX.config.get("cruscotto", {})
         origine = voce.origine if voce is not None else ""
         if origine == ORIGINE_AGRI:
@@ -419,9 +420,9 @@ def notifiche_iniziali() -> None:
         return
     st.session_state["notifiche_mostrate"] = True
     if n := len(CTX.richieste):
-        st.toast(f"{n} richiest{'a' if n == 1 else 'e'} YesAlps da assegnare a un alloggio", icon="📩")
+        st.toast(f"{n} richiest{'a' if n == 1 else 'e'} YesAlps da assegnare a un alloggio", icon=":material/inbox:")
     if n := len(CTX.in_attesa):
-        st.toast(f"{n} prenotazion{'e' if n == 1 else 'i'} da confermare", icon="🔔")
+        st.toast(f"{n} prenotazion{'e' if n == 1 else 'i'} da confermare", icon=":material/notifications:")
 
 
 def stato_sincronizzazione() -> None:
@@ -434,12 +435,12 @@ def stato_sincronizzazione() -> None:
     ora = sync["quando"].astimezone(CTX.tz)
     quando = f"{'oggi' if ora.date() == CTX.oggi else f'il {ora:%d/%m}'} alle {ora:%H:%M}"
     if sync["esito"] != "success":
-        st.error(f"⚠️ L'ultimo aggiornamento del sito e dei portali ({quando}) non è riuscito. "
+        st.error(f"L'ultimo aggiornamento del sito e dei portali ({quando}) non è riuscito. "
                  f"[Vedi i dettagli]({sync['url']})")
     elif dt.datetime.now(dt.timezone.utc) - sync["quando"] > dt.timedelta(hours=3):
-        st.warning(f"⏳ Il sito e i portali non si aggiornano da {quando}: da più di 3 ore.")
+        st.warning(f"Il sito e i portali non si aggiornano da {quando}: da più di 3 ore.")
     else:
-        st.caption(f"✅ Sito e portali aggiornati {quando}.")
+        st.caption(f":material/check: Sito e portali aggiornati {quando}.")
 
 
 # --------------------------------------------------------------------------- #
@@ -456,10 +457,10 @@ def scheda(v: pr.Voce, azioni: str, sezione: str) -> None:
         with pulsanti:
             chiave = f"{sezione}-{v.evento['id']}"
             if azioni == "decidi":
-                if st.button("✅ Conferma", key=f"ok-{chiave}", type="primary", width="stretch"):
+                if st.button("Conferma", key=f"ok-{chiave}", icon=":material/check:", type="primary", width="stretch"):
                     if prova(pr.conferma, CTX.google, v):
                         fatto(f"Prenotazione confermata: {riassunto(v)}.", v, True)
-                if st.button("❌ Rifiuta", key=f"no-{chiave}", width="stretch"):
+                if st.button("Rifiuta", key=f"no-{chiave}", icon=":material/close:", width="stretch"):
                     dialogo_rifiuta(v)
             elif azioni == "annulla":
                 if st.button("Annulla la prenotazione", key=f"an-{chiave}", width="stretch"):
@@ -519,8 +520,8 @@ def scheda_da_assegnare(r: pr.Voce) -> None:
         nomi = [a["nome"] for a in CTX.alloggi]
         occupati = {n: occupato(n, r.inizio, r.fine) for n in nomi}
         scelti = st.pills("Quali alloggi vuoi bloccare per questa richiesta?", nomi, selection_mode="multi",
-                          key=f"all-{k}", format_func=lambda n: ("🔴 " if occupati[n] else "🟢 ") + nome_breve(n))
-        st.caption("🟢 libero in queste date · 🔴 già occupato")
+                          key=f"all-{k}", format_func=lambda n: (OCCUPATO if occupati[n] else LIBERO) + nome_breve(n))
+        st.caption(LEGENDA_LIBERO)
         presi = [n for n in scelti if occupati[n]]
         forza = False
         if presi:
@@ -530,7 +531,7 @@ def scheda_da_assegnare(r: pr.Voce) -> None:
         stato = st.segmented_control("Come la segno?", ["Da confermare", "Confermata"], default="Da confermare",
                                      key=f"stato-{k}")
         c1, c2 = st.columns(2)
-        if c1.button("📌 Blocca le date", key=f"blocca-{k}", type="primary", width="stretch",
+        if c1.button("Blocca le date", key=f"blocca-{k}", icon=":material/lock:", type="primary", width="stretch",
                      disabled=not scelti or (bool(presi) and not forza)):
             confermata = stato == "Confermata"
             alloggi = [a for a in CTX.alloggi if a["nome"] in scelti]
@@ -540,7 +541,7 @@ def scheda_da_assegnare(r: pr.Voce) -> None:
                       f"{stile.data_breve(r.inizio)} → {stile.data_breve(r.fine)} "
                       f"({'confermata' if confermata else 'da confermare'}).",
                       per_messaggio, True if confermata else None)
-        if c2.button("🗑️ Scarta la richiesta", key=f"scarta-{k}", width="stretch"):
+        if c2.button("Scarta la richiesta", key=f"scarta-{k}", icon=":material/delete:", width="stretch"):
             dialogo_scarta(r)
 
 
@@ -568,30 +569,14 @@ def riga_arrivo(v: pr.Voce) -> str:
             f'<span class="dettaglio">· {stile.notti(v.notti)}{persone}</span> {attesa}</div></div>')
 
 
-def pagina_oggi() -> None:
-    stile.sopratitolo(stile.data_lunga(CTX.oggi))
-    st.title(f"{stile.saluto(dt.datetime.now(CTX.tz).hour)}!")
-    if not dati_pronti():
-        return
-    stato_sincronizzazione()
-
-    n = CTX.da_decidere
-    if n:
-        with st.container(key="avviso-richieste"):
-            testo, pulsante = st.columns([2, 1], vertical_alignment="center")
-            testo.markdown(f"### 🔔 {'C’è una richiesta' if n == 1 else f'Ci sono {n} richieste'} da decidere")
-            testo.markdown("Guardale e premi **Conferma** o **Rifiuta**: il sito e i portali si aggiornano da soli.")
-            if pulsante.button("Vai alle richieste ➜", type="primary", width="stretch"):
-                st.switch_page(PAGINE["richieste"])
-    else:
-        with st.container(key="card-nessuna-richiesta"):
-            st.markdown("### ✅ Nessuna richiesta da decidere\nÈ tutto in ordine.")
-
+def riepilogo_oggi() -> None:
+    """Arrivi, partenze e alloggi occupati di oggi, poi i prossimi arrivi."""
     oggi, attive = CTX.oggi, CTX.attive
     arrivi = [v for v in attive if v.inizio == oggi]
     partenze = [v for v in attive if v.fine == oggi]
     occupati = {v.alloggio for v in attive if v.inizio <= oggi < v.fine}
     liberi = [nome_breve(a["nome"]) for a in CTX.alloggi if a["nome"] not in occupati]
+    st.subheader("Oggi")
     c1, c2, c3 = st.columns(3)
     riquadro(c1, "Arrivano oggi", len(arrivi), "arrivi",
              mini_elenco([f"<b>{e(nome_breve(v.alloggio))}</b> · {e(v.ospite)}" for v in arrivi], "Nessuno"))
@@ -600,15 +585,6 @@ def pagina_oggi() -> None:
     riquadro(c3, "Occupati stanotte", f"{len(occupati)} <small>su {len(CTX.alloggi)}</small>", "occupati",
              mini_elenco([f"Liberi: {e(', '.join(liberi))}"] if liberi else [], "Tutto pieno!"))
 
-    st.subheader("Cosa vuoi fare?")
-    c1, c2, c3 = st.columns(3)
-    if c1.button("➕ Nuova prenotazione", type="primary", width="stretch"):
-        st.switch_page(PAGINE["nuova"])
-    if c2.button("📅 Guarda il calendario", width="stretch"):
-        st.switch_page(PAGINE["calendario"])
-    if c3.button("🔎 Cerca una prenotazione", width="stretch"):
-        st.switch_page(PAGINE["elenco"])
-
     st.subheader("Prossimi arrivi")
     prossimi = [v for v in attive if oggi < v.inizio <= oggi + dt.timedelta(days=14)]
     if prossimi:
@@ -616,39 +592,30 @@ def pagina_oggi() -> None:
     else:
         st.markdown("Nessun arrivo nelle prossime due settimane.")
 
-    st.write("")
-    if st.button("🔄 Aggiorna i dati"):
-        leggi_calendari.clear()
-        ultima_sincronizzazione.clear()
-        st.rerun()
-
 
 # --------------------------------------------------------------------------- #
 # Pagina: Richieste
 # --------------------------------------------------------------------------- #
-def pagina_richieste() -> None:
-    st.title("Richieste da decidere")
-    if not dati_pronti():
-        return
+def vista_da_gestire() -> None:
     attesa = CTX.in_attesa
     if not attesa and not CTX.richieste:
         with st.container(key="card-vuoto"):
-            st.markdown("### 🎉 Nessuna richiesta da decidere\nQuando arriva una richiesta dal sito, da "
-                        "agriturismo.it o da YesAlps la trovi qui, e te lo segnalo anche nella pagina «Oggi».")
-        return
+            st.markdown("### Nessuna richiesta da decidere\nQuando arriva una richiesta dal sito, da "
+                        "agriturismo.it o da YesAlps la trovi qui.")
     if attesa:
         blocca = CTX.config.get("generale", {}).get("blocca_richieste", True)
-        st.markdown("Per ogni richiesta premi **✅ Conferma** oppure **❌ Rifiuta**. "
+        st.markdown("Per ogni richiesta premi **Conferma** oppure **Rifiuta**. "
                     + ("Finché non decidi, le date restano bloccate sul sito e sui portali."
                        if blocca else "Le date si bloccano sui portali appena confermi."))
         for v in attesa:
             scheda(v, "decidi", "attesa")
     if CTX.richieste:
         st.subheader("Richieste YesAlps senza alloggio")
-        st.markdown("Chi ha scritto non ha scelto l'alloggio: scegli tu quali bloccare e premi **📌 Blocca le date**. "
+        st.markdown("Chi ha scritto non ha scelto l'alloggio: scegli tu quali bloccare e premi **Blocca le date**. "
                     "Finché non lo fai, nessuna data è bloccata.")
         for r in CTX.richieste:
             scheda_da_assegnare(r)
+    riepilogo_oggi()
 
 
 # --------------------------------------------------------------------------- #
@@ -715,10 +682,7 @@ def griglia_tabella(giorni: list[dt.date], righe: list[tuple[str, list]]) -> pd.
     return pd.DataFrame.from_dict(dati, orient="index", columns=colonne).reset_index(names="Alloggio")
 
 
-def pagina_calendario() -> None:
-    st.title("Calendario")
-    if not dati_pronti():
-        return
+def vista_calendario() -> None:
     anno, mese = st.session_state.setdefault("cal_mese", (CTX.oggi.year, CTX.oggi.month))
     nome_mese = f"{stile.MESI[mese - 1]} {anno}"
     c1, c2, c3 = st.columns([1, 1.6, 1], vertical_alignment="center")
@@ -756,7 +720,8 @@ def pagina_calendario() -> None:
 # Pagina: Nuova prenotazione
 # --------------------------------------------------------------------------- #
 def pagina_nuova() -> None:
-    st.title("Nuova prenotazione")
+    stile.fascia("Nuova prenotazione", "prenotazioni")
+    st.page_link(PAGINE["prenotazioni"], label="Torna alle prenotazioni", icon=":material/arrow_back:")
     if not dati_pronti():
         return
     versione = st.session_state.get("nuova_versione", 0)      # cambia dopo il salvataggio: campi vuoti
@@ -776,8 +741,8 @@ def pagina_nuova() -> None:
     nomi = [a["nome"] for a in CTX.alloggi]
     occupati = {n: occupato(n, arrivo, partenza) for n in nomi}
     scelto = st.pills("Alloggio", nomi, key=k("alloggio"), label_visibility="collapsed",
-                      format_func=lambda n: ("🔴 " if occupati[n] else "🟢 ") + nome_breve(n))
-    st.caption("🟢 libero in queste date · 🔴 già occupato")
+                      format_func=lambda n: (OCCUPATO if occupati[n] else LIBERO) + nome_breve(n))
+    st.caption(LEGENDA_LIBERO)
     forza = False
     if scelto and occupati[scelto]:
         st.warning(f"{nome_breve(scelto)} è già occupato in queste date: " + "; ".join(
@@ -795,15 +760,15 @@ def pagina_nuova() -> None:
     note = st.text_area("Note (facoltative)", key=k("note"), height=90)
 
     st.subheader("4 · È già confermata?")
-    stato = st.segmented_control("Stato", ["✅ Sì, è confermata", "🕓 No, è da confermare"],
-                                 default="✅ Sì, è confermata", key=k("stato"), label_visibility="collapsed")
-    confermata = stato != "🕓 No, è da confermare"
+    stato = st.segmented_control("Stato", ["Sì, è confermata", "No, è da confermare"],
+                                 default="Sì, è confermata", key=k("stato"), label_visibility="collapsed")
+    confermata = stato != "No, è da confermare"
 
     if scelto and nome.strip():
         st.info(f"Stai per salvare: **{nome.strip()}** in **{nome_breve(scelto)}**, arrivo "
                 f"{stile.data_lunga(arrivo)}, partenza {stile.data_lunga(partenza)} ({stile.notti(int(quante))}), "
                 f"{'confermata' if confermata else 'da confermare'}.")
-    if not st.button("💾 Salva la prenotazione", type="primary", width="stretch", key=k("salva")):
+    if not st.button("Salva la prenotazione", icon=":material/save:", type="primary", width="stretch", key=k("salva")):
         return
     if not scelto:
         st.error("Scegli l'alloggio (punto 2).")
@@ -841,12 +806,9 @@ FILTRI = {"Attive": {STATO_CONFERMATA, STATO_IN_ATTESA}, "Da confermare": {STATO
 QUANTE_SCHEDE = 30
 
 
-def pagina_elenco() -> None:
-    st.title("Prenotazioni")
-    if not dati_pronti():
-        return
+def vista_tutte() -> None:
     c1, c2 = st.columns([1.4, 1])
-    cerca = c1.text_input("🔎 Cerca", placeholder="Scrivi un nome, un telefono o un'email…", key="el_cerca")
+    cerca = c1.text_input("Cerca", icon=":material/search:", placeholder="Scrivi un nome, un telefono o un'email…", key="el_cerca")
     tutti = "Tutti gli alloggi"
     alloggio = c2.selectbox("Alloggio", [tutti] + [a["nome"] for a in CTX.alloggi], key="el_alloggio")
     quali = st.segmented_control("Quali prenotazioni?", list(FILTRI), default="Attive", key="el_quali") or "Attive"
@@ -884,6 +846,7 @@ def pagina_elenco() -> None:
 # --------------------------------------------------------------------------- #
 def pagina_contrassegni() -> None:
     import vista_contrassegni
+    stile.fascia("Contrassegni", "contrassegni")
     if CTX.config is None and not DEMO:     # senza configurazione non so dove sono i dati: meglio non scrivere
         st.error(CTX.errore or "Configurazione mancante.")
         return
@@ -893,26 +856,117 @@ def pagina_contrassegni() -> None:
 
 
 # --------------------------------------------------------------------------- #
+# --------------------------------------------------------------------------- #
+# Struttura dell'app: le sezioni
+# --------------------------------------------------------------------------- #
+# Libero / occupato negli elenchi degli alloggi: icone a tinta unica, niente pallini colorati
+LIBERO, OCCUPATO = ":material/check: ", ":material/block: "
+LEGENDA_LIBERO = ":material/check: libero in queste date · :material/block: già occupato"
+NOME_PREDEFINITO = "Paolo"      # chi usa il cruscotto; si cambia con [cruscotto] nome = "..."
+
+
+@dataclass
+class Sezione:
+    """Una grande categoria dell'app: un blocco colorato nella home e una voce nella barra in basso.
+    Per aggiungerne una basta una voce in sezioni(): `chiave` è anche il nome del suo colore in tema.py."""
+    chiave: str
+    nome: str
+    icona: str
+    pagina: st.Page
+    stato: tuple[str, str] | None = None     # (testo, "attesa" | "ok") mostrato sul blocco della home
+
+
+SEZIONI: list[Sezione] = []
+
+
+def stato_contrassegni() -> tuple[str, str] | None:
+    if CTX.config is None and not DEMO:
+        return None
+    import vista_contrassegni
+    config = CTX.config or {}
+    n = vista_contrassegni.da_verificare(config.get("contrassegni", {}).get("drive_id") or None,
+                                         config.get("generale", {}).get("credenziali_google"))
+    if n is None:
+        return None
+    return (f"{n} da verificare", "attesa") if n else ("Tutto in regola", "ok")
+
+
+def sezioni() -> list[Sezione]:
+    n = CTX.da_decidere
+    stato_pren = None if CTX.errore else (f"{n} da confermare", "attesa") if n else ("Niente da decidere", "ok")
+    return [
+        Sezione("prenotazioni", "Prenotazioni", ":material/calendar_month:", PAGINE["prenotazioni"], stato_pren),
+        Sezione("contrassegni", "Contrassegni", ":material/liquor:", PAGINE["contrassegni"], stato_contrassegni()),
+    ]
+
+
+def pagina_home() -> None:
+    tz = CTX.tz or ZoneInfo("Europe/Rome")
+    adesso = dt.datetime.now(tz)
+    nome = ((CTX.config or {}).get("cruscotto", {}).get("nome") or NOME_PREDEFINITO).strip()
+    stile.fascia(f"{stile.saluto(adesso.hour)} {e(nome)}", sotto=stile.data_lunga(adesso.date(), anno=False).capitalize(),
+                 logo=True)
+    if CTX.errore:
+        st.error(CTX.errore + " Riprova tra qualche minuto.")
+    colonne = st.columns(len(SEZIONI), gap="medium")
+    for colonna, sez in zip(colonne, SEZIONI):
+        with colonna.container(key=f"blocco-{sez.chiave}"):
+            stile.colore_sezione(sez.chiave)
+            if sez.stato:
+                testo, tipo = sez.stato
+                st.html(f'<div class="distintivo d-{tipo}">{e(testo)}</div>')
+            st.page_link(sez.pagina, label=sez.nome, icon=sez.icona, width="stretch")
+    if not CTX.errore:
+        stato_sincronizzazione()
+
+
+VISTE_PRENOTAZIONI = {"gestire": vista_da_gestire, "calendario": vista_calendario, "tutte": vista_tutte}
+
+
+def pagina_prenotazioni() -> None:
+    stile.fascia("Prenotazioni", "prenotazioni")
+    if not dati_pronti():
+        return
+    n = CTX.da_decidere
+    nomi = {"gestire": f"Da gestire · {n}" if n else "Da gestire", "calendario": "Calendario", "tutte": "Tutte"}
+    st.session_state.setdefault("vista_prenotazioni", "gestire")
+    vista = st.segmented_control("Cosa vuoi vedere", list(VISTE_PRENOTAZIONI), format_func=nomi.get,
+                                 key="vista_prenotazioni", label_visibility="collapsed", width="stretch") or "gestire"
+    with st.container(key="azione-principale"):
+        st.page_link(PAGINE["nuova"], label="Nuova prenotazione", icon=":material/add:", width="stretch")
+    VISTE_PRENOTAZIONI[vista]()
+    st.write("")
+    if st.button("Aggiorna i dati", icon=":material/refresh:"):
+        leggi_calendari.clear()
+        ultima_sincronizzazione.clear()
+        st.rerun()
+
+
+def barra_sezioni() -> None:
+    """Barra fissa in basso: Home più una voce per sezione (si allunga da sola con nuove sezioni)."""
+    with st.container(key="barra-sezioni"):
+        voci = [(PAGINE["home"], "Home", ":material/home:")] + [(z.pagina, z.nome, z.icona) for z in SEZIONI]
+        for colonna, (pagina, nome, icona) in zip(st.columns(len(voci)), voci):
+            colonna.page_link(pagina, label=nome, icon=icona, width="stretch")
+
+
 def main() -> None:
     global CTX
     controlla_password()
-    st.logo(str(stile.LOGO), size="large")
     CTX = prepara()
-    n = CTX.da_decidere
     PAGINE.update(
-        oggi=st.Page(pagina_oggi, title="Oggi", icon=":material/home:", default=True),
-        richieste=st.Page(pagina_richieste, title=f"Richieste ({n})" if n else "Richieste",
-                          icon=":material/notifications:", url_path="richieste"),
-        calendario=st.Page(pagina_calendario, title="Calendario", icon=":material/calendar_month:",
-                           url_path="calendario"),
-        nuova=st.Page(pagina_nuova, title="Nuova prenotazione", icon=":material/add_circle:", url_path="nuova"),
-        elenco=st.Page(pagina_elenco, title="Prenotazioni", icon=":material/list_alt:", url_path="prenotazioni"),
-        contrassegni=st.Page(pagina_contrassegni, title="Contrassegni", icon=":material/wine_bar:",
+        home=st.Page(pagina_home, title="Home", icon=":material/home:", default=True),
+        prenotazioni=st.Page(pagina_prenotazioni, title="Prenotazioni", icon=":material/calendar_month:",
+                             url_path="prenotazioni"),
+        nuova=st.Page(pagina_nuova, title="Nuova prenotazione", icon=":material/add:", url_path="nuova"),
+        contrassegni=st.Page(pagina_contrassegni, title="Contrassegni", icon=":material/liquor:",
                              url_path="contrassegni"),
     )
-    pagina = st.navigation(list(PAGINE.values()), position="top")
+    pagina = st.navigation(list(PAGINE.values()), position="hidden")
+    SEZIONI[:] = sezioni()
     notifiche_iniziali()
     mostra_avviso()
+    barra_sezioni()
     pagina.run()
 
 
