@@ -77,10 +77,12 @@
 <section id="benvenuto" class="schermata" aria-labelledby="t-benvenuto">
   <img src="icona-192.png" alt="">
   <h1 id="t-benvenuto">Alpes d'OC</h1>
-  <p>Vuoi un avviso sul telefono quando arriva una nuova prenotazione o una richiesta da confermare?</p>
+  <p data-pc="Vuoi un avviso sul computer quando arriva una nuova prenotazione o una richiesta da confermare?">Vuoi
+    un avviso sul telefono quando arriva una nuova prenotazione o una richiesta da confermare?</p>
   <button class="primario" id="attiva">Attiva le notifiche</button>
   <button class="secondario" id="non-ora">Non ora</button>
-  <p class="piccolo">Puoi cambiare idea quando vuoi dalle impostazioni del telefono.</p>
+  <p class="piccolo" data-pc="Puoi cambiare idea quando vuoi dalle impostazioni del browser.">Puoi cambiare idea
+    quando vuoi dalle impostazioni del telefono.</p>
 </section>
 
 <section id="installa" class="schermata" aria-labelledby="t-installa">
@@ -108,7 +110,8 @@
       <path d="M8.5 8.5v1.5M15.5 8.5v1.5M12 8.5v4.5h-1M9 16.2c1.7 1.4 4.3 1.4 6 0"/>
     </svg>
     <h2 id="t-proposta" data-viso="Entrare con %?">Entrare con Face ID?</h2>
-    <p>La prossima volta il telefono ti riconosce da solo: niente password da scrivere.</p>
+    <p data-pc="La prossima volta il computer ti riconosce da solo: niente password da scrivere.">La prossima
+      volta il telefono ti riconosce da solo: niente password da scrivere.</p>
     <p id="proposta-errore" class="errore" role="alert" hidden></p>
     <button class="primario" id="usa-viso" data-viso="Usa %">Usa Face ID</button>
     <button class="secondario" id="viso-non-ora">Non ora</button>
@@ -127,18 +130,23 @@ const CRUSCOTTO = location.hostname === "localhost" && parametriProva.get("crusc
 const CHIAVE_PUBBLICA = "BNZd_Yc8qjU9QU6R4cQmZu6a7kJRMtCby-Y2v1uYBbEPt7MAZ_EoPfS0luVAZZsdK3m6IFzIopF8q1wK24axNyo";
 const PAGINE = { home: "", prenotazioni: "prenotazioni", contrassegni: "contrassegni", nuova: "nuova" };
 const RICHIEDI_DOPO = 7 * 24 * 3600 * 1000;   // dopo "Non ora" lo richiedo tra una settimana
-// Dopo 2 minuti senza collegamento il server del cruscotto chiude la sessione: tornando all'app dopo
-// più tempo si riparte da capo (passando dal blocco con il viso, se è attivo).
-const BLOCCA_DOPO = 2 * 60 * 1000;
 
 const parametri = new URLSearchParams(location.search);
 const pagina = PAGINE[parametri.get("apri")] !== undefined ? parametri.get("apri") : "home";
 const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
             (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const android = /android/i.test(navigator.userAgent);
+const SU_TELEFONO = ios || android;
 const installata = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const supporta = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-const NOME_VISO = ios ? "Face ID" : "impronta o volto";
+// Come si chiama il riconoscimento su questo dispositivo.
+const NOME_VISO = ios ? "Face ID" : android ? "impronta o volto"
+  : /windows/i.test(navigator.userAgent) ? "Windows Hello"
+  : /macintosh/i.test(navigator.userAgent) ? "Touch ID" : "impronta o volto";
+// Sul telefono, dopo 2 minuti in sottofondo il cruscotto ha già chiuso la sessione (il telefono taglia il
+// collegamento e il server la tiene 2 minuti): al ritorno si riparte da capo, passando dal blocco. Sul
+// computer il collegamento resta su, quindi si richiude solo dopo 15 minuti lontano dall'app.
+const BLOCCA_DOPO = (SU_TELEFONO ? 2 : 15) * 60 * 1000;
 
 let usaGettone = true;          // false se dal blocco si sceglie di entrare con la password
 let cruscottoAperto = false;
@@ -151,6 +159,7 @@ let riaprendo = false;
 let propostaFatta = false;
 let timerAvviso = 0;
 
+if (!SU_TELEFONO) document.querySelectorAll("[data-pc]").forEach((el) => (el.textContent = el.dataset.pc));
 document.querySelectorAll("[data-viso]").forEach((el) => (el.textContent = el.dataset.viso.replace("%", NOME_VISO)));
 
 function mostra(id) {
@@ -162,6 +171,7 @@ function apriCruscotto(iscrizione) {
   paginaRichiesta = null;
   prossimaPagina = "home";
   let indirizzo = CRUSCOTTO + PAGINE[scelta] + "?embed=true&app=1";
+  if (!SU_TELEFONO) indirizzo += "&pc=1";   // il cruscotto scrive "questo computer" invece di "questo telefono"
   const gettone = usaGettone && localStorage.getItem("ricordami");
   if (gettone) indirizzo += "&ricordami=" + encodeURIComponent(gettone);
   if (iscrizione) indirizzo += "&iscrizione=" + iscrizione;
@@ -278,9 +288,10 @@ function sblocca(daTocco) {
   });
 }
 
-// Dopo il primo accesso "ricordato" propongo di entrare con il viso (solo su telefono o tablet).
+// Dopo il primo accesso "ricordato" propongo di entrare con il viso, se il dispositivo sa riconoscere chi lo
+// usa (Face ID, impronta, Windows Hello, Touch ID).
 async function proponiViso() {
-  if (propostaFatta || localStorage.getItem("faceid") || !(ios || android) || !window.PublicKeyCredential) return;
+  if (propostaFatta || localStorage.getItem("faceid") || !window.PublicKeyCredential) return;
   if (Date.now() - Number(localStorage.getItem("faceid-non-ora") || 0) < RICHIEDI_DOPO) return;
   try {
     if (!(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())) return;

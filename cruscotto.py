@@ -87,6 +87,11 @@ except Exception:  # noqa: BLE001  (nessun file di segreti: va bene in locale)
 # --------------------------------------------------------------------------- #
 # Accesso
 # --------------------------------------------------------------------------- #
+def questo_dispositivo() -> str:
+    """Come chiamare il dispositivo dell'app: "questo computer" se l'app l'ha detto (?pc=1), se no "questo telefono"."""
+    return "questo computer" if st.session_state.get("da_computer") else "questo telefono"
+
+
 def senza_password() -> bool:
     """Prova (salvo CRUSCOTTO_DEMO_PASSWORD=1, per provare l'accesso) o avvio dall'icona sul desktop."""
     return ((DEMO and os.environ.get("CRUSCOTTO_DEMO_PASSWORD") != "1")
@@ -98,6 +103,9 @@ def controlla_password() -> None:
     if st.query_params.get("app") == "1":
         st.session_state["da_app"] = True
         del st.query_params["app"]
+    if st.query_params.get("pc") == "1":           # l'app è aperta sul computer, non sul telefono
+        st.session_state["da_computer"] = True
+        del st.query_params["pc"]
     gettone = st.query_params.get("ricordami")
     if gettone:
         del st.query_params["ricordami"]
@@ -122,7 +130,7 @@ def controlla_password() -> None:
             st.stop()
         with st.form("accesso"):
             scritta = st.text_input("Scrivi la password", type="password")
-            ricorda = (st.checkbox("Ricordami su questo telefono", value=True)
+            ricorda = (st.checkbox(f"Ricordami su {questo_dispositivo()}", value=True)
                        if st.session_state.get("da_app") else False)
             if st.form_submit_button("Entra", type="primary", width="stretch"):
                 if hmac.compare_digest(scritta.encode(), attesa.encode()):
@@ -1132,8 +1140,8 @@ def registra_iscrizione() -> None:
         dati = archivio.carica()
         if notifiche.aggiungi_iscrizione(dati, iscrizione, dt.datetime.now().isoformat(timespec="minutes")):
             archivio.salva(dati)
-            st.toast("Notifiche attivate su questo telefono. Il primo avviso arriva entro una ventina di minuti.",
-                     icon=":material/notifications_active:")
+            st.toast(f"Notifiche attivate su {questo_dispositivo()}. Il primo avviso arriva entro una ventina "
+                     "di minuti.", icon=":material/notifications_active:")
     except Exception as errore:  # noqa: BLE001
         st.toast(f"Non sono riuscito ad attivare le notifiche ({type(errore).__name__}).", icon=":material/error:")
 
@@ -1148,10 +1156,10 @@ def consegna_gettone() -> None:
 
 
 def dimentica_telefono() -> None:
-    """In fondo alla Home, solo nell'app: smette di ricordare la password su questo telefono."""
+    """In fondo alla Home, solo nell'app: smette di ricordare la password su questo telefono (o computer)."""
     if not st.session_state.get("da_app") or senza_password():
         return
-    if st.button("Esci e non ricordarmi su questo telefono", icon=":material/logout:", type="tertiary",
+    if st.button(f"Esci e non ricordarmi su {questo_dispositivo()}", icon=":material/logout:", type="tertiary",
                  key="dimentica-telefono"):
         st.session_state["entrato"] = False
         st.session_state["dimentica"] = True
