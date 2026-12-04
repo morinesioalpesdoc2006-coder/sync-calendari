@@ -34,9 +34,13 @@ self.addEventListener("notificationclick", (evento) => {
   const indirizzo = new URL("./?apri=" + encodeURIComponent(apri), self.registration.scope).href;
   evento.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((finestre) => {
-      // App già aperta: la porto in primo piano senza ricaricare (ricaricando chiederebbe di nuovo la password).
+      // App già aperta: la porto in primo piano e le dico quale pagina mostrare (se il telefono è
+      // ricordato ci va da sola; se no resta dov'era, così non chiede di nuovo la password).
       for (const finestra of finestre) {
-        if ("focus" in finestra) return finestra.focus();
+        if ("focus" in finestra) {
+          finestra.postMessage({ tipo: "alpesdoc-apri", pagina: apri });
+          return finestra.focus();
+        }
       }
       return self.clients.openWindow(indirizzo);
     })
