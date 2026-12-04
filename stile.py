@@ -113,7 +113,7 @@ h1 {{ font-size: 2.3rem !important; }}
 .distintivo.d-attesa {{ background: var(--ambra-chiaro); color: var(--ambra-scuro); }}
 .distintivo.d-ok {{ background: var(--crema); color: var(--marrone); }}
 
-.st-key-gettone {{ display: none !important; }}
+.st-key-gettone, .st-key-contr-in-cima {{ display: none !important; }}
 /* Barra delle sezioni, fissa in basso (come nelle app delle banche) */
 .st-key-barra-sezioni {{ position: fixed; left: 0; right: 0; bottom: 0; z-index: 990; background: var(--bianco);
   border-top: 1px solid var(--pietra); padding: 0.35rem 0.6rem 0.9rem; }}
@@ -246,9 +246,20 @@ h1 {{ font-size: 2.3rem !important; }}
   margin: 0.9rem 0 0.5rem 0; }}
 .cs-griglia {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }}
 @media (min-width: 900px) {{ .cs-griglia {{ grid-template-columns: repeat(4, minmax(0, 1fr)); }} }}
-.cs-tessera {{ background: var(--bianco); border-radius: 1.1rem; padding: 1rem 1.1rem;
+.cs-tessera {{ background: var(--bianco); border-radius: 1.1rem; padding: 1rem 1.1rem; overflow: hidden;
   box-shadow: 0 1px 3px rgba(58, 37, 22, 0.08); }}
-.cs-et {{ font-size: 0.98rem; color: var(--terra); }}
+/* Gradazione: fascia in cima alla tessera, più scura (e goccia più piena) quanto più alti sono i gradi */
+.cs-banda {{ display: flex; align-items: center; gap: 0.3rem; margin: -1rem -1.1rem 0.6rem -1.1rem;
+  padding: 0.45rem 1.1rem; font-weight: 700; font-size: 1.12rem; }}
+.cs-banda .ico {{ color: inherit; margin: 0; font-size: 1.35rem; vertical-align: 0; }}
+.cs-banda.t-pietra {{ background: var(--pietra); color: var(--marrone); }}
+.cs-banda.t-sabbia {{ background: var(--sabbia); color: var(--marrone); }}
+.cs-banda.t-prenotazioni {{ background: var(--prenotazioni); color: var(--bianco); }}
+.cs-banda.t-marrone {{ background: var(--marrone); color: var(--crema); }}
+/* Capienza: la bottiglia è disegnata più grande quanto più è capiente */
+.cs-cap {{ display: flex; align-items: flex-end; gap: 0.3rem; height: 2.35rem; font-weight: 700;
+  font-size: 1.12rem; line-height: 1.25; color: var(--marrone); }}
+.cs-cap .ico {{ color: var(--contrassegni); margin: 0; vertical-align: 0; }}
 .cs-num {{ font-family: var(--font-titoli); font-size: 2.1rem; font-weight: 700; color: var(--contrassegni);
   line-height: 1.15; margin-top: 0.15rem; }}
 .cs-unita {{ font-size: 0.95rem; color: var(--terra); }}
@@ -261,6 +272,7 @@ h1 {{ font-size: 2.3rem !important; }}
 .cs-card-tit {{ font-weight: 700; font-size: 1.15rem; }}
 .cs-card-tit.t-att {{ color: var(--ambra-scuro); }}
 .cs-card-tit.t-neg {{ color: var(--rosso); }}
+.cs-card-testo {{ font-size: 1.02rem; color: var(--marrone); margin-top: 0.2rem; }}
 .cs-elenco {{ margin: 0.3rem 0 0.2rem 1.1rem; padding: 0; font-size: 1.02rem; color: var(--marrone); }}
 .cs-ok {{ display: flex; align-items: center; gap: 0.4rem; color: var(--verde-scuro); font-weight: 600; }}
 .cs-ok .ico {{ color: var(--verde); }}

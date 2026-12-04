@@ -38,6 +38,8 @@ COPPIE_LEGGIBILI = [
     ("bianco", "verde"), ("verde_scuro", "verde_chiaro"), ("marrone", "ambra"), ("ambra_scuro", "ambra_chiaro"),
     ("bianco", "rosso"), ("rosso_scuro", "rosso_chiaro"), ("rosso", "bianco"), ("prenotazioni", "bianco"),
     ("whatsapp_scuro", "whatsapp"),
+    # Fasce della gradazione nei Contrassegni (dalla più chiara alla più scura)
+    ("marrone", "pietra"), ("marrone", "sabbia"),
 ]
 
 

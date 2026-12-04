@@ -37,8 +37,10 @@ def salva(dati: dict, messaggio: str) -> None:
                  + "\n".join(f"- {e}" for e in nuovi))
         return
     archivio().salva(dati)
-    st.session_state.pop("contr_registra", None)          # dopo una registrazione si torna alla Situazione
-    st.session_state.pop("contr_completa", None)
+    if ritorno := st.session_state.get("contr_ritorno"):    # dopo una registrazione si torna da dove si era
+        st.session_state["contr_vista_dopo"] = ritorno       # partiti (Situazione o Registri)
+    lascia_vista()
+    st.session_state["contr_in_cima"] = True                 # il messaggio di conferma è in cima: si vede
     st.session_state["contr_avviso"] = messaggio
     st.session_state["contr_versione"] = st.session_state.get("contr_versione", 0) + 1   # svuota i campi
     st.rerun()
@@ -140,9 +142,20 @@ def mostra_controlli(r: c.Riepilogo) -> None:
 # --------------------------------------------------------------------------- #
 # Schede
 # --------------------------------------------------------------------------- #
+def inserisci_a_mano(registro: str, tipo: str, iniziale: bool = True) -> None:
+    """In fondo a un registro, i pulsanti per scrivere a mano i suoi dati (quelli che nell'Excel non sono
+    formule): il movimento del registro e, se il registro ha una giacenza, la rimanenza iniziale."""
+    with st.container(horizontal=True, key=f"inserisci-{registro}"):     # sul telefono uno sotto l'altro
+        st.button(c.NOMI_TIPI[tipo], key=f"ins-{registro}", icon=":material/add:", on_click=apri_registra,
+                  args=(tipo, "Registri"), width="stretch")
+        if iniziale:
+            st.button("Rimanenza iniziale", key=f"ini-{registro}", icon=":material/edit:", on_click=apri_iniziali,
+                      args=("Registri",), width="stretch")
+
+
 def vista_registri(dati: dict, r: c.Riepilogo) -> None:
     """Ogni registro è una scheda che si apre (come "Gruppo d'acquisto" con la freccia): nel titolo il dato
-    che serve di più, dentro la tabella completa."""
+    che serve di più, dentro la tabella completa e i pulsanti per inserire a mano i dati."""
     F = [c.etichetta_formato(f) for f in r.formati]
     G = [c.etichetta_gradazione(g) for g in r.gradazioni]
     n = lambda x, d=2: c.numero(x, d)  # noqa: E731
@@ -160,6 +173,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                       "Scaricato in lavorazione": [r.alcol["utilizzato"], ""],
                       "Rimanenza finale": [r.alcol["finale"], "OK" if r.alcol["finale"] >= 0 else "Sotto zero"]})
         tabelle.append(("Alcol (litri)", tabella(righe, ["Litri", "Esito"])))
+        inserisci_a_mano("alcol", c.ACQUISTO_ALCOL)
 
     bottiglie = sum(r.bottiglie[f]["finale"] for f in r.formati)
     with st.expander(f"**Bottiglie** · rimanenza {n(bottiglie, 0)} pezzi", icon=":material/wine_bar:"):
@@ -167,6 +181,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                 ("Totale", "totale"), ("Scaricate", "scaricate"), ("Rimanenza finale", "finale")]
         tabelle.append(("Bottiglie (pezzi)",
                         tabella({v: [r.bottiglie[f][k] for f in r.formati] for v, k in voci}, F, 0)))
+        inserisci_a_mano("bottiglie", c.CARICO_BOTTIGLIE)
 
     contrassegni = sum(r.contrassegni[k]["finale"] for k in r.contrassegni_chiavi)
     with st.expander(f"**Contrassegni** · rimanenza {n(contrassegni, 0)} pezzi", icon=":material/sell:"):
@@ -175,6 +190,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
         tabelle.append(("Contrassegni (pezzi)", tabella(
             {v: [r.contrassegni[k2][k] for k2 in r.contrassegni_chiavi] for v, k in voci},
             [c.etichetta_contrassegno(k2) for k2 in r.contrassegni_chiavi], 0)))
+        inserisci_a_mano("contrassegni", c.CARICO_CONTRASSEGNI)
 
     quante = len(r.lavorazioni)
     with st.expander(f"**Semilavorato** · {quante} lavorazion{'e' if quante == 1 else 'i'}",
@@ -196,6 +212,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                        f"{n(s['anidro_prodotto'])} L (litri × gradazione). % media ponderata sui litri.")
         else:
             st.caption("Nessuna lavorazione nel periodo.")
+        inserisci_a_mano("semilavorato", c.LAVORAZIONE, iniziale=False)
 
     finito = sum(r.prodotto[g]["finale"] for g in r.gradazioni)
     with st.expander(f"**Prodotto finito** · rimanenza {n(finito)} L", icon=":material/water_drop:"):
@@ -203,6 +220,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                 ("Scaricato", "scaricato"), ("Rimanenza finale", "finale")]
         tabelle.append(("Prodotto finito (litri)",
                         tabella({v: [r.prodotto[g][k] for g in r.gradazioni] for v, k in voci}, G)))
+        inserisci_a_mano("prodotto", c.PRODUZIONE)
 
     scaricate = sum(r.scarico[g]["bottiglie"][f] for g in r.gradazioni for f in r.formati)
     with st.expander(f"**Scarichi** · {n(scaricate, 0)} bottiglie", icon=":material/local_shipping:"):
@@ -214,6 +232,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
         tabelle.append(("Scarico prodotto in litri", tabella(
             {c.etichetta_gradazione(g): [r.scarico[g]["litri"][f] for f in r.formati]
              + [r.scarico[g]["totale_litri"]] for g in r.gradazioni}, F + ["Totale scarico"], prima="Gradazione")))
+        inserisci_a_mano("scarichi", c.SCARICO, iniziale=False)
 
     st.write("")
     periodo = f"Periodo: dal {r.da:%d/%m/%Y} al {r.a:%d/%m/%Y}" if r.da and r.a else "Periodo: tutto il registro"
@@ -225,8 +244,9 @@ def vista_registra(dati: dict) -> None:
     formati = [c.kf(f) for f in dati["formati"]]
     gradazioni = [c.kg(g) for g in dati["gradazioni"]]
     attuale = c.riepiloga(dati)       # giacenze di oggi, per i suggerimenti
+    # Il tipo arriva già scelto dal pulsante premuto (apri_registra); se manca, il primo.
     tipo = st.pills("Cosa vuoi registrare?", list(c.NOMI_TIPI), format_func=c.NOMI_TIPI.get, key="contr_tipo",
-                    default=list(c.NOMI_TIPI)[0])
+                    default=None if "contr_tipo" in st.session_state else list(c.NOMI_TIPI)[0])
     if tipo is None:
         st.info("Scegli qui sopra cosa vuoi registrare.")
         return
@@ -573,8 +593,8 @@ def vai_a(vista: str) -> None:
 
 
 def lascia_vista() -> None:
-    st.session_state.pop("contr_registra", None)
-    st.session_state.pop("contr_completa", None)
+    for nome in ("contr_registra", "contr_iniziali", "contr_ritorno", "contr_completa"):
+        st.session_state.pop(nome, None)
 
 
 def completa_dato() -> None:
@@ -582,19 +602,74 @@ def completa_dato() -> None:
     st.session_state["contr_completa"] = True
 
 
-def apri_registra() -> None:
-    st.session_state["contr_registra"] = True
+def apri_registra(tipo: str | None = None, ritorno: str = "Situazione") -> None:
+    """Apre "Registra un movimento" con il tipo già scelto; salvato o annullato, si torna a `ritorno`."""
+    st.session_state.update(contr_registra=True, contr_ritorno=ritorno, contr_in_cima=True,
+                            contr_tipo=tipo or list(c.NOMI_TIPI)[0])
 
 
-def tessera_html(etichetta: str, valore: float, unita: str, decimali: int = 0) -> str:
-    """Riquadro della griglia (come le schede prodotto): etichetta, numero grande, sotto l'unità o lo stato."""
+def apri_iniziali(ritorno: str = "Situazione") -> None:
+    """Apre le rimanenze iniziali (le stesse di Registri → Strumenti → Impostazioni) a schermo intero."""
+    st.session_state.update(contr_iniziali=True, contr_ritorno=ritorno, contr_in_cima=True)
+
+
+def torna_in_cima() -> None:
+    """Una volta sola, dopo aver aperto una pagina o salvato: la pagina riparte dall'inizio, non da metà."""
+    if st.session_state.pop("contr_in_cima", False):
+        volte = st.session_state["contr_cime"] = st.session_state.get("contr_cime", 0) + 1
+        with st.container(key="contr-in-cima"):
+            st.html(f'<script>/* {volte} */ document.querySelector(\'[data-testid="stMain"]\')?.scrollTo(0, 0);'
+                    "</script>", unsafe_allow_javascript=True)
+
+
+def vuoto(dati: dict) -> bool:
+    """Ancora nessun dato: né movimenti né rimanenze iniziali."""
+    ini = dati["iniziali"]
+    return not (dati["movimenti"] or ini["alcol"].get("litri") or ini["bottiglie"].get("quantita")
+                or ini["contrassegni"].get("quantita") or ini["prodotto"].get("litri"))
+
+
+ICONA_BOTTIGLIA = "liquor"
+GOCCE = ("humidity_low", "humidity_mid", "humidity_high")       # goccia sempre più piena = più gradi
+SCALA_TINTE = ("pietra", "sabbia", "prenotazioni", "marrone")   # fasce della gradazione, dalla più chiara
+TINTE = {1: ("sabbia",), 2: ("sabbia", "marrone"), 3: ("pietra", "sabbia", "marrone")}
+
+
+def gradino(i: int, n: int, gradini: int) -> int:
+    """Posizione della voce i di n su una scala di `gradini` (estremi inclusi): con 2 voci primo e ultimo."""
+    return 0 if n <= 1 else round(i * (gradini - 1) / (n - 1))
+
+
+def tinta_grado(i: int, n: int) -> str:
+    """Colore della fascia per la gradazione i di n: più è alta, più è scura (con 23% e 36%: sabbia e marrone)."""
+    return TINTE[n][i] if n in TINTE else SCALA_TINTE[gradino(i, n, len(SCALA_TINTE))]
+
+
+def banda_grado(g: str, gradazioni: list[str]) -> str:
+    """Fascia colorata in cima alla tessera: più scura e goccia più piena quanto più alta è la gradazione."""
+    i, n = gradazioni.index(g), len(gradazioni)
+    return (f'<div class="cs-banda t-{tinta_grado(i, n)}">{stile.icona(GOCCE[gradino(i, n, len(GOCCE))])}'
+            f'{html.escape(c.etichetta_gradazione(g))}</div>')
+
+
+def riga_capienza(f: str, formati: list[str]) -> str:
+    """Bottiglia disegnata più grande quanto più è capiente, accanto ai litri."""
+    i, n = formati.index(f), len(formati)
+    dimensione = 1.15 + (i / (n - 1) if n > 1 else 1) * 1.1
+    return (f'<div class="cs-cap"><span class="ico" aria-hidden="true" style="font-size:{dimensione:.2f}rem">'
+            f'{ICONA_BOTTIGLIA}</span>{html.escape(c.numero(float(f), 3))} L</div>')
+
+
+def tessera_html(testa: str, valore: float, unita: str, decimali: int = 0) -> str:
+    """Riquadro della griglia (come le schede prodotto): in testa gradazione e/o capienza con le loro icone,
+    poi il numero grande e sotto l'unità o lo stato."""
     if valore < 0:
         stato, sotto = " neg", '<div class="cs-stato s-neg">Sotto zero</div>'
     elif valore == 0:
         stato, sotto = " zero", '<div class="cs-stato s-zero">Esaurito</div>'
     else:
         stato, sotto = "", f'<div class="cs-unita">{html.escape(unita)}</div>'
-    return (f'<div class="cs-tessera{stato}"><div class="cs-et">{html.escape(etichetta)}</div>'
+    return (f'<div class="cs-tessera{stato}">{testa}'
             f'<div class="cs-num">{c.numero(valore, decimali)}</div>{sotto}</div>')
 
 
@@ -614,13 +689,17 @@ def alcol_html(dati: dict, r: c.Riepilogo) -> str:
 
 
 def griglie_html(r: c.Riepilogo) -> str:
-    """Bottiglie, contrassegni e prodotto finito in griglia a due colonne (come le schede prodotto)."""
-    gruppi = [("Bottiglie", [tessera_html(c.etichetta_formato(f), r.bottiglie[f]["finale"], "bottiglie")
-                             for f in r.formati]),
-              ("Contrassegni", [tessera_html(c.etichetta_contrassegno(k), r.contrassegni[k]["finale"], "pezzi")
-                                for k in r.contrassegni_chiavi]),
-              ("Prodotto finito", [tessera_html(c.etichetta_gradazione(g), r.prodotto[g]["finale"], "litri", 2)
-                                   for g in r.gradazioni])]
+    """Bottiglie, contrassegni e prodotto finito in griglia a due colonne (come le schede prodotto). Si
+    riconoscono a colpo d'occhio: la gradazione dalla fascia colorata, la capienza dalla bottiglia più o meno grande."""
+    F, G = r.formati, r.gradazioni
+
+    def contrassegno(k: str) -> str:
+        f, g = k.split("|")
+        return tessera_html(banda_grado(g, G) + riga_capienza(f, F), r.contrassegni[k]["finale"], "pezzi")
+
+    gruppi = [("Bottiglie", [tessera_html(riga_capienza(f, F), r.bottiglie[f]["finale"], "bottiglie") for f in F]),
+              ("Contrassegni", [contrassegno(k) for k in r.contrassegni_chiavi]),
+              ("Prodotto finito", [tessera_html(banda_grado(g, G), r.prodotto[g]["finale"], "litri", 2) for g in G])]
     return "".join(f'<div class="cs-sezione">{nome}</div><div class="cs-griglia">{"".join(tessere)}</div>'
                    for nome, tessere in gruppi if tessere)
 
@@ -632,6 +711,13 @@ def vista_situazione(dati: dict) -> None:
     st.html(alcol_html(dati, r))
     st.button("Registra un movimento", key="registra-movimento", icon=":material/add:", type="primary",
               on_click=apri_registra, width="stretch")
+    if vuoto(dati):
+        with st.container(key="card-inizia-contrassegni"):
+            st.html('<div class="cs-card-tit">Per cominciare</div><div class="cs-card-testo">Scrivi a mano le '
+                    "rimanenze di partenza (alcol, bottiglie, contrassegni, prodotto finito). Poi registra ogni "
+                    "acquisto, lavorazione e scarico: totali e rimanenze si calcolano da soli.</div>")
+            st.button("Inserisci le rimanenze iniziali", key="contr-inizia", icon=":material/edit:",
+                      on_click=apri_iniziali, width="stretch")
     errori = [k for k in r.controlli if k.livello == "errore"]
     avvisi = [k for k in r.controlli if k.livello == "avviso"]
     if errori:
@@ -659,16 +745,24 @@ def mostra(id_drive: str | None = None, credenziali: str | None = None) -> None:
                  "internet e riprova tra poco; se il problema resta, chiedi aiuto.")
         st.caption(f"Dettaglio tecnico: {type(errore).__name__}: {str(errore)[:200]}")
         return
+    torna_in_cima()
     if messaggio := st.session_state.pop("contr_avviso", None):
         st.success(messaggio)
 
-    if st.session_state.get("contr_registra"):
-        st.button("Torna alla situazione", key="contr-indietro", icon=":material/arrow_back:",
-                  on_click=vai_a, args=("Situazione",))
-        st.subheader("Registra un movimento")
-        vista_registra(copy.deepcopy(dati))
+    if st.session_state.get("contr_registra") or st.session_state.get("contr_iniziali"):
+        ritorno = st.session_state.get("contr_ritorno", "Situazione")
+        st.button("Torna ai registri" if ritorno == "Registri" else "Torna alla situazione", key="contr-indietro",
+                  icon=":material/arrow_back:", on_click=vai_a, args=(ritorno,))
+        if st.session_state.get("contr_registra"):
+            st.subheader("Registra un movimento")
+            vista_registra(copy.deepcopy(dati))
+        else:
+            st.subheader("Rimanenze iniziali")
+            vista_impostazioni(copy.deepcopy(dati))
         return
 
+    if dopo := st.session_state.pop("contr_vista_dopo", None):   # dopo un salvataggio: la vista di partenza
+        st.session_state["vista_contrassegni"] = dopo
     st.session_state.setdefault("vista_contrassegni", VISTE[0])
     vista = st.segmented_control("Cosa vuoi vedere", VISTE, key="vista_contrassegni", label_visibility="collapsed",
                                  width="stretch", on_change=lascia_vista) or VISTE[0]
@@ -683,6 +777,8 @@ def mostra(id_drive: str | None = None, credenziali: str | None = None) -> None:
         mostra_controlli(r)
         with st.container(key="schede-registri"):
             st.html('<div class="cs-sezione">Registri</div>')
+            st.caption("Apri un registro per scrivere a mano i suoi dati (acquisti, carichi, rimanenza iniziale): "
+                       "totali e rimanenze finali si calcolano da soli.")
             vista_registri(dati, r)
             st.html('<div class="cs-sezione">Strumenti</div>')
             with st.expander("**Andamento % alcol** dell'alcolato", icon=":material/show_chart:"):
