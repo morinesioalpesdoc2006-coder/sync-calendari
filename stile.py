@@ -83,9 +83,9 @@ h1 {{ font-size: 2.3rem !important; }}
 [class*="st-key-blocco-"] .stPageLink a [data-testid="stIconMaterial"] {{ font-size: 3.6rem; color: var(--oro); }}
 
 /* Viste di una sezione (Da gestire / Calendario / Tutte): sempre su una riga, anche sul telefono */
-[class*="st-key-vista_"] [role="radiogroup"] {{ flex-wrap: nowrap !important; width: 100%; }}
-[class*="st-key-vista_"] [role="radiogroup"] button {{ flex: 1 1 auto; min-width: 0; padding: 0.3rem 0.5rem; }}
-[class*="st-key-vista_"] [role="radiogroup"] button p {{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+[class*="st-key-vista_"] [role="radiogroup"] , [class*="st-key-nuova-stato"] [role="radiogroup"] {{ flex-wrap: nowrap !important; width: 100%; }}
+[class*="st-key-vista_"] [role="radiogroup"] button , [class*="st-key-nuova-stato"] [role="radiogroup"] button {{ flex: 1 1 auto; min-width: 0; padding: 0.3rem 0.5rem; }}
+[class*="st-key-vista_"] [role="radiogroup"] button p , [class*="st-key-nuova-stato"] [role="radiogroup"] button p {{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
 
 /* Azione principale di una sezione (es. Nuova prenotazione) */
 .st-key-azione-principale .stPageLink a {{ background: var(--prenotazioni); border-color: var(--prenotazioni);
@@ -218,6 +218,24 @@ h1 {{ font-size: 2.3rem !important; }}
 .st-key-registra-movimento button {{ background: var(--contrassegni) !important;
   border-color: var(--contrassegni) !important; color: var(--bianco) !important; }}
 .st-key-registra-movimento button * {{ color: inherit !important; }}
+
+/* Modulo a passi (Nuova prenotazione) */
+.passo {{ display: flex; align-items: center; gap: 0.6rem; font-family: var(--font-titoli); font-size: 1.35rem;
+  font-weight: 700; color: var(--marrone); margin-bottom: 0.2rem; }}
+.passo-num {{ flex-shrink: 0; width: 2rem; height: 2rem; border-radius: 50%; background: var(--prenotazioni);
+  color: var(--bianco); font-family: var(--font-testo); font-size: 1rem; display: inline-flex; align-items: center;
+  justify-content: center; }}
+/* Stato della nuova prenotazione: il semaforo anche sulla scelta */
+[class*="st-key-nuova-stato"] button:first-child:is([aria-checked="true"], [aria-pressed="true"], [data-selected="true"]),
+[class*="st-key-nuova-stato"] button[kind$="Active"]:first-child {{
+  background: var(--verde) !important; border-color: var(--verde) !important; }}
+[class*="st-key-nuova-stato"] button:last-child:is([aria-checked="true"], [aria-pressed="true"], [data-selected="true"]),
+[class*="st-key-nuova-stato"] button[kind$="Active"]:last-child {{
+  background: var(--ambra) !important; border-color: var(--ambra) !important; }}
+[class*="st-key-nuova-stato"] button:last-child:is([aria-checked="true"], [aria-pressed="true"], [data-selected="true"]) *,
+[class*="st-key-nuova-stato"] button[kind$="Active"]:last-child * {{ color: var(--marrone) !important; }}
+[class*="st-key-nuova-stato"] button:first-child:is([aria-checked="true"], [aria-pressed="true"], [data-selected="true"]) *,
+[class*="st-key-nuova-stato"] button[kind$="Active"]:first-child * {{ color: var(--bianco) !important; }}
 
 /* Elenchi brevi */
 .mini-elenco {{ margin-top: 0.55rem; font-size: 1rem; line-height: 1.65; }}

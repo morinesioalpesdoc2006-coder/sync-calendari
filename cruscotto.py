@@ -732,6 +732,11 @@ def vista_calendario() -> None:
 # --------------------------------------------------------------------------- #
 # Pagina: Nuova prenotazione
 # --------------------------------------------------------------------------- #
+def passo(numero: int, titolo: str) -> None:
+    """Titolo di un passo del modulo, con il numero in un cerchio."""
+    st.html(f'<div class="passo"><span class="passo-num">{numero}</span>{e(titolo)}</div>')
+
+
 def pagina_nuova() -> None:
     stile.fascia("Nuova prenotazione", "prenotazioni")
     st.page_link(PAGINE["prenotazioni"], label="Torna alle prenotazioni", icon=":material/arrow_back:")
@@ -742,45 +747,63 @@ def pagina_nuova() -> None:
     def k(nome: str) -> str:
         return f"nuova-{nome}-{versione}"
 
-    st.subheader("1 · Quando arriva e quante notti si ferma?")
-    c1, c2, c3 = st.columns(3, vertical_alignment="bottom")
-    arrivo = c1.date_input("Giorno di arrivo", CTX.oggi, format="DD/MM/YYYY", key=k("arrivo"))
-    quante = c2.number_input("Quante notti?", min_value=1, max_value=120, value=2, step=1, key=k("notti"))
-    partenza = arrivo + dt.timedelta(days=int(quante))
-    c3.markdown(f'<div class="sopratitolo">Partenza</div><div class="riga-info"><b>'
-                f'{stile.data_lunga(partenza)}</b></div>', unsafe_allow_html=True)
+    with st.container(key="card-passo-quando"):
+        passo(1, "Quando arriva?")
+        with st.container(horizontal=True, wrap=False, key="azioni-quando", vertical_alignment="bottom"):
+            arrivo = st.date_input("Arrivo", CTX.oggi, format="DD/MM/YYYY", key=k("arrivo"))
+            quante = st.number_input("Notti", min_value=1, max_value=120, value=2, step=1, key=k("notti"))
+        partenza = arrivo + dt.timedelta(days=int(quante))
+        st.markdown(f'<div class="sc-quando">Riparte {stile.data_lunga(partenza)}</div>'
+                    f'<div class="sc-dettaglio">{stile.periodo(arrivo, partenza, partenza.year != CTX.oggi.year)}'
+                    f' · {stile.notti(int(quante))}</div>', unsafe_allow_html=True)
 
-    st.subheader("2 · Quale alloggio?")
-    nomi = [a["nome"] for a in CTX.alloggi]
-    occupati = {n: occupato(n, arrivo, partenza) for n in nomi}
-    scelto = st.pills("Alloggio", nomi, key=k("alloggio"), label_visibility="collapsed",
-                      format_func=lambda n: (OCCUPATO if occupati[n] else LIBERO) + nome_breve(n))
-    st.caption(LEGENDA_LIBERO)
-    forza = False
-    if scelto and occupati[scelto]:
-        st.warning(f"{nome_breve(scelto)} è già occupato in queste date: " + "; ".join(
-            f"{o.ospite} ({stile.data_breve(o.inizio)} → {stile.data_breve(o.fine)})" for o in occupati[scelto]))
-        forza = st.checkbox("Lo so, inseriscila lo stesso", key=k("forza"))
+    with st.container(key="card-passo-dove"):
+        passo(2, "In quale alloggio?")
+        nomi = [a["nome"] for a in CTX.alloggi]
+        occupati = {n: occupato(n, arrivo, partenza) for n in nomi}
+        scelto = st.pills("Alloggio", nomi, key=k("alloggio"), label_visibility="collapsed",
+                          format_func=lambda n: (OCCUPATO if occupati[n] else LIBERO) + nome_breve(n))
+        st.caption(LEGENDA_LIBERO)
+        forza = False
+        if scelto and occupati[scelto]:
+            st.warning(f"{nome_breve(scelto)} è già occupato in queste date: " + "; ".join(
+                f"{o.ospite} ({stile.data_breve(o.inizio)} → {stile.data_breve(o.fine)})" for o in occupati[scelto]))
+            forza = st.checkbox("Lo so, inseriscila lo stesso", key=k("forza"))
 
-    st.subheader("3 · Chi arriva?")
-    c1, c2 = st.columns(2)
-    nome = c1.text_input("Nome e cognome", key=k("nome"), placeholder="es. Mario Rossi")
-    telefono = c2.text_input("Telefono (facoltativo)", key=k("telefono"), placeholder="es. 333 123 4567")
-    c1, c2, c3 = st.columns([2, 1, 1])
-    email = c1.text_input("Email (facoltativa)", key=k("email"))
-    persone = c2.number_input("Quante persone?", min_value=1, max_value=40, value=2, step=1, key=k("persone"))
-    prezzo = c3.text_input("Prezzo (facoltativo)", key=k("prezzo"), placeholder="es. 450 €")
-    note = st.text_area("Note (facoltative)", key=k("note"), height=90)
+    with st.container(key="card-passo-chi"):
+        passo(3, "Chi arriva?")
+        nome = st.text_input("Nome e cognome", key=k("nome"), placeholder="es. Mario Rossi")
+        with st.container(horizontal=True, wrap=False, key="azioni-chi", vertical_alignment="bottom"):
+            telefono = st.text_input("Telefono", key=k("telefono"), placeholder="facoltativo")
+            persone = st.number_input("Persone", min_value=1, max_value=40, value=2, step=1, key=k("persone"))
+        email = st.text_input("Email", key=k("email"), placeholder="facoltativa")
+        with st.expander("Altri dettagli (facoltativi)", icon=":material/edit_note:"):
+            prezzo = st.text_input("Prezzo", key=k("prezzo"), placeholder="es. 450 €")
+            note = st.text_area("Note", key=k("note"), height=90)
 
-    st.subheader("4 · È già confermata?")
-    stato = st.segmented_control("Stato", ["Sì, è confermata", "No, è da confermare"],
-                                 default="Sì, è confermata", key=k("stato"), label_visibility="collapsed")
-    confermata = stato != "No, è da confermare"
+    with st.container(key="card-passo-stato"):
+        passo(4, "È già confermata?")
+        stato = st.segmented_control("Stato", ["Confermata", "Da confermare"], default="Confermata",
+                                     key=k("stato"), label_visibility="collapsed", width="stretch")
+        confermata = stato != "Da confermare"
+        st.caption("Confermata: le date si chiudono ovunque. Da confermare: le date restano bloccate finché "
+                   "non decidi, poi la trovi in «Da gestire».")
 
-    if scelto and nome.strip():
-        st.info(f"Stai per salvare: **{nome.strip()}** in **{nome_breve(scelto)}**, arrivo "
-                f"{stile.data_lunga(arrivo)}, partenza {stile.data_lunga(partenza)} ({stile.notti(int(quante))}), "
-                f"{'confermata' if confermata else 'da confermare'}.")
+    mancano = [x for x, ok in (("l'alloggio (punto 2)", scelto), ("il nome dell'ospite (punto 3)", nome.strip()))
+               if not ok]
+    if mancano:
+        st.caption(":material/info: Per salvare manca " + " e ".join(mancano) + ".")
+    else:
+        with st.container(key="card-riepilogo-nuova"):
+            st.markdown(
+                f'<div class="sc-testa"><div><div class="nome-ospite">{e(nome.strip())}</div>'
+                f'<div class="sc-alloggio">{e(scelto)}</div></div><div class="sc-stato">'
+                + stile.etichetta("Confermata" if confermata else "Da confermare",
+                                  "confermata" if confermata else "attesa")
+                + f'</div></div><div class="sc-quando">{stile.periodo(arrivo, partenza, partenza.year != CTX.oggi.year)}'
+                f' · {stile.notti(int(quante))}</div>'
+                f'<div class="sc-dettaglio">{persone} person{"a" if persone == 1 else "e"}</div>',
+                unsafe_allow_html=True)
     if not st.button("Salva la prenotazione", icon=":material/save:", type="primary", width="stretch", key=k("salva")):
         return
     if not scelto:
