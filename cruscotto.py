@@ -42,7 +42,8 @@ import streamlit as st
 # vecchia degli altri file del progetto (4/12/2026: "module 'stile' has no attribute 'periodo'" e CSS vecchio).
 # Per questo, prima di usarli, ricarico ogni modulo del progetto il cui file è cambiato da quando l'ho visto
 # l'ultima volta (la prima volta lo ricarico comunque: non so se quello in memoria è aggiornato).
-MODULI_PROGETTO = ("tema", "stile", "esporta", "sync_calendari", "prenotazioni", "contrassegni", "vista_contrassegni")
+MODULI_PROGETTO = ("tema", "stile", "esporta", "sync_calendari", "prenotazioni", "contrassegni", "vista_contrassegni",
+                   "notifiche")
 
 
 def ricarica_moduli_cambiati() -> None:
@@ -1067,10 +1068,37 @@ def barra_sezioni() -> None:
             colonna.page_link(pagina, label=nome, icon=icona, width="stretch")
 
 
+def registra_iscrizione() -> None:
+    """L'app installabile (docs/app) passa l'iscrizione alle notifiche del telefono in ?iscrizione=...:
+    dopo la password la salvo nel file dei dati su Drive, dove la legge la sincronizzazione."""
+    testo = st.query_params.get("iscrizione")
+    if not testo:
+        return
+    del st.query_params["iscrizione"]
+    import contrassegni
+    import notifiche
+    config = CTX.config or {}
+    id_drive = config.get("contrassegni", {}).get("drive_id")
+    if CTX.config is None and not DEMO:
+        return
+    try:
+        iscrizione = notifiche.leggi_iscrizione(testo)
+        archivio = (contrassegni.ArchivioDrive(id_drive, config.get("generale", {}).get("credenziali_google"))
+                    if id_drive else contrassegni.Archivio())
+        dati = archivio.carica()
+        if notifiche.aggiungi_iscrizione(dati, iscrizione, dt.datetime.now().isoformat(timespec="minutes")):
+            archivio.salva(dati)
+            st.toast("Notifiche attivate su questo telefono. Il primo avviso arriva entro una ventina di minuti.",
+                     icon=":material/notifications_active:")
+    except Exception as errore:  # noqa: BLE001
+        st.toast(f"Non sono riuscito ad attivare le notifiche ({type(errore).__name__}).", icon=":material/error:")
+
+
 def main() -> None:
     global CTX
     controlla_password()
     CTX = prepara()
+    registra_iscrizione()
     PAGINE.update(
         home=st.Page(pagina_home, title="Home", icon=":material/home:", default=True),
         prenotazioni=st.Page(pagina_prenotazioni, title="Prenotazioni", icon=":material/calendar_month:",

@@ -33,6 +33,8 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           YESALPS_USER: ${{ secrets.YESALPS_USER }}
           YESALPS_PASSWORD: ${{ secrets.YESALPS_PASSWORD }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          NOTIFICHE_DRIVE_ID: ${{ secrets.NOTIFICHE_DRIVE_ID }}
         run: python sync_calendari.py
 
       - name: Salva feed e stato

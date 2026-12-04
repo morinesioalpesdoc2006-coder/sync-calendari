@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Alpes d'OC – Gestione</title>
+<meta name="theme-color" content="#3A2516">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icona-192.png">
+<link rel="apple-touch-icon" href="icona-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Alpes d'OC">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<style>
+  :root { --crema: #F6F2EA; --marrone: #3A2516; --legno: #593F28; --testo2: #5E5142; --bordo: #E4E0D8; }
+  html, body { margin: 0; height: 100%; background: var(--crema); color: var(--marrone);
+    font-family: Geist, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #cruscotto { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: none; background: var(--crema); }
+  .schermata { min-height: 100%; box-sizing: border-box; display: none; flex-direction: column; align-items: center;
+    justify-content: center; gap: 18px; padding: 32px 24px calc(32px + env(safe-area-inset-bottom)); text-align: center; }
+  .schermata.attiva { display: flex; }
+  .schermata img { width: 96px; height: 96px; border-radius: 50%; }
+  h1 { margin: 0; font-family: "Playfair Display", Georgia, serif; font-size: 30px; }
+  p { margin: 0; font-size: 18px; line-height: 1.45; max-width: 26em; }
+  .piccolo { font-size: 15px; color: var(--testo2); }
+  button { font: 600 18px Geist, system-ui, sans-serif; border-radius: 14px; padding: 15px 20px; width: 100%;
+    max-width: 340px; cursor: pointer; }
+  .primario { border: 0; background: var(--legno); color: #fff; }
+  .secondario { border: 2px solid var(--legno); background: #fff; color: var(--legno); }
+  ol { text-align: left; font-size: 17px; line-height: 1.5; margin: 0; padding-left: 1.4em; max-width: 24em; }
+  .ico { font-family: system-ui; display: inline-block; border: 1.5px solid currentColor; border-radius: 4px;
+    padding: 0 5px; font-size: 14px; }
+  #attesa { color: var(--testo2); }
+</style>
+</head>
+<body>
+
+<section id="benvenuto" class="schermata" aria-labelledby="t-benvenuto">
+  <img src="icona-192.png" alt="">
+  <h1 id="t-benvenuto">Alpes d'OC</h1>
+  <p>Vuoi un avviso sul telefono quando arriva una nuova prenotazione o una richiesta da confermare?</p>
+  <button class="primario" id="attiva">Attiva le notifiche</button>
+  <button class="secondario" id="non-ora">Non ora</button>
+  <p class="piccolo">Puoi cambiare idea quando vuoi dalle impostazioni del telefono.</p>
+</section>
+
+<section id="installa" class="schermata" aria-labelledby="t-installa">
+  <img src="icona-192.png" alt="">
+  <h1 id="t-installa">Installa l'app</h1>
+  <p>Per ricevere le notifiche su iPhone, aggiungi prima l'app alla schermata Home:</p>
+  <ol>
+    <li>apri questa pagina con <strong>Safari</strong>;</li>
+    <li>tocca il pulsante <strong>Condividi</strong> <span class="ico" aria-hidden="true">↑</span> in basso;</li>
+    <li>scegli <strong>Aggiungi alla schermata Home</strong>;</li>
+    <li>apri l'app dall'icona <strong>Alpes d'OC</strong>.</li>
+  </ol>
+  <button class="secondario" id="continua">Apri il cruscotto senza notifiche</button>
+</section>
+
+<section id="attesa" class="schermata" aria-live="polite"><p>Apro il cruscotto…</p></section>
+
+<iframe id="cruscotto" title="Cruscotto di gestione" allow="clipboard-write"></iframe>
+
+<script>
+"use strict";
+const CRUSCOTTO = "https://alpesdoc-prenotazioni.streamlit.app/";
+// Chiave pubblica delle notifiche (la privata è solo nei segreti della sincronizzazione).
+const CHIAVE_PUBBLICA = "BNZd_Yc8qjU9QU6R4cQmZu6a7kJRMtCby-Y2v1uYBbEPt7MAZ_EoPfS0luVAZZsdK3m6IFzIopF8q1wK24axNyo";
+const PAGINE = { home: "", prenotazioni: "prenotazioni", contrassegni: "contrassegni", nuova: "nuova" };
+const RICHIEDI_DOPO = 7 * 24 * 3600 * 1000;   // dopo "Non ora" lo richiedo tra una settimana
+
+const parametri = new URLSearchParams(location.search);
+const pagina = PAGINE[parametri.get("apri")] !== undefined ? parametri.get("apri") : "home";
+const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+            (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const installata = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const supporta = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+
+function mostra(id) {
+  document.querySelectorAll(".schermata").forEach((s) => s.classList.toggle("attiva", s.id === id));
+}
+
+function apriCruscotto(iscrizione) {
+  let indirizzo = CRUSCOTTO + PAGINE[pagina] + "?embed=true";
+  if (iscrizione) indirizzo += "&iscrizione=" + iscrizione;
+  const cornice = document.getElementById("cruscotto");
+  cornice.src = indirizzo;
+  cornice.style.display = "block";
+  mostra(null);
+}
+
+function daBase64url(testo) {
+  const b = atob((testo + "=".repeat((4 - (testo.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}
+
+function aBase64url(testo) {
+  const byte = new TextEncoder().encode(testo);
+  let s = "";
+  byte.forEach((b) => (s += String.fromCharCode(b)));
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function dispositivo() {
+  let id = localStorage.getItem("dispositivo");
+  if (!id) {
+    id = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)).replace(/-/g, "").slice(0, 16);
+    localStorage.setItem("dispositivo", id);
+  }
+  return id;
+}
+
+function nomeDispositivo() {
+  const ua = navigator.userAgent;
+  if (/iphone/i.test(ua)) return "iPhone";
+  if (/ipad/i.test(ua) || ios) return "iPad";
+  if (/android/i.test(ua)) return "Android";
+  return "Computer";
+}
+
+async function iscrizioneCodificata() {
+  const registrazione = await navigator.serviceWorker.ready;
+  let iscr = await registrazione.pushManager.getSubscription();
+  if (!iscr) {
+    iscr = await registrazione.pushManager.subscribe({
+      userVisibleOnly: true, applicationServerKey: daBase64url(CHIAVE_PUBBLICA),
+    });
+  }
+  const j = iscr.toJSON();
+  return aBase64url(JSON.stringify({ e: j.endpoint, k: j.keys.p256dh, a: j.keys.auth,
+                                     d: dispositivo(), n: nomeDispositivo() }));
+}
+
+async function apriConNotifiche() {
+  try {
+    apriCruscotto(await iscrizioneCodificata());
+  } catch (errore) {
+    console.warn("Notifiche non attivate:", errore);
+    apriCruscotto();
+  }
+}
+
+async function avvia() {
+  if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
+  if (!supporta) {
+    if (ios && !installata && !sessionStorage.getItem("senza-notifiche")) return mostra("installa");
+    return apriCruscotto();
+  }
+  try {
+    await navigator.serviceWorker.register("sw.js");
+  } catch (errore) {
+    console.warn("Service worker non registrato:", errore);
+    return apriCruscotto();
+  }
+  if (Notification.permission === "granted") return apriConNotifiche();
+  const rifiutato = Number(localStorage.getItem("non-ora") || 0);
+  if (Notification.permission === "default" && Date.now() - rifiutato > RICHIEDI_DOPO) return mostra("benvenuto");
+  apriCruscotto();
+}
+
+document.getElementById("attiva").addEventListener("click", () => {
+  mostra("attesa");
+  // Su iPhone la richiesta deve partire subito dal tocco del pulsante.
+  Notification.requestPermission().then((esito) => {
+    if (esito === "granted") apriConNotifiche();
+    else apriCruscotto();
+  });
+});
+document.getElementById("non-ora").addEventListener("click", () => {
+  localStorage.setItem("non-ora", String(Date.now()));
+  apriCruscotto();
+});
+document.getElementById("continua").addEventListener("click", () => {
+  sessionStorage.setItem("senza-notifiche", "1");
+  apriCruscotto();
+});
+
+avvia();
+</script>
+</body>
+</html>

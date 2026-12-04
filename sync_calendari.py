@@ -687,6 +687,14 @@ def main(argv: list[str] | None = None) -> int:
             messaggi += esito.messaggi
             errori += esito.errori
 
+    # Notifiche sul telefono (app web): novità arrivate dal sito o dai portali.
+    try:
+        import notifiche
+        messaggi += notifiche.controlla_e_invia(google, config, stato, oggi,
+                                                ZoneInfo(generale.get("fuso_orario", "Europe/Rome")), args.dry_run)
+    except Exception as errore:  # noqa: BLE001  (le notifiche non devono mai fermare la sincronizzazione)
+        log.warning("Notifiche non controllate: %s", type(errore).__name__)
+
     for riga in messaggi:
         log.info(riga)
     for riga in errori:
