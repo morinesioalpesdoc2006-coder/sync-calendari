@@ -1,6 +1,6 @@
 """
-Cruscotto prenotazioni – Alpes d'OC
-===================================
+Cruscotto di gestione – Alpes d'OC
+==================================
 
 Unico punto di comando per le prenotazioni dell'agriturismo, pensato per essere semplice e chiaro
 (testo grande, pochi passaggi, conferma prima di ogni azione che libera delle date).
@@ -26,7 +26,9 @@ import dataclasses
 import datetime as dt
 import hmac
 import html
+import importlib
 import os
+import sys
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,13 +38,36 @@ import pandas as pd
 import requests
 import streamlit as st
 
+# Streamlit Cloud, dopo un aggiornamento da GitHub, rilancia questo file ma può tenere in memoria la versione
+# vecchia degli altri file del progetto (4/12/2026: "module 'stile' has no attribute 'periodo'" e CSS vecchio).
+# Per questo, prima di usarli, ricarico ogni modulo del progetto il cui file è cambiato da quando l'ho visto
+# l'ultima volta (la prima volta lo ricarico comunque: non so se quello in memoria è aggiornato).
+MODULI_PROGETTO = ("tema", "stile", "esporta", "sync_calendari", "prenotazioni", "contrassegni", "vista_contrassegni")
+
+
+def ricarica_moduli_cambiati() -> None:
+    for nome in MODULI_PROGETTO:            # in quest'ordine: ognuno dopo i moduli che importa
+        modulo = sys.modules.get(nome)
+        if modulo is None or not getattr(modulo, "__file__", None):
+            continue
+        try:
+            firma = os.path.getmtime(modulo.__file__)
+        except OSError:
+            continue
+        if getattr(modulo, "_firma_file", None) != firma:
+            modulo = importlib.reload(modulo)
+            modulo._firma_file = firma
+
+
+ricarica_moduli_cambiati()
+
 import esporta
 import prenotazioni as pr
 import stile
 from sync_calendari import (STATO_CONFERMATA, STATO_IN_ATTESA, STATO_RIFIUTATA, ORIGINE_AGRI, ORIGINE_GOOGLE,
                             ORIGINE_YESALPS, CalendarioGoogle, carica_config)
 
-st.set_page_config(page_title="Alpes d'OC – Prenotazioni", page_icon=str(stile.FAVICON), layout="wide")
+st.set_page_config(page_title="Alpes d'OC – Gestione", page_icon=str(stile.FAVICON), layout="wide")
 stile.applica()
 
 DEMO = os.environ.get("CRUSCOTTO_DEMO") == "1"
@@ -69,7 +94,7 @@ def controlla_password() -> None:
     with centro:
         st.markdown(f'<div class="centrato">{stile.logo_html(120)}</div>', unsafe_allow_html=True)
         st.markdown('<h1 class="centrato">Alpes d\'OC</h1>'
-                    '<p class="centrato">Cruscotto delle prenotazioni</p>', unsafe_allow_html=True)
+                    '<p class="centrato">Cruscotto di gestione</p>', unsafe_allow_html=True)
         if not attesa:
             st.error("Password del cruscotto non impostata (CRUSCOTTO_PASSWORD).")
             st.stop()
@@ -772,8 +797,8 @@ def passo(numero: int, titolo: str) -> None:
 
 
 def pagina_nuova() -> None:
+    indietro(PAGINE["prenotazioni"], "Prenotazioni")
     stile.fascia("Nuova prenotazione", "prenotazioni")
-    st.page_link(PAGINE["prenotazioni"], label="Torna alle prenotazioni", icon=":material/arrow_back:")
     if not dati_pronti():
         return
     versione = st.session_state.get("nuova_versione", 0)      # cambia dopo il salvataggio: campi vuoti
@@ -930,6 +955,7 @@ def vista_tutte() -> None:
 # --------------------------------------------------------------------------- #
 def pagina_contrassegni() -> None:
     import vista_contrassegni
+    indietro(PAGINE["home"], "Home")
     stile.fascia("Contrassegni", "contrassegni")
     if CTX.config is None and not DEMO:     # senza configurazione non so dove sono i dati: meglio non scrivere
         st.error(CTX.errore or "Configurazione mancante.")
@@ -1007,7 +1033,14 @@ def pagina_home() -> None:
 VISTE_PRENOTAZIONI = {"gestire": vista_da_gestire, "calendario": vista_calendario, "tutte": vista_tutte}
 
 
+def indietro(pagina: st.Page, testo: str = "Indietro") -> None:
+    """Freccia per tornare alla pagina precedente, in alto a sinistra in ogni pagina interna."""
+    with st.container(key="indietro"):
+        st.page_link(pagina, label=testo, icon=":material/arrow_back:")
+
+
 def pagina_prenotazioni() -> None:
+    indietro(PAGINE["home"], "Home")
     stile.fascia("Prenotazioni", "prenotazioni")
     if not dati_pronti():
         return

@@ -64,6 +64,13 @@ h1 {{ font-size: 2.3rem !important; }}
 /* Etichette dei campi ben visibili */
 [data-testid="stWidgetLabel"] p {{ font-weight: 600; font-size: 1.05rem; }}
 
+/* Freccia "Indietro" in alto: un collegamento semplice, non un pulsante grande */
+.st-key-indietro .stPageLink a {{ min-height: 2.4rem; border: none; background: transparent; padding: 0.2rem 0.1rem;
+  width: auto; }}
+.st-key-indietro .stPageLink a p, .st-key-indietro .stPageLink a [data-testid="stIconMaterial"] {{
+  color: var(--prenotazioni); font-weight: 700; font-size: 1.1rem; }}
+.st-key-indietro {{ margin-bottom: -0.6rem; }}
+
 /* Fascia in alto di ogni sezione e saluto della home */
 .fascia {{ background: var(--marrone); color: var(--crema); border-radius: 1.3rem; padding: 1.4rem 1.4rem;
   display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.4rem; }}
@@ -277,8 +284,7 @@ h1 {{ font-size: 2.3rem !important; }}
 .calendario td.conf, .calendario td.att {{ text-align: left; padding: 0 0.45rem; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; font-weight: 700; font-size: 0.88rem; }}
 .calendario td.conf {{ background: var(--verde); color: var(--bianco); }}
-.calendario td.att {{ background: repeating-linear-gradient(45deg, var(--ambra), var(--ambra) 6px,
-  var(--ambra-chiaro) 6px, var(--ambra-chiaro) 12px); color: var(--marrone); }}
+.calendario td.att {{ background: var(--ambra); color: var(--marrone); }}
 .calendario .fuori {{ opacity: 0.4; }}
 /* Mese a settimane per il telefono: 7 giorni che stanno nello schermo */
 .cal-telefono {{ display: none; }}
@@ -303,8 +309,7 @@ h1 {{ font-size: 2.3rem !important; }}
   vertical-align: middle; margin: 0 0.4rem 0 1.2rem; border: 1px solid var(--pietra); }}
 .legenda span:first-child {{ margin-left: 0; }}
 .legenda .l-conf {{ background: var(--verde); }}
-.legenda .l-att {{ background: repeating-linear-gradient(45deg, var(--ambra), var(--ambra) 4px,
-  var(--ambra-chiaro) 4px, var(--ambra-chiaro) 8px); }}
+.legenda .l-att {{ background: var(--ambra); }}
 .legenda .l-libero {{ background: var(--bianco); }}
 .legenda .l-oggi {{ background: var(--marrone); }}
 </style>
