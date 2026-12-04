@@ -65,7 +65,10 @@
 
 <script>
 "use strict";
-const CRUSCOTTO = "https://alpesdoc-prenotazioni.streamlit.app/";
+const parametriProva = new URLSearchParams(location.search);
+// Solo per le prove sul computer (localhost) si può indicare un altro cruscotto.
+const CRUSCOTTO = location.hostname === "localhost" && parametriProva.get("cruscotto")
+  ? parametriProva.get("cruscotto") : "https://alpesdoc-prenotazioni.streamlit.app/";
 // Chiave pubblica delle notifiche (la privata è solo nei segreti della sincronizzazione).
 const CHIAVE_PUBBLICA = "BNZd_Yc8qjU9QU6R4cQmZu6a7kJRMtCby-Y2v1uYBbEPt7MAZ_EoPfS0luVAZZsdK3m6IFzIopF8q1wK24axNyo";
 const PAGINE = { home: "", prenotazioni: "prenotazioni", contrassegni: "contrassegni", nuova: "nuova" };
@@ -83,7 +86,9 @@ function mostra(id) {
 }
 
 function apriCruscotto(iscrizione) {
-  let indirizzo = CRUSCOTTO + PAGINE[pagina] + "?embed=true";
+  let indirizzo = CRUSCOTTO + PAGINE[pagina] + "?embed=true&app=1";
+  const gettone = localStorage.getItem("ricordami");
+  if (gettone) indirizzo += "&ricordami=" + encodeURIComponent(gettone);
   if (iscrizione) indirizzo += "&iscrizione=" + iscrizione;
   const cornice = document.getElementById("cruscotto");
   cornice.src = indirizzo;
@@ -159,6 +164,16 @@ async function avvia() {
   if (Notification.permission === "default" && Date.now() - rifiutato > RICHIEDI_DOPO) return mostra("benvenuto");
   apriCruscotto();
 }
+
+// "Ricordami su questo telefono": il cruscotto (e solo lui) consegna o ritira il gettone d'accesso.
+window.addEventListener("message", (evento) => {
+  if (evento.origin !== new URL(CRUSCOTTO).origin || !evento.data) return;
+  if (evento.data.tipo === "alpesdoc-ricordami" && typeof evento.data.gettone === "string") {
+    localStorage.setItem("ricordami", evento.data.gettone);
+  } else if (evento.data.tipo === "alpesdoc-esci") {
+    localStorage.removeItem("ricordami");
+  }
+});
 
 document.getElementById("attiva").addEventListener("click", () => {
   mostra("attesa");

@@ -43,7 +43,7 @@ import streamlit as st
 # Per questo, prima di usarli, ricarico ogni modulo del progetto il cui file è cambiato da quando l'ho visto
 # l'ultima volta (la prima volta lo ricarico comunque: non so se quello in memoria è aggiornato).
 MODULI_PROGETTO = ("tema", "stile", "esporta", "sync_calendari", "prenotazioni", "contrassegni", "vista_contrassegni",
-                   "notifiche")
+                   "notifiche", "accesso")
 
 
 def ricarica_moduli_cambiati() -> None:
@@ -62,6 +62,7 @@ def ricarica_moduli_cambiati() -> None:
 
 ricarica_moduli_cambiati()
 
+import accesso
 import esporta
 import prenotazioni as pr
 import stile
@@ -86,11 +87,31 @@ except Exception:  # noqa: BLE001  (nessun file di segreti: va bene in locale)
 # --------------------------------------------------------------------------- #
 # Accesso
 # --------------------------------------------------------------------------- #
+def senza_password() -> bool:
+    """Prova (salvo CRUSCOTTO_DEMO_PASSWORD=1, per provare l'accesso) o avvio dall'icona sul desktop."""
+    return ((DEMO and os.environ.get("CRUSCOTTO_DEMO_PASSWORD") != "1")
+            or os.environ.get("CRUSCOTTO_SOLO_QUESTO_PC") == "1")
+
+
 def controlla_password() -> None:
+    # Aperto dall'app installabile (docs/app): lo ricordo per tutta la sessione, i parametri poi spariscono.
+    if st.query_params.get("app") == "1":
+        st.session_state["da_app"] = True
+        del st.query_params["app"]
+    gettone = st.query_params.get("ricordami")
+    if gettone:
+        del st.query_params["ricordami"]
     # Senza password: prova, oppure avvio dall'icona sul desktop (raggiungibile solo da questo computer).
-    if DEMO or os.environ.get("CRUSCOTTO_SOLO_QUESTO_PC") == "1" or st.session_state.get("entrato"):
+    if senza_password() or st.session_state.get("entrato"):
         return
     attesa = os.environ.get("CRUSCOTTO_PASSWORD", "")
+    if st.session_state.pop("dimentica", False):
+        with st.container(key="gettone"):
+            st.html(accesso.script_dimentica(), unsafe_allow_javascript=True)
+    if gettone and st.session_state.get("da_app") and accesso.gettone_valido(gettone, attesa):
+        st.session_state["entrato"] = True
+        st.session_state["ricordami"] = True          # rinnovo il gettone (scadenza spostata in avanti)
+        return
     _, centro, _ = st.columns([1, 1.3, 1])
     with centro:
         st.markdown(f'<div class="centrato">{stile.logo_html(120)}</div>', unsafe_allow_html=True)
@@ -101,9 +122,12 @@ def controlla_password() -> None:
             st.stop()
         with st.form("accesso"):
             scritta = st.text_input("Scrivi la password", type="password")
+            ricorda = (st.checkbox("Ricordami su questo telefono", value=True)
+                       if st.session_state.get("da_app") else False)
             if st.form_submit_button("Entra", type="primary", width="stretch"):
                 if hmac.compare_digest(scritta.encode(), attesa.encode()):
                     st.session_state["entrato"] = True
+                    st.session_state["ricordami"] = ricorda
                     st.rerun()
                 st.error("Password sbagliata. Riprova.")
     st.stop()
@@ -1029,6 +1053,7 @@ def pagina_home() -> None:
             st.page_link(sez.pagina, label=sez.nome, icon=sez.icona, width="stretch")
     if not CTX.errore:
         stato_sincronizzazione()
+    dimentica_telefono()
 
 
 VISTE_PRENOTAZIONI = {"gestire": vista_da_gestire, "calendario": vista_calendario, "tutte": vista_tutte}
@@ -1094,9 +1119,30 @@ def registra_iscrizione() -> None:
         st.toast(f"Non sono riuscito ad attivare le notifiche ({type(errore).__name__}).", icon=":material/error:")
 
 
+def consegna_gettone() -> None:
+    """Dopo l'accesso dall'app con "Ricordami": passo all'app un gettone nuovo (una volta per sessione)."""
+    password = os.environ.get("CRUSCOTTO_PASSWORD", "")
+    if not (st.session_state.pop("ricordami", False) and st.session_state.get("da_app") and password):
+        return
+    with st.container(key="gettone"):
+        st.html(accesso.script_consegna(accesso.crea_gettone(password)), unsafe_allow_javascript=True)
+
+
+def dimentica_telefono() -> None:
+    """In fondo alla Home, solo nell'app: smette di ricordare la password su questo telefono."""
+    if not st.session_state.get("da_app") or senza_password():
+        return
+    if st.button("Esci e non ricordarmi su questo telefono", icon=":material/logout:", type="tertiary",
+                 key="dimentica-telefono"):
+        st.session_state["entrato"] = False
+        st.session_state["dimentica"] = True
+        st.rerun()
+
+
 def main() -> None:
     global CTX
     controlla_password()
+    consegna_gettone()
     CTX = prepara()
     registra_iscrizione()
     PAGINE.update(

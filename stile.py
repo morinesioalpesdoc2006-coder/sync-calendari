@@ -105,6 +105,7 @@ h1 {{ font-size: 2.3rem !important; }}
 .distintivo.d-attesa {{ background: var(--ambra-chiaro); color: var(--ambra-scuro); }}
 .distintivo.d-ok {{ background: var(--crema); color: var(--marrone); }}
 
+.st-key-gettone {{ display: none !important; }}
 /* Barra delle sezioni, fissa in basso (come nelle app delle banche) */
 .st-key-barra-sezioni {{ position: fixed; left: 0; right: 0; bottom: 0; z-index: 990; background: var(--bianco);
   border-top: 1px solid var(--pietra); padding: 0.35rem 0.6rem 0.9rem; }}
