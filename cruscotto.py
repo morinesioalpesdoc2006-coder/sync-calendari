@@ -669,8 +669,8 @@ def vista_da_gestire() -> None:
                         "una dal sito, da agriturismo.it o da YesAlps la trovi qui.")
     if attesa:
         blocca = CTX.config.get("generale", {}).get("blocca_richieste", True)
-        st.caption("Finché non decidi, le date restano bloccate sul sito e sui portali." if blocca
-                   else "Le date si bloccano sui portali appena confermi.")
+        st.html(stile.info("Finché non decidi, le date restano <b>bloccate</b> sul sito e sui portali." if blocca
+                           else "Le date si bloccano sui portali appena confermi.", "lock"))
         for v in attesa:
             scheda(v, "decidi", "attesa")
     if richieste:

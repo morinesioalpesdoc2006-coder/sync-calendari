@@ -51,8 +51,9 @@ h1 {{ font-size: 2.3rem !important; }}
 /* Semaforo sui pulsanti: contenitori con chiave "conferma-..." (verde) e "cancella-..." (rosso) */
 [class*="st-key-conferma"] button {{ background: var(--verde) !important; border-color: var(--verde) !important;
   color: var(--bianco) !important; }}
-[class*="st-key-cancella"] button {{ background: var(--bianco) !important; border: 2px solid var(--rosso) !important;
-  color: var(--rosso) !important; }}
+[class*="st-key-cancella"] button {{ background: var(--rosso) !important; border: 2px solid var(--rosso) !important;
+  color: var(--bianco) !important; }}
+[class*="st-key-conferma"] button:hover, [class*="st-key-cancella"] button:hover {{ filter: brightness(1.12); }}
 [class*="st-key-conferma"] button *, [class*="st-key-cancella"] button * {{ color: inherit !important; }}
 /* Pulsanti affiancati della stessa larghezza (schede e finestre di conferma) */
 [class*="st-key-azioni-"] > *, [class*="st-key-scelta-"] > * {{ flex: 1 1 0; min-width: 0; }}
@@ -83,11 +84,13 @@ h1 {{ font-size: 2.3rem !important; }}
 
 /* Home: le sezioni come grandi blocchi colorati (tutto il blocco si tocca) */
 [class*="st-key-blocco-"] {{ position: relative; gap: 0; }}
-[class*="st-key-blocco-"] .stPageLink a {{ min-height: 11.5rem; border: 0; border-radius: 1.4rem; padding: 1.4rem;
+[class*="st-key-blocco-"] .stPageLink a {{ min-height: 11.5rem; border: 0; border-radius: 1.4rem; padding: 1.6rem 1.7rem;
   display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 1rem; }}
 [class*="st-key-blocco-"] .stPageLink a p {{ font-family: var(--font-titoli); font-size: 2.1rem; font-weight: 700;
   color: var(--bianco) !important; line-height: 1.1; }}
-[class*="st-key-blocco-"] .stPageLink a [data-testid="stIconMaterial"] {{ font-size: 3.6rem; color: var(--oro); }}
+[class*="st-key-blocco-"] .stPageLink a span:has(> [data-testid="stIconMaterial"]) {{ width: auto; height: auto; }}
+[class*="st-key-blocco-"] .stPageLink a [data-testid="stIconMaterial"] {{ font-size: 3.4rem; color: var(--oro);
+  width: 1em; height: 1em; line-height: 1; display: block; }}
 
 /* Viste di una sezione (Da gestire / Calendario / Tutte): sempre su una riga, anche sul telefono */
 [class*="st-key-vista_"] [role="radiogroup"] , [class*="st-key-nuova-stato"] [role="radiogroup"] {{ flex-wrap: nowrap !important; width: 100%; }}
@@ -100,8 +103,13 @@ h1 {{ font-size: 2.3rem !important; }}
 .st-key-azione-principale .stPageLink a p, .st-key-azione-principale .stPageLink a span {{ color: var(--bianco) !important;
   font-size: 1.1rem; }}
 [class*="st-key-blocco-"] .stPageLink a:hover {{ filter: brightness(1.08); }}
-.distintivo {{ position: absolute; top: 1.3rem; right: 1.3rem; z-index: 2; pointer-events: none;
+.distintivo {{ position: absolute; top: 1.6rem; right: 1.6rem; z-index: 2; pointer-events: none;
   border-radius: 999px; padding: 0.4rem 0.9rem; font-weight: 600; font-size: 1.05rem; }}
+/* Riquadri stretti (tablet, finestra piccola): distintivo più piccolo, non tocca l'icona */
+@media (min-width: 641px) and (max-width: 960px) {{
+  .distintivo {{ font-size: 0.88rem; padding: 0.3rem 0.7rem; top: 1.3rem; right: 1.3rem; }}
+  [class*="st-key-blocco-"] .stPageLink a [data-testid="stIconMaterial"] {{ font-size: 2.8rem; }}
+}}
 .distintivo.d-attesa {{ background: var(--ambra-chiaro); color: var(--ambra-scuro); }}
 .distintivo.d-ok {{ background: var(--crema); color: var(--marrone); }}
 
@@ -120,9 +128,19 @@ h1 {{ font-size: 2.3rem !important; }}
 .st-key-barra-sezioni .stPageLink a[aria-current="page"] [data-testid="stIconMaterial"] {{ color: var(--marrone);
   font-weight: 700; }}
 
+/* Didascalie leggibili (non grigio chiaro) */
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p {{ color: var(--terra) !important;
+  font-size: 1rem; }}
+/* Nota informativa in evidenza (es. "Finché non decidi, le date restano bloccate") */
+.info {{ display: flex; align-items: flex-start; gap: 0.6rem; background: var(--ambra-chiaro);
+  border: 1px solid var(--ambra); border-radius: 0.8rem; padding: 0.75rem 1rem; font-size: 1.05rem;
+  font-weight: 500; color: var(--ambra-scuro); line-height: 1.4; }}
+.info .ico {{ font-size: 1.35rem; color: var(--ambra-scuro); flex-shrink: 0; }}
+
 /* Schede (riquadri) */
 [class*="st-key-card"] {{ background: var(--bianco); border: 1px solid var(--pietra); border-radius: 1rem;
-  padding: 1.1rem 1.3rem; }}
+  padding: 1.3rem 1.5rem 1.4rem 1.5rem; }}
+[class*="st-key-card"] [class*="st-key-azioni-"] {{ margin-top: 0.7rem; }}
 [class*="st-key-avviso"] {{ background: var(--ambra-chiaro); border: 2px solid var(--ambra); border-radius: 1rem;
   padding: 1.1rem 1.3rem; }}
 [class*="st-key-avviso"] * {{ color: var(--ambra-scuro); }}
@@ -358,6 +376,11 @@ def sopratitolo(testo: str) -> None:
 def icona(nome: str) -> str:
     """Icona Material a tinta unica, da usare dentro l'HTML (es. icona("call"))."""
     return f'<span class="ico" aria-hidden="true">{nome}</span>'
+
+
+def info(testo: str, nome_icona: str = "info") -> str:
+    """Nota informativa ben visibile, con icona (`testo` già sicuro per l'HTML)."""
+    return f'<div class="info">{icona(nome_icona)}<div>{testo}</div></div>'
 
 
 def fascia(titolo: str, sezione: str | None = None, sotto: str = "", logo: bool = False) -> None:
