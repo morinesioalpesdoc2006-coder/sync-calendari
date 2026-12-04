@@ -55,18 +55,13 @@
     "notti_yesalps": []
   },
   "_notifiche": {
-    "salutati": [],
+    "salutati": [
+      "29a3fc0b8e8a3d4e"
+    ],
     "viste": [
-      "ev:33jet4as0ubr4ne7a5j2mkdotk",
-      "ev:3ta2tqcnb5g5out7juttrmroc4",
-      "ev:81ftu2nq3jd9vaupuhvsttji9s",
-      "ev:booking67013f966c22412ba97b2098468cff48",
       "ev:booking6bfe4bb46cac420baee6e6d38ea3f722",
       "ev:booking7ebafa27736449abbd8f2507603a1002",
-      "ev:bookinga3ee3fae76c94f708f8503f7501ad896",
       "ev:bookingdd8ac9a0aeca4c55b143f22b4c3b09bb",
-      "ev:iqmnr3s542lih597r0ogtgdi74",
-      "ev:uaaa92bpgtbs7no5ss6ud519q8",
       "ya:6516835",
       "ya:6517855",
       "ya:6518772",
@@ -76,9 +71,9 @@
     ]
   },
   "_yesalps": {
-    "impronta": "7b19828bd841a52ef37b0a4b9eb2ae13e6237ad1",
+    "impronta": "e350d4e79af846aea26ae3a902e117d193b05823",
     "modalita": "complete_set",
-    "ultimo_invio": "2026-12-03T23:02:35.290879+00:00"
+    "ultimo_invio": "2026-12-04T16:02:42.724234+00:00"
   },
   "_yesalps_handshake": {
     "capacita": [
@@ -104,6 +99,6 @@
       "6520720|Requested": "2026-12-03",
       "6522746|Requested": "2026-12-03"
     },
-    "ultima_lettura": "2026-12-04T15:47:24"
+    "ultima_lettura": "2026-12-04T16:02:38"
   }
 }
