@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import html
+import re
 
 import pandas as pd
 import streamlit as st
@@ -57,8 +59,43 @@ def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2, prima
 
     df = pd.DataFrame.from_dict({k: [testo(x) for x in v] for k, v in righe.items()}, orient="index",
                                 columns=colonne)
-    st.dataframe(df, width="stretch")
+    tabella_html(df)
     return df.reset_index(names=prima)
+
+
+RIGHE_FORTI = ("Totale", "Rimanenza finale")
+# Intestazioni più corte solo sullo schermo (Excel e PDF tengono quelle complete)
+BREVI = {"Alcol scaricato L": "Alcol usato L", "Totale scarico": "Totale"}
+NUMERO = re.compile(r"-?[\d.]+(,\d+)?%?|—|")
+
+
+def tabella_html(df: pd.DataFrame, indice: bool = True) -> None:
+    """Tabella che sta nello schermo del telefono: il testo va a capo, i numeri sono allineati a destra,
+    totali e rimanenze finali in grassetto, valori sotto zero in rosso. Niente scorrimento laterale."""
+    colonne = [col for col in df.columns if any(str(x).strip() for x in df[col])]   # niente colonne vuote
+    numeriche = {col: all(NUMERO.fullmatch(str(x)) for x in df[col]) for col in colonne}
+
+    def attributo(classi: list[str]) -> str:
+        return ' class="' + " ".join(classi) + '"' if classi else ""
+
+    def cella(x, col) -> str:
+        testo = str(x)
+        classi = ["num"] if numeriche[col] else []
+        if testo.startswith("-") or testo == "Sotto zero":
+            classi.append("neg")
+        return f"<td{attributo(classi)}>{html.escape(testo)}</td>"
+
+    testa = ("<th></th>" if indice else "") + "".join(
+        f"<th{attributo(['num'] if numeriche[col] else [])}>{html.escape(BREVI.get(str(col), str(col)))}</th>"
+        for col in colonne)
+    corpo = []
+    for nome, riga in df.iterrows():
+        forte = ' class="forte"' if indice and str(nome) in RIGHE_FORTI else ""
+        inizio = f'<th scope="row">{html.escape(str(nome))}</th>' if indice else ""
+        corpo.append(f"<tr{forte}>{inizio}{''.join(cella(riga[col], col) for col in colonne)}</tr>")
+    densa = " densa" if len(colonne) + indice >= 5 else ""      # tante colonne: più compatta sul telefono
+    st.html(f'<div class="tabella-box"><table class="tabella{densa}" lang="it"><thead><tr>{testa}</tr></thead>'
+            f'<tbody>{"".join(corpo)}</tbody></table></div>')
 
 
 # --------------------------------------------------------------------------- #
@@ -131,9 +168,13 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
 
     st.subheader("Prodotto semilavorato (processo produttivo, senza rimanenza)")
     if r.lavorazioni:
-        righe = {f"{c.data_it(l['data'])} #{i + 1}": [l["alcol_litri"], l["alcolato_litri"], l["percentuale"],
-                                                       l["anidro"], l["note"]]
-                 for i, l in enumerate(r.lavorazioni)}
+        righe = {}
+        for l in r.lavorazioni:
+            base = c.data_it(l["data"])
+            nome, n = base, 2
+            while nome in righe:        # più lavorazioni nello stesso giorno: righe distinte
+                nome, n = f"{base} ({n})", n + 1
+            righe[nome] = [l["alcol_litri"], l["alcolato_litri"], l["percentuale"], l["anidro"], l["note"]]
         s = r.semilavorato
         righe["Totale"] = [s["alcol_litri"], s["alcolato_litri"], s["percentuale_media"], s["anidro_alcolato"], ""]
         tabelle.append(("Prodotto semilavorato", tabella(
@@ -294,9 +335,15 @@ def vista_movimenti(dati: dict) -> None:
     elenco = pd.DataFrame([{"Data": c.data_it(m["data"]), "Tipo": c.NOMI_TIPI[m["tipo"]],
                             "Descrizione": c.descrivi(m), "Note": m.get("note", ""), "Rif.": m["id"][:4]}
                            for m in scelti], columns=["Data", "Tipo", "Descrizione", "Note", "Rif."])
-    st.dataframe(elenco, hide_index=True, width="stretch")
     if not scelti:
+        st.info("Nessun movimento di questo tipo.")
         return
+    st.html('<div class="elenco-giorni">' + "".join(
+        f'<div class="riga-elenco"><div class="quando">{html.escape(r["Data"])}</div><div><b>{html.escape(r["Tipo"])}'
+        f'</b> · {html.escape(r["Descrizione"])}'
+        + (f'<div class="dettaglio">{html.escape(r["Note"])}</div>' if r["Note"] else "")
+        + f'<div class="dettaglio">rif. {html.escape(r["Rif."])}</div></div></div>'
+        for r in elenco.to_dict("records")) + "</div>")
     esporta.barra("Movimenti contrassegni", [("Movimenti", elenco)], chiave="movimenti",
                   sottotitolo="Tipi: " + (", ".join(c.NOMI_TIPI[t] for t in tipi) if tipi else "tutti"),
                   tabelle_whatsapp=[("Movimenti", elenco[["Data", "Tipo", "Descrizione"]])])
@@ -364,7 +411,7 @@ def vista_percentuale(dati: dict) -> None:
     elenco = pd.DataFrame([{"Data": c.data_it(a["data"]), "Alcol L": c.numero(a["alcol_litri"]),
                             "Alcolato L": c.numero(a["alcolato_litri"]), "% alcol": c.numero(a["percentuale"])}
                            for a in reversed(andamento)])
-    st.dataframe(elenco, hide_index=True, width="stretch")
+    tabella_html(elenco, indice=False)
     esporta.barra("Percentuale alcol delle lavorazioni", [("Lavorazioni", elenco)], chiave="percentuale",
                   sottotitolo=f"Media ponderata: {c.numero(media)}%")
 

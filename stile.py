@@ -54,6 +54,12 @@ h1 {{ font-size: 2.3rem !important; }}
 [class*="st-key-cancella"] button {{ background: var(--bianco) !important; border: 2px solid var(--rosso) !important;
   color: var(--rosso) !important; }}
 [class*="st-key-conferma"] button *, [class*="st-key-cancella"] button * {{ color: inherit !important; }}
+/* Pulsanti affiancati della stessa larghezza (schede e finestre di conferma) */
+[class*="st-key-azioni-"] > *, [class*="st-key-scelta-"] > * {{ flex: 1 1 0; min-width: 0; }}
+/* Azione definitiva nelle finestre di conferma (Sì, rifiuta / annulla / scarta): rosso pieno */
+[class*="st-key-definitivo"] button {{ background: var(--rosso) !important; border: 2px solid var(--rosso) !important;
+  color: var(--bianco) !important; }}
+[class*="st-key-definitivo"] button * {{ color: inherit !important; }}
 
 /* Etichette dei campi ben visibili */
 [data-testid="stWidgetLabel"] p {{ font-weight: 600; font-size: 1.05rem; }}
@@ -141,8 +147,18 @@ h1 {{ font-size: 2.3rem !important; }}
   line-height: 1; vertical-align: -0.22em; margin-right: 0.3rem; color: var(--terra); display: inline-block;
   font-feature-settings: "liga"; -webkit-font-smoothing: antialiased; user-select: none; }}
 .pulsante-whatsapp .ico {{ color: inherit; }}
-.nome-ospite {{ font-family: var(--font-titoli); font-size: 1.7rem; font-weight: 700;
-  color: var(--marrone); margin: 0.35rem 0 0.2rem 0; line-height: 1.2; }}
+/* Scheda di una prenotazione: chi e dove, stato a destra, quando, dettagli */
+.nome-ospite {{ font-family: var(--font-testo); font-size: 1.3rem; font-weight: 700; color: var(--marrone);
+  line-height: 1.25; }}
+.sc-testa {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 0.6rem; }}
+.sc-stato {{ flex-shrink: 0; }}
+.sc-stato .etichetta {{ margin-right: 0; }}
+.sc-alloggio {{ color: var(--terra); font-size: 1.02rem; margin-top: 0.1rem; }}
+.sc-quando {{ font-size: 1.1rem; font-weight: 600; color: var(--marrone); margin-top: 0.7rem; }}
+.sc-dettaglio {{ color: var(--terra); font-size: 1.02rem; }}
+.sc-contatti {{ display: flex; flex-wrap: wrap; gap: 0.2rem 1.2rem; margin-top: 0.45rem; font-size: 1.02rem; }}
+.sc-contatti a {{ color: var(--prenotazioni); font-weight: 600; text-decoration: none; }}
+.sc-contatti a .ico {{ color: inherit; }}
 .sopratitolo {{ font-size: 1rem; color: var(--terra); font-weight: 600; }}
 .numero-grande {{ font-family: var(--font-titoli); font-size: 2.6rem; font-weight: 700;
   color: var(--marrone); line-height: 1.1; }}
@@ -156,6 +172,29 @@ h1 {{ font-size: 2.3rem !important; }}
   background: var(--marrone) !important; border-color: var(--marrone) !important; color: var(--crema) !important; }}
 [data-testid="stButtonGroup"] button[data-selected="true"] *, [data-testid="stButtonGroup"] button[aria-checked="true"] *,
 [data-testid="stButtonGroup"] button[aria-pressed="true"] * {{ color: var(--crema) !important; }}
+
+/* Tabelle dei registri: stanno nello schermo, niente scorrimento laterale */
+.tabella-box {{ background: var(--bianco); border: 1px solid var(--pietra); border-radius: 0.9rem; overflow: hidden; }}
+.tabella {{ width: 100%; border-collapse: collapse; font-size: 1rem; line-height: 1.35; }}
+.tabella th, .tabella td {{ padding: 0.5rem 0.65rem; border-bottom: 1px solid var(--pietra); text-align: left;
+  vertical-align: top; overflow-wrap: anywhere; color: var(--marrone); }}
+.tabella thead th {{ background: var(--crema); font-size: 0.9rem; font-weight: 700; color: var(--terra);
+  overflow-wrap: normal; }}
+.tabella tbody th {{ font-weight: 500; overflow-wrap: normal; }}
+.tabella .num {{ text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }}
+.tabella thead th.num {{ white-space: normal; }}
+.tabella tr.forte {{ background: var(--crema-chiara); }}
+.tabella tr.forte > * {{ font-weight: 700; }}
+.tabella .neg {{ color: var(--rosso); font-weight: 700; }}
+.tabella tr:last-child > * {{ border-bottom: none; }}
+@media (max-width: 640px) {{
+  .tabella {{ font-size: 0.9rem; }}
+  .tabella th, .tabella td {{ padding: 0.45rem 0.4rem; }}
+  .tabella thead th {{ font-size: 0.8rem; }}
+  .tabella.densa {{ font-size: 0.8rem; }}
+  .tabella.densa th, .tabella.densa td {{ padding: 0.4rem 0.25rem; }}
+  .tabella.densa thead th {{ font-size: 0.72rem; }}
+}}
 
 /* Elenchi brevi */
 .mini-elenco {{ margin-top: 0.55rem; font-size: 1rem; line-height: 1.65; }}
@@ -218,6 +257,16 @@ def data_lunga(d: dt.date, anno: bool = True) -> str:
 def data_breve(d: dt.date) -> str:
     """Es. "ven 12 mar"."""
     return f"{GIORNI_BREVI[d.weekday()]} {d.day} {MESI[d.month - 1][:3]}"
+
+
+def periodo(inizio: dt.date, fine: dt.date, anno: bool = False) -> str:
+    """Es. "sab 12 → lun 14 dicembre"; a cavallo di due mesi "mer 30 dic → sab 2 gen"."""
+    fino = f" {fine.year}" if anno else ""
+    if (inizio.year, inizio.month) == (fine.year, fine.month):
+        return (f"{GIORNI_BREVI[inizio.weekday()]} {inizio.day} → {GIORNI_BREVI[fine.weekday()]} {fine.day} "
+                f"{MESI[fine.month - 1]}{fino}")
+    dal = f" {inizio.year}" if anno and inizio.year != fine.year else ""
+    return f"{data_breve(inizio)}{dal} → {data_breve(fine)}{fino}"
 
 
 def notti(n: int) -> str:
