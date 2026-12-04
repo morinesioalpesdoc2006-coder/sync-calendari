@@ -274,6 +274,25 @@ h1 {{ font-size: 2.3rem !important; }}
 .calendario td.conf {{ background: var(--verde); color: var(--bianco); }}
 .calendario td.att {{ background: repeating-linear-gradient(45deg, var(--ambra), var(--ambra) 6px,
   var(--ambra-chiaro) 6px, var(--ambra-chiaro) 12px); color: var(--marrone); }}
+.calendario .fuori {{ opacity: 0.4; }}
+/* Mese a settimane per il telefono: 7 giorni che stanno nello schermo */
+.cal-telefono {{ display: none; }}
+.titolo-settimana {{ font-weight: 700; color: var(--terra); margin: 0.9rem 0 0.35rem 0; font-size: 1.02rem; }}
+.titolo-settimana:first-child {{ margin-top: 0; }}
+.calendario.settimana {{ overflow: hidden; }}
+.calendario.settimana table {{ min-width: 0; font-size: 0.82rem; }}
+.calendario.settimana col.c-nome {{ width: 5.4rem; }}
+.calendario.settimana th, .calendario.settimana td {{ height: 2.4rem; }}
+.calendario.settimana th.nome, .calendario.settimana td.nome {{ padding: 0 0.4rem; font-size: 0.85rem; }}
+.calendario.settimana td.conf, .calendario.settimana td.att {{ padding: 0 0.25rem; font-size: 0.8rem; }}
+@media (max-width: 640px) {{
+  .cal-computer {{ display: none; }}
+  .cal-telefono {{ display: block; }}
+}}
+/* Navigazione tra i mesi su una riga */
+.st-key-nav-mese .stElementContainer:has(.titolo-mese) {{ flex: 1 1 auto; min-width: 0; }}
+.st-key-nav-mese .titolo-mese {{ font-size: 1.45rem; white-space: nowrap; }}
+.st-key-nav-mese button p {{ display: none; }}
 .legenda {{ margin: 0.6rem 0 0.2rem 0; font-size: 1rem; }}
 .legenda span {{ display: inline-block; width: 1.3rem; height: 1.3rem; border-radius: 0.25rem;
   vertical-align: middle; margin: 0 0.4rem 0 1.2rem; border: 1px solid var(--pietra); }}
@@ -282,6 +301,7 @@ h1 {{ font-size: 2.3rem !important; }}
 .legenda .l-att {{ background: repeating-linear-gradient(45deg, var(--ambra), var(--ambra) 4px,
   var(--ambra-chiaro) 4px, var(--ambra-chiaro) 8px); }}
 .legenda .l-libero {{ background: var(--bianco); }}
+.legenda .l-oggi {{ background: var(--marrone); }}
 </style>
 """
 

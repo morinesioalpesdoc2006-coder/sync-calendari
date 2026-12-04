@@ -659,9 +659,12 @@ def segmenti_mese(alloggio: str, primo: dt.date, ultimo: dt.date) -> list[tuple[
     return segmenti
 
 
-def griglia_html(giorni: list[dt.date], righe: list[tuple[str, list]]) -> str:
+def griglia_html(giorni: list[dt.date], righe: list[tuple[str, list]], mese: int | None = None,
+                 classe: str = "") -> str:
+    """Griglia alloggi × giorni. `mese`: i giorni di altri mesi sono attenuati (vista a settimane)."""
     def classi(g: dt.date) -> str:
-        return " ".join(c for c in ("weekend" if g.weekday() >= 5 else "", "oggi" if g == CTX.oggi else "") if c)
+        return " ".join(c for c in ("weekend" if g.weekday() >= 5 else "", "oggi" if g == CTX.oggi else "",
+                                    "fuori" if mese and g.month != mese else "") if c)
 
     testa = '<th class="nome">Alloggio</th>' + "".join(
         f'<th class="{classi(g)}">{stile.GIORNI_BREVI[g.weekday()][:2]}<br><b>{g.day}</b></th>' for g in giorni)
@@ -678,7 +681,7 @@ def griglia_html(giorni: list[dt.date], righe: list[tuple[str, list]]) -> str:
         celle += [f'<td class="{classi(giorni[j])}"></td>' for j in range(i, len(giorni))]
         corpo.append(f'<tr><td class="nome" title="{e(nome)}">{e(nome_breve(nome))}</td>{"".join(celle)}</tr>')
     colonne = '<colgroup><col class="c-nome">' + "<col>" * len(giorni) + "</colgroup>"
-    return (f'<div class="calendario"><table>{colonne}<thead><tr>{testa}</tr></thead>'
+    return (f'<div class="calendario {classe}"><table>{colonne}<thead><tr>{testa}</tr></thead>'
             f'<tbody>{"".join(corpo)}</tbody></table></div>')
 
 
@@ -695,29 +698,60 @@ def griglia_tabella(giorni: list[dt.date], righe: list[tuple[str, list]]) -> pd.
     return pd.DataFrame.from_dict(dati, orient="index", columns=colonne).reset_index(names="Alloggio")
 
 
+def settimane_html(primo: dt.date, ultimo: dt.date) -> str:
+    """Il mese a settimane (lunedì-domenica), una sotto l'altra: sul telefono stanno nello schermo."""
+    pezzi, inizio = [], primo - dt.timedelta(days=primo.weekday())
+    while inizio < ultimo:
+        giorni = [inizio + dt.timedelta(days=i) for i in range(7)]
+        fine = giorni[-1] + UN_GIORNO
+        righe = [(a["nome"], segmenti_mese(a["nome"], inizio, fine)) for a in CTX.alloggi]
+        dal, al = max(inizio, primo), min(giorni[-1], ultimo - UN_GIORNO)
+        titolo = (f"{dal.day} – {al.day} {stile.MESI[al.month - 1]}" if dal != al
+                  else f"{dal.day} {stile.MESI[al.month - 1]}")
+        pezzi.append(f'<div class="titolo-settimana">{titolo}</div>'
+                     + griglia_html(giorni, righe, mese=primo.month, classe="settimana"))
+        inizio = fine
+    return "".join(pezzi)
+
+
+def elenco_mese_html(voci: list[pr.Voce]) -> str:
+    """Prenotazioni del mese come elenco a righe: quando, alloggio, ospite, notti e stato a semaforo."""
+    righe = []
+    for v in sorted(voci, key=lambda x: (x.inizio, x.alloggio)):
+        stato = stile.etichetta(stato_leggibile(v), TIPO_STATO.get(v.stato, "origine"))
+        righe.append(f'<div class="riga-elenco"><div class="quando">{stile.periodo(v.inizio, v.fine)}</div>'
+                     f'<div><b>{e(nome_breve(v.alloggio))}</b> · {e(v.ospite or v.titolo)} '
+                     f'<span class="dettaglio">· {stile.notti(v.notti)}</span> {stato}</div></div>')
+    return '<div class="elenco-giorni">' + "".join(righe) + "</div>"
+
+
 def vista_calendario() -> None:
     anno, mese = st.session_state.setdefault("cal_mese", (CTX.oggi.year, CTX.oggi.month))
     nome_mese = f"{stile.MESI[mese - 1]} {anno}"
-    c1, c2, c3 = st.columns([1, 1.6, 1], vertical_alignment="center")
-    c1.button("◀  Mese prima", on_click=cambia_mese, args=(-1,), width="stretch")
-    c2.markdown(f'<div class="titolo-mese">{nome_mese.capitalize()}</div>', unsafe_allow_html=True)
-    c3.button("Mese dopo  ▶", on_click=cambia_mese, args=(1,), width="stretch")
+    with st.container(horizontal=True, wrap=False, vertical_alignment="center", key="nav-mese"):
+        st.button("Mese prima", key="mese-prima", icon=":material/chevron_left:", on_click=cambia_mese, args=(-1,),
+                  help="Mese prima")
+        st.markdown(f'<div class="titolo-mese">{nome_mese.capitalize()}</div>', unsafe_allow_html=True)
+        st.button("Mese dopo", key="mese-dopo", icon=":material/chevron_right:", on_click=cambia_mese, args=(1,),
+                  help="Mese dopo")
     if (anno, mese) != (CTX.oggi.year, CTX.oggi.month):
-        st.button("↩ Torna al mese di oggi", on_click=cambia_mese, args=(0,))
+        st.button("Torna al mese di oggi", icon=":material/today:", on_click=cambia_mese, args=(0,), width="stretch")
 
     primo = dt.date(anno, mese, 1)
     giorni = [primo + dt.timedelta(days=i) for i in range(calendar.monthrange(anno, mese)[1])]
     ultimo = giorni[-1] + UN_GIORNO
     righe = [(a["nome"], segmenti_mese(a["nome"], primo, ultimo)) for a in CTX.alloggi]
-    st.html(griglia_html(giorni, righe))
-    st.html('<div class="legenda"><span class="l-conf"></span>Confermata<span class="l-att"></span>Da confermare'
-            '<span class="l-libero"></span>Libero &nbsp;·&nbsp; il giorno di oggi è segnato in rosso</div>')
+    # Sul computer il mese intero, sul telefono il mese a settimane (lo decide il CSS in base alla larghezza)
+    st.html(f'<div class="cal-computer">{griglia_html(giorni, righe)}</div>'
+            f'<div class="cal-telefono">{settimane_html(primo, ultimo)}</div>'
+            '<div class="legenda"><span class="l-conf"></span>Confermata<span class="l-att"></span>Da confermare'
+            '<span class="l-libero"></span>Libero<span class="l-oggi"></span>Oggi</div>')
 
     nel_mese = [v for v in CTX.attive if v.inizio < ultimo and v.fine > primo]
     st.subheader(f"Prenotazioni di {nome_mese}")
     elenco = tabella_prenotazioni(nel_mese, ["Alloggio", "Ospite", "Arrivo", "Partenza", "Notti", "Stato"])
     if nel_mese:
-        st.dataframe(elenco, hide_index=True, width="stretch")
+        st.html(elenco_mese_html(nel_mese))
     else:
         st.markdown("Nessuna prenotazione in questo mese.")
     documento = esporta.pdf_calendario(
