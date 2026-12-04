@@ -266,53 +266,53 @@ h1 {{ font-size: 2.3rem !important; }}
   text-align: center; color: var(--marrone); line-height: 1.2; }}
 .centrato {{ text-align: center; }}
 
-/* Calendario del mese: una riga per alloggio, le prenotazioni come barre con il nome (colori a semaforo) */
-.calendario {{ overflow-x: auto; border: 1px solid var(--pietra); border-radius: 1rem; background: var(--bianco); }}
-.calendario table {{ border-collapse: collapse; table-layout: fixed; width: 100%; min-width: 60rem;
-  font-size: 0.9rem; margin: 0; }}
-.calendario col.c-nome {{ width: 9.5rem; }}
-.calendario th, .calendario td {{ border: 1px solid var(--pietra); text-align: center; padding: 0; height: 2.6rem; }}
-.calendario th {{ background: var(--crema); color: var(--marrone); font-weight: 500; line-height: 1.15; padding: 0.3rem 0;
-  font-size: 0.8rem; }}
-.calendario th b {{ font-size: 0.95rem; }}
-.calendario th.nome, .calendario td.nome {{ text-align: left; padding: 0 0.7rem; white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis; position: sticky; left: 0; background: var(--bianco); z-index: 1;
-  font-weight: 700; }}
-.calendario th.nome {{ background: var(--crema); }}
-.calendario .weekend {{ background: var(--crema-chiara); }}
-.calendario th.oggi {{ background: var(--marrone); color: var(--oro); }}
-.calendario td.oggi {{ box-shadow: inset 2px 0 0 var(--marrone), inset -2px 0 0 var(--marrone); }}
-.calendario td.conf, .calendario td.att {{ text-align: left; padding: 0 0.45rem; white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis; font-weight: 700; font-size: 0.88rem; }}
-.calendario td.conf {{ background: var(--verde); color: var(--bianco); }}
-.calendario td.att {{ background: var(--ambra); color: var(--marrone); }}
-.calendario .fuori {{ opacity: 0.4; }}
-/* Mese a settimane per il telefono: 7 giorni che stanno nello schermo */
-.cal-telefono {{ display: none; }}
-.titolo-settimana {{ font-weight: 700; color: var(--terra); margin: 0.9rem 0 0.35rem 0; font-size: 1.02rem; }}
-.titolo-settimana:first-child {{ margin-top: 0; }}
-.calendario.settimana {{ overflow: hidden; }}
-.calendario.settimana table {{ min-width: 0; font-size: 0.82rem; }}
-.calendario.settimana col.c-nome {{ width: 5.4rem; }}
-.calendario.settimana th, .calendario.settimana td {{ height: 2.4rem; }}
-.calendario.settimana th.nome, .calendario.settimana td.nome {{ padding: 0 0.4rem; font-size: 0.85rem; }}
-.calendario.settimana td.conf, .calendario.settimana td.att {{ padding: 0 0.25rem; font-size: 0.8rem; }}
-@media (max-width: 640px) {{
-  .cal-computer {{ display: none; }}
-  .cal-telefono {{ display: block; }}
+/* Calendario del mese, come quello del telefono: numeri grandi, oggi nel cerchio, sotto ogni giorno le
+   prenotazioni come barre a semaforo (verde confermata, ambra da confermare). */
+.cal-mese {{ background: var(--bianco); border: 1px solid var(--pietra); border-radius: 1rem; padding: 0.5rem 0.25rem; }}
+.cm-testa, .cm-settimana {{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }}
+.cm-testa {{ border-bottom: 1px solid var(--pietra); padding: 0.1rem 0 0.4rem 0; }}
+.cm-gs {{ text-align: center; font-size: 0.85rem; font-weight: 600; color: var(--terra); }}
+.cm-settimana {{ border-bottom: 1px solid var(--pietra); padding: 0.45rem 0 0.6rem 0; min-height: 3.4rem; }}
+.cm-settimana:last-child {{ border-bottom: 0; padding-bottom: 0.2rem; }}
+.cm-giorno {{ min-width: 0; display: flex; flex-direction: column; gap: 0.3rem; }}
+.cm-num {{ align-self: center; width: 2.3rem; height: 2.3rem; line-height: 2.3rem; text-align: center;
+  border-radius: 50%; font-size: 1.25rem; font-weight: 600; color: var(--marrone); }}
+.cm-giorno.we .cm-num {{ color: #9A8E80; }}
+.cm-giorno.oggi .cm-num {{ background: var(--marrone); color: var(--bianco); font-weight: 700; }}
+.cm-barre {{ display: flex; flex-direction: column; gap: 3px; }}
+.cm-barra {{ display: block; height: 6px; margin: 0 1px; }}
+.cm-barra.conf {{ background: var(--verde); color: var(--bianco); }}
+.cm-barra.att {{ background: var(--ambra); color: var(--marrone); }}
+.cm-barra.ini {{ margin-left: 5px; border-top-left-radius: 4px; border-bottom-left-radius: 4px; }}
+.cm-barra.fin {{ margin-right: 5px; border-top-right-radius: 4px; border-bottom-right-radius: 4px; }}
+.cm-barra em {{ display: none; }}
+/* Sul computer c'è spazio: barre più alte con il nome dell'alloggio */
+@media (min-width: 641px) {{
+  .cal-mese {{ padding: 0.6rem 0.5rem; }}
+  .cm-settimana {{ min-height: 6.2rem; }}
+  .cm-barre {{ gap: 4px; }}
+  .cm-barra {{ height: 1.45rem; margin: 0; }}
+  .cm-barra.ini {{ margin-left: 5px; }}
+  .cm-barra.fin {{ margin-right: 5px; }}
+  .cm-barra em {{ display: block; position: relative; z-index: 1; font-style: normal; font-weight: 700;
+    font-size: 0.82rem; line-height: 1.45rem; padding-left: 0.4rem; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; box-sizing: border-box; }}
 }}
 /* Navigazione tra i mesi su una riga */
 .st-key-nav-mese .stElementContainer:has(.titolo-mese) {{ flex: 1 1 auto; min-width: 0; }}
-.st-key-nav-mese .titolo-mese {{ font-size: 1.45rem; white-space: nowrap; }}
+.st-key-nav-mese .titolo-mese {{ font-family: var(--font-titoli); font-weight: 700; font-size: 1.9rem;
+  white-space: nowrap; color: var(--marrone); overflow: hidden; text-overflow: ellipsis; }}
+@media (max-width: 640px) {{ .st-key-nav-mese .titolo-mese {{ font-size: 1.5rem; }} }}
+.st-key-nav-mese .titolo-mese .anno {{ font-family: var(--font-testo); font-weight: 500; font-size: 1.05rem;
+  color: var(--terra); }}
 .st-key-nav-mese button p {{ display: none; }}
 .legenda {{ margin: 0.6rem 0 0.2rem 0; font-size: 1rem; }}
-.legenda span {{ display: inline-block; width: 1.3rem; height: 1.3rem; border-radius: 0.25rem;
-  vertical-align: middle; margin: 0 0.4rem 0 1.2rem; border: 1px solid var(--pietra); }}
+.legenda span {{ display: inline-block; width: 1.6rem; height: 0.5rem; border-radius: 4px;
+  vertical-align: middle; margin: 0 0.4rem 0 1.2rem; }}
 .legenda span:first-child {{ margin-left: 0; }}
 .legenda .l-conf {{ background: var(--verde); }}
 .legenda .l-att {{ background: var(--ambra); }}
-.legenda .l-libero {{ background: var(--bianco); }}
-.legenda .l-oggi {{ background: var(--marrone); }}
+.legenda .l-oggi {{ background: var(--marrone); width: 1.1rem; height: 1.1rem; border-radius: 50%; }}
 </style>
 """
 

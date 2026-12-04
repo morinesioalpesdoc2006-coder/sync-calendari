@@ -709,30 +709,66 @@ def segmenti_mese(alloggio: str, primo: dt.date, ultimo: dt.date) -> list[tuple[
     return segmenti
 
 
-def griglia_html(giorni: list[dt.date], righe: list[tuple[str, list]], mese: int | None = None,
-                 classe: str = "") -> str:
-    """Griglia alloggi × giorni. `mese`: i giorni di altri mesi sono attenuati (vista a settimane)."""
-    def classi(g: dt.date) -> str:
-        return " ".join(c for c in ("weekend" if g.weekday() >= 5 else "", "oggi" if g == CTX.oggi else "",
-                                    "fuori" if mese and g.month != mese else "") if c)
+def corsie_settimana(voci: list[pr.Voce], inizio: dt.date) -> dict[int, int]:
+    """Riga (corsia) di ogni prenotazione nella settimana: la prima libera, così la barra resta dritta.
+    Due prenotazioni attaccate non condividono la corsia, così si vede dove finisce una e inizia l'altra."""
+    corsie: list[dt.date] = []          # per corsia: il giorno da cui è libera
+    posto: dict[int, int] = {}
+    for v in voci:
+        da = max(v.inizio, inizio)
+        k = next((k for k, libera in enumerate(corsie) if libera < da), len(corsie))
+        if k == len(corsie):
+            corsie.append(v.fine)
+        else:
+            corsie[k] = v.fine
+        posto[id(v)] = k
+    return posto
 
-    testa = '<th class="nome">Alloggio</th>' + "".join(
-        f'<th class="{classi(g)}">{stile.GIORNI_BREVI[g.weekday()][:2]}<br><b>{g.day}</b></th>' for g in giorni)
-    corpo = []
-    for nome, segmenti in righe:
-        celle, i = [], 0
-        for inizio, n, v in segmenti:
-            celle += [f'<td class="{classi(giorni[j])}"></td>' for j in range(i, inizio)]
-            suggerimento = (f"{v.ospite} · {stile.data_breve(v.inizio)} → {stile.data_breve(v.fine)} · "
-                            f"{stile.notti(v.notti)} · {stato_leggibile(v)}")
-            tipo = "conf" if v.stato == STATO_CONFERMATA else "att"
-            celle.append(f'<td colspan="{n}" class="{tipo}" title="{e(suggerimento)}">{e(v.ospite)}</td>')
-            i = inizio + n
-        celle += [f'<td class="{classi(giorni[j])}"></td>' for j in range(i, len(giorni))]
-        corpo.append(f'<tr><td class="nome" title="{e(nome)}">{e(nome_breve(nome))}</td>{"".join(celle)}</tr>')
-    colonne = '<colgroup><col class="c-nome">' + "<col>" * len(giorni) + "</colgroup>"
-    return (f'<div class="calendario {classe}"><table>{colonne}<thead><tr>{testa}</tr></thead>'
-            f'<tbody>{"".join(corpo)}</tbody></table></div>')
+
+def mese_html(primo: dt.date, ultimo: dt.date) -> str:
+    """Il mese come il calendario del telefono: numeri grandi, oggi nel cerchio e sotto ogni giorno una barra
+    per prenotazione, verde se confermata e ambra se da confermare. Sul computer le barre sono più alte e
+    portano il nome dell'alloggio (lo decide il CSS)."""
+    voci = sorted((v for v in CTX.attive if v.inizio < ultimo and v.fine > primo),
+                  key=lambda v: (v.inizio, -v.notti, v.alloggio))
+    testa = "".join(f'<div class="cm-gs{" we" if i >= 5 else ""}">{l}</div>' for i, l in enumerate("LMMGVSD"))
+    settimane, inizio = [], primo - dt.timedelta(days=primo.weekday())
+    while inizio < ultimo:
+        fine = inizio + dt.timedelta(days=7)
+        nella = [v for v in voci if v.inizio < fine and v.fine > inizio]
+        posto = corsie_settimana(nella, inizio)
+        n_corsie = max(posto.values(), default=-1) + 1
+        celle = []
+        for g in (inizio + dt.timedelta(days=i) for i in range(7)):
+            if not primo <= g < ultimo:
+                celle.append('<div class="cm-giorno vuoto"></div>')
+                continue
+            barre = []
+            for k in range(n_corsie):
+                v = next((x for x in nella if posto[id(x)] == k and x.inizio <= g < x.fine), None)
+                if v is None:
+                    barre.append('<span class="cm-barra"></span>')
+                    continue
+                classi = ["conf" if v.stato == STATO_CONFERMATA else "att"]
+                if g == v.inizio:
+                    classi.append("ini")
+                if g + UN_GIORNO == v.fine:
+                    classi.append("fin")
+                etichetta = ""
+                if g in (v.inizio, primo) or g.weekday() == 0:      # il nome all'inizio di ogni tratto
+                    tratto = (min(v.fine, fine, ultimo) - g).days    # giorni della barra in questa riga
+                    etichetta = (f'<em style="width: calc({tratto} * 100% - 0.5rem)">'
+                                 f"{e(nome_breve(v.alloggio))}</em>")
+                titolo = (f"{nome_breve(v.alloggio)} · {v.ospite} · {stile.data_breve(v.inizio)} → "
+                          f"{stile.data_breve(v.fine)} · {stato_leggibile(v)}")
+                barre.append(f'<span class="cm-barra {" ".join(classi)}" title="{e(titolo)}">{etichetta}</span>')
+            classi_giorno = " ".join(c for c in ("we" if g.weekday() >= 5 else "",
+                                                 "oggi" if g == CTX.oggi else "") if c)
+            celle.append(f'<div class="cm-giorno {classi_giorno}"><div class="cm-num">{g.day}</div>'
+                         f'<div class="cm-barre">{"".join(barre)}</div></div>')
+        settimane.append(f'<div class="cm-settimana">{"".join(celle)}</div>')
+        inizio = fine
+    return f'<div class="cal-mese"><div class="cm-testa">{testa}</div>{"".join(settimane)}</div>'
 
 
 def griglia_tabella(giorni: list[dt.date], righe: list[tuple[str, list]]) -> pd.DataFrame:
@@ -746,22 +782,6 @@ def griglia_tabella(giorni: list[dt.date], righe: list[tuple[str, list]]) -> pd.
         dati[nome_breve(nome)] = riga
     colonne = [f"{stile.GIORNI_BREVI[g.weekday()][:2]} {g.day}" for g in giorni]
     return pd.DataFrame.from_dict(dati, orient="index", columns=colonne).reset_index(names="Alloggio")
-
-
-def settimane_html(primo: dt.date, ultimo: dt.date) -> str:
-    """Il mese a settimane (lunedì-domenica), una sotto l'altra: sul telefono stanno nello schermo."""
-    pezzi, inizio = [], primo - dt.timedelta(days=primo.weekday())
-    while inizio < ultimo:
-        giorni = [inizio + dt.timedelta(days=i) for i in range(7)]
-        fine = giorni[-1] + UN_GIORNO
-        righe = [(a["nome"], segmenti_mese(a["nome"], inizio, fine)) for a in CTX.alloggi]
-        dal, al = max(inizio, primo), min(giorni[-1], ultimo - UN_GIORNO)
-        titolo = (f"{dal.day} – {al.day} {stile.MESI[al.month - 1]}" if dal != al
-                  else f"{dal.day} {stile.MESI[al.month - 1]}")
-        pezzi.append(f'<div class="titolo-settimana">{titolo}</div>'
-                     + griglia_html(giorni, righe, mese=primo.month, classe="settimana"))
-        inizio = fine
-    return "".join(pezzi)
 
 
 def elenco_mese_html(voci: list[pr.Voce]) -> str:
@@ -781,7 +801,8 @@ def vista_calendario() -> None:
     with st.container(horizontal=True, wrap=False, vertical_alignment="center", key="nav-mese"):
         st.button("Mese prima", key="mese-prima", icon=":material/chevron_left:", on_click=cambia_mese, args=(-1,),
                   help="Mese prima")
-        st.markdown(f'<div class="titolo-mese">{nome_mese.capitalize()}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="titolo-mese">{stile.MESI[mese - 1].capitalize()} '
+                    f'<span class="anno">{anno}</span></div>', unsafe_allow_html=True)
         st.button("Mese dopo", key="mese-dopo", icon=":material/chevron_right:", on_click=cambia_mese, args=(1,),
                   help="Mese dopo")
     if (anno, mese) != (CTX.oggi.year, CTX.oggi.month):
@@ -791,11 +812,9 @@ def vista_calendario() -> None:
     giorni = [primo + dt.timedelta(days=i) for i in range(calendar.monthrange(anno, mese)[1])]
     ultimo = giorni[-1] + UN_GIORNO
     righe = [(a["nome"], segmenti_mese(a["nome"], primo, ultimo)) for a in CTX.alloggi]
-    # Sul computer il mese intero, sul telefono il mese a settimane (lo decide il CSS in base alla larghezza)
-    st.html(f'<div class="cal-computer">{griglia_html(giorni, righe)}</div>'
-            f'<div class="cal-telefono">{settimane_html(primo, ultimo)}</div>'
-            '<div class="legenda"><span class="l-conf"></span>Confermata<span class="l-att"></span>Da confermare'
-            '<span class="l-libero"></span>Libero<span class="l-oggi"></span>Oggi</div>')
+    st.html(mese_html(primo, ultimo)
+            + '<div class="legenda"><span class="l-conf"></span>Confermata<span class="l-att"></span>Da confermare'
+            '<span class="l-oggi"></span>Oggi</div>')
 
     nel_mese = [v for v in CTX.attive if v.inizio < ultimo and v.fine > primo]
     st.subheader(f"Prenotazioni di {nome_mese}")
