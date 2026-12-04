@@ -80,6 +80,19 @@
     "modalita": "complete_set",
     "ultimo_invio": "2026-12-03T23:02:35.290879+00:00"
   },
+  "_yesalps_handshake": {
+    "capacita": [
+      "OTA_HotelInvCountNotif_accept_categories",
+      "OTA_HotelInvCountNotif_accept_complete_set",
+      "OTA_HotelInvCountNotif_accept_deltas",
+      "OTA_HotelInvCountNotif_accept_rooms",
+      "action_OTA_HotelInvCountNotif",
+      "action_OTA_Ping",
+      "action_OTA_Read"
+    ],
+    "data": "2026-12-04T14:05:47+00:00",
+    "versione": "2022-10"
+  },
   "_yesalps_richieste": {
     "da": "2026-11-28T00:00:00",
     "gestite": {
@@ -90,6 +103,7 @@
       "6519826|Requested": "2026-12-03",
       "6520720|Requested": "2026-12-03",
       "6522746|Requested": "2026-12-03"
-    }
+    },
+    "ultima_lettura": "2026-12-04T14:05:37"
   }
 }
