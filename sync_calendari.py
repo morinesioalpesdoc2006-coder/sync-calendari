@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import sys
+import time
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -198,8 +199,23 @@ def scrivi_feed_se_cambiato(percorso: Path, contenuto: str) -> bool:
     return True
 
 
-def scarica_ics(url: str) -> str:
-    risposta = requests.get(url, timeout=30, headers={"User-Agent": "AlpesdOC-calendar-sync/1.0"})
+ATTESE_NUOVO_TENTATIVO = (5, 20)        # secondi prima del 2° e del 3° tentativo di scaricare un calendario
+
+
+def scarica_ics(url: str, attendi: Callable[[float], None] = time.sleep) -> str:
+    """Scarica un calendario iCal. agriturismo.it ogni tanto rifiuta per qualche secondo (403) o non risponde:
+    si riprova due volte prima di segnalare l'errore (così una sincronizzazione non fallisce per un intoppo)."""
+    for attesa in (*ATTESE_NUOVO_TENTATIVO, None):
+        try:
+            risposta = requests.get(url, timeout=30, headers={"User-Agent": "AlpesdOC-calendar-sync/1.0"})
+            if risposta.status_code in (403, 429) or risposta.status_code >= 500:
+                risposta.raise_for_status()
+            break
+        except requests.RequestException as errore:
+            if attesa is None:
+                raise
+            log.info("Calendario non scaricato (%s): nuovo tentativo tra %s secondi.", errore, attesa)
+            attendi(attesa)
     risposta.raise_for_status()
     testo = risposta.text
     if "BEGIN:VCALENDAR" not in testo:

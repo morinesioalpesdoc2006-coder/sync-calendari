@@ -164,5 +164,52 @@ class TestControlli(unittest.TestCase):
         self.assertEqual(c.riepiloga(archivio.carica()).bottiglie["0.5"]["finale"], 727)
 
 
+class TestRettifiche(unittest.TestCase):
+    """Rotture, contrassegni deteriorati, cali e conteggi correggono le giacenze e restano nei registri."""
+
+    def setUp(self):
+        self.dati = dati_foglio()
+        self.dati["movimenti"] += [
+            c.nuovo_movimento(c.RETTIFICA, D(2023, 12, 5), registro="bottiglie", formato=0.5, quantita=-7,
+                              causale="rottura"),
+            c.nuovo_movimento(c.RETTIFICA, D(2023, 12, 5), registro="contrassegni", formato=0.5, gradazione=36,
+                              quantita=-10, causale="deterioramento"),
+            c.nuovo_movimento(c.RETTIFICA, D(2023, 12, 6), registro="prodotto", gradazione=23, quantita=-2.5,
+                              causale="calo"),
+            c.nuovo_movimento(c.RETTIFICA, D(2023, 12, 6), registro="bottiglie", formato=1, quantita=3,
+                              causale="conteggio di inventario"),
+        ]
+        self.r = c.riepiloga(self.dati)
+
+    def test_giacenze_corrette(self):
+        self.assertEqual(self.r.bottiglie["0.5"]["finale"], 720)
+        self.assertEqual(self.r.bottiglie["0.5"]["rettifiche"], -7)
+        self.assertEqual(self.r.bottiglie["1"]["finale"], 23)
+        self.assertEqual(self.r.contrassegni["0.5|36"]["finale"], 460)
+        self.assertEqual(self.r.prodotto["23"]["finale"], 1207.5)
+        self.assertEqual(len(self.r.rettifiche), 4)
+        self.assertTrue(self.r.quadra)
+
+    def test_il_registro_somma(self):
+        """totale − scaricate + rettifiche = rimanenza finale, come in un registro compilato a mano."""
+        for f, v in self.r.bottiglie.items():
+            self.assertAlmostEqual(v["totale"] - v["scaricate"] + v["rettifiche"], v["finale"], msg=f)
+        for k, v in self.r.contrassegni.items():
+            self.assertAlmostEqual(v["totale"] - v["utilizzati"] + v["rettifiche"], v["finale"], msg=k)
+        for g, v in self.r.prodotto.items():
+            self.assertAlmostEqual(v["totale"] - v["scaricato"] + v["rettifiche"], v["finale"], msg=g)
+
+    def test_descrizione_e_excel(self):
+        testi = [c.descrivi(m) for m in self.r.rettifiche]
+        self.assertIn("Bottiglie L 0,5: −7 (rottura)", testi)
+        self.assertIn("Prodotto finito 23%: −2,5 L (calo)", testi)
+        self.assertTrue(c.esporta_excel(self.dati, self.r).startswith(b"PK"))
+
+    def test_rettifica_oltre_la_giacenza_e_segnalata(self):
+        self.dati["movimenti"].append(c.nuovo_movimento(c.RETTIFICA, D(2023, 12, 7), registro="alcol",
+                                                        quantita=-5, causale="calo"))
+        self.assertTrue(c.errori_alcol(self.dati))       # l'alcol era già a zero: non si salva
+
+
 if __name__ == "__main__":
     unittest.main()

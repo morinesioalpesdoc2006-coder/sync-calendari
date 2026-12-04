@@ -69,6 +69,7 @@ def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2, prima
 
 
 RIGHE_FORTI = ("Totale", "Rimanenza finale")
+RIGA_RETTIFICHE = "Rettifiche (±)"
 # Intestazioni più corte solo sullo schermo (Excel e PDF tengono quelle complete)
 BREVI = {"Alcol scaricato L": "Alcol usato L", "Totale scarico": "Totale"}
 NUMERO = re.compile(r"-?[\d.]+(,\d+)?%?|—|")
@@ -83,10 +84,11 @@ def tabella_html(df: pd.DataFrame, indice: bool = True) -> None:
     def attributo(classi: list[str]) -> str:
         return ' class="' + " ".join(classi) + '"' if classi else ""
 
-    def cella(x, col) -> str:
+    def cella(x, col, riga) -> str:
         testo = str(x)
         classi = ["num"] if numeriche[col] else []
-        if testo.startswith("-") or testo == "Sotto zero":
+        # In rosso solo le giacenze sotto zero: una rettifica in meno (−3 bottiglie rotte) non è un errore.
+        if (testo.startswith("-") and str(riga) != RIGA_RETTIFICHE) or testo == "Sotto zero":
             classi.append("neg")
         return f"<td{attributo(classi)}>{html.escape(testo)}</td>"
 
@@ -97,7 +99,7 @@ def tabella_html(df: pd.DataFrame, indice: bool = True) -> None:
     for nome, riga in df.iterrows():
         forte = ' class="forte"' if indice and str(nome) in RIGHE_FORTI else ""
         inizio = f'<th scope="row">{html.escape(str(nome))}</th>' if indice else ""
-        corpo.append(f"<tr{forte}>{inizio}{''.join(cella(riga[col], col) for col in colonne)}</tr>")
+        corpo.append(f"<tr{forte}>{inizio}{''.join(cella(riga[col], col, nome) for col in colonne)}</tr>")
     densa = " densa" if len(colonne) + indice >= 5 else ""      # tante colonne: più compatta sul telefono
     st.html(f'<div class="tabella-box"><table class="tabella{densa}" lang="it"><thead><tr>{testa}</tr></thead>'
             f'<tbody>{"".join(corpo)}</tbody></table></div>')
@@ -142,15 +144,23 @@ def mostra_controlli(r: c.Riepilogo) -> None:
 # --------------------------------------------------------------------------- #
 # Schede
 # --------------------------------------------------------------------------- #
-def inserisci_a_mano(registro: str, tipo: str, iniziale: bool = True) -> None:
+def inserisci_a_mano(registro: str, tipo: str, giacenza: bool = True) -> None:
     """In fondo a un registro, i pulsanti per scrivere a mano i suoi dati (quelli che nell'Excel non sono
-    formule): il movimento del registro e, se il registro ha una giacenza, la rimanenza iniziale."""
+    formule): il movimento del registro e, se il registro ha una giacenza, la rimanenza iniziale e la rettifica
+    (rotture, cali, contrassegni deteriorati o smarriti, conteggio di inventario)."""
     with st.container(horizontal=True, key=f"inserisci-{registro}"):     # sul telefono uno sotto l'altro
         st.button(c.NOMI_TIPI[tipo], key=f"ins-{registro}", icon=":material/add:", on_click=apri_registra,
                   args=(tipo, "Registri"), width="stretch")
-        if iniziale:
+        if giacenza:
             st.button("Rimanenza iniziale", key=f"ini-{registro}", icon=":material/edit:", on_click=apri_iniziali,
                       args=("Registri",), width="stretch")
+            st.button("Rettifica", key=f"ret-{registro}", icon=":material/exposure:", on_click=apri_registra,
+                      args=(c.RETTIFICA, "Registri", registro), width="stretch")
+
+
+def rettifiche(registro: dict[str, dict]) -> list[tuple[str, str]]:
+    """La riga "Rettifiche (±)" di un registro, solo se nel periodo c'è almeno una rettifica."""
+    return [("Rettifiche (±)", "rettifiche")] if any(v["rettifiche"] for v in registro.values()) else []
 
 
 def vista_registri(dati: dict, r: c.Riepilogo) -> None:
@@ -170,15 +180,18 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                 nome, k = f"{base} ({k})", k + 1
             righe[nome] = [m["litri"], ""]
         righe.update({"Totale acquisti": [r.alcol["totale_acquisti"], ""], "Totale": [r.alcol["totale"], ""],
-                      "Scaricato in lavorazione": [r.alcol["utilizzato"], ""],
-                      "Rimanenza finale": [r.alcol["finale"], "OK" if r.alcol["finale"] >= 0 else "Sotto zero"]})
+                      "Scaricato in lavorazione": [r.alcol["utilizzato"], ""]})
+        if r.alcol["rettifiche"]:
+            righe["Rettifiche (±)"] = [r.alcol["rettifiche"], ""]
+        righe["Rimanenza finale"] = [r.alcol["finale"], "OK" if r.alcol["finale"] >= 0 else "Sotto zero"]
         tabelle.append(("Alcol (litri)", tabella(righe, ["Litri", "Esito"])))
         inserisci_a_mano("alcol", c.ACQUISTO_ALCOL)
 
     bottiglie = sum(r.bottiglie[f]["finale"] for f in r.formati)
     with st.expander(f"**Bottiglie** · rimanenza {n(bottiglie, 0)} pezzi", icon=":material/wine_bar:"):
         voci = [("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"), ("Ristoro/riutilizzo", "riutilizzo"),
-                ("Totale", "totale"), ("Scaricate", "scaricate"), ("Rimanenza finale", "finale")]
+                ("Totale", "totale"), ("Scaricate", "scaricate"), *rettifiche(r.bottiglie),
+                ("Rimanenza finale", "finale")]
         tabelle.append(("Bottiglie (pezzi)",
                         tabella({v: [r.bottiglie[f][k] for f in r.formati] for v, k in voci}, F, 0)))
         inserisci_a_mano("bottiglie", c.CARICO_BOTTIGLIE)
@@ -186,7 +199,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
     contrassegni = sum(r.contrassegni[k]["finale"] for k in r.contrassegni_chiavi)
     with st.expander(f"**Contrassegni** · rimanenza {n(contrassegni, 0)} pezzi", icon=":material/sell:"):
         voci = [("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"), ("Totale", "totale"),
-                ("Utilizzati", "utilizzati"), ("Rimanenza finale", "finale")]
+                ("Utilizzati", "utilizzati"), *rettifiche(r.contrassegni), ("Rimanenza finale", "finale")]
         tabelle.append(("Contrassegni (pezzi)", tabella(
             {v: [r.contrassegni[k2][k] for k2 in r.contrassegni_chiavi] for v, k in voci},
             [c.etichetta_contrassegno(k2) for k2 in r.contrassegni_chiavi], 0)))
@@ -212,12 +225,12 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                        f"{n(s['anidro_prodotto'])} L (litri × gradazione). % media ponderata sui litri.")
         else:
             st.caption("Nessuna lavorazione nel periodo.")
-        inserisci_a_mano("semilavorato", c.LAVORAZIONE, iniziale=False)
+        inserisci_a_mano("semilavorato", c.LAVORAZIONE, giacenza=False)
 
     finito = sum(r.prodotto[g]["finale"] for g in r.gradazioni)
     with st.expander(f"**Prodotto finito** · rimanenza {n(finito)} L", icon=":material/water_drop:"):
         voci = [("Rimanenza iniziale", "iniziale"), ("Prodotto", "prodotto"), ("Totale", "totale"),
-                ("Scaricato", "scaricato"), ("Rimanenza finale", "finale")]
+                ("Scaricato", "scaricato"), *rettifiche(r.prodotto), ("Rimanenza finale", "finale")]
         tabelle.append(("Prodotto finito (litri)",
                         tabella({v: [r.prodotto[g][k] for g in r.gradazioni] for v, k in voci}, G)))
         inserisci_a_mano("prodotto", c.PRODUZIONE)
@@ -232,7 +245,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
         tabelle.append(("Scarico prodotto in litri", tabella(
             {c.etichetta_gradazione(g): [r.scarico[g]["litri"][f] for f in r.formati]
              + [r.scarico[g]["totale_litri"]] for g in r.gradazioni}, F + ["Totale scarico"], prima="Gradazione")))
-        inserisci_a_mano("scarichi", c.SCARICO, iniziale=False)
+        inserisci_a_mano("scarichi", c.SCARICO, giacenza=False)
 
     st.write("")
     periodo = f"Periodo: dal {r.da:%d/%m/%Y} al {r.a:%d/%m/%Y}" if r.da and r.a else "Periodo: tutto il registro"
@@ -357,12 +370,64 @@ def vista_registra(dati: dict) -> None:
                                                        note=note.strip()))
             salva(dati, f"Registrato lo scarico di {c.numero(litri)} L al {c.etichetta_gradazione(gradazione)}.")
 
+    elif tipo == c.RETTIFICA:
+        modulo_rettifica(dati, data, formati, gradazioni, attuale)
+
+
+def modulo_rettifica(dati: dict, data: dt.date, formati: list[str], gradazioni: list[str], attuale) -> None:
+    """Correzione di una giacenza: rotture, contrassegni deteriorati o smarriti, cali, conteggio di inventario."""
+    st.caption("Per correggere una giacenza: bottiglie rotte, contrassegni deteriorati o smarriti, cali, "
+               "oppure quando il conteggio di magazzino non coincide con il registro.")
+    registri = list(c.REGISTRI_RETTIFICA)
+    preferito = st.session_state.get("contr_rett_registro")
+    registro = st.selectbox("Cosa correggi", registri, format_func=c.REGISTRI_RETTIFICA.get, key=chiave("re_r"),
+                            index=registri.index(preferito) if preferito in registri else 0)
+    campi, chiave_g = {}, None
+    if registro in ("bottiglie", "contrassegni"):
+        campi["formato"] = float(st.selectbox("Formato", formati, format_func=c.etichetta_formato,
+                                              key=chiave("re_f")))
+    if registro in ("contrassegni", "prodotto"):
+        campi["gradazione"] = float(st.selectbox("Gradazione", gradazioni, format_func=c.etichetta_gradazione,
+                                                 key=chiave("re_g")))
+    prova = {"registro": registro, **campi}
+    chiave_g = c.chiave_rettifica(prova)
+    giacenza = (attuale.alcol["finale"] if registro == "alcol"
+                else getattr(attuale, registro).get(chiave_g, {}).get("finale", 0.0))
+    litri = registro in ("alcol", "prodotto")
+    unita = "litri" if litri else "pezzi"
+
+    verso = st.segmented_control("Correzione", ["Tolgo", "Aggiungo"], default="Tolgo", key=chiave("re_v"),
+                                 help="«Tolgo» per rotture, perdite e cali; «Aggiungo» se al conteggio ce ne sono "
+                                      "di più di quanti dice il registro.") or "Tolgo"
+    c1, c2 = st.columns(2)
+    if litri:
+        quanto = c1.number_input(f"Quantità ({unita})", min_value=0.0, step=0.5, key=chiave("re_q"))
+    else:
+        quanto = c1.number_input(f"Quantità ({unita})", min_value=0, step=1, key=chiave("re_q"))
+    causali = c.CAUSALI_RETTIFICA[registro]
+    causale = c2.selectbox("Causale", causali, key=chiave("re_c"),
+                           index=causali.index("conteggio di inventario") if verso == "Aggiungo" else 0)
+    note = st.text_input("Note (es. verbale, come è successo)", key=chiave("re_n"))
+    delta = float(quanto) * (-1 if verso == "Tolgo" else 1)
+    dopo = giacenza + delta
+    decimali = 2 if litri else 0
+    st.info(f"Giacenza oggi: **{c.numero(giacenza, decimali)}** {unita} → dopo la rettifica: "
+            f"**{c.numero(dopo, decimali)}** {unita}")
+    if dopo < -c.TOLLERANZA:
+        st.error("Non si può togliere più di quanto c'è in giacenza.")
+    if st.button("Salva rettifica", type="primary", disabled=quanto <= 0 or dopo < -c.TOLLERANZA):
+        movimento = c.nuovo_movimento(c.RETTIFICA, data, registro=registro, quantita=delta, causale=causale,
+                                      note=note.strip(), **campi)
+        dati["movimenti"].append(movimento)
+        salva(dati, f"Registrata la rettifica: {c.descrivi(movimento)}.")
+
 
 ICONE_TIPI = {c.ACQUISTO_ALCOL: "shopping_cart", c.CARICO_BOTTIGLIE: "wine_bar",
               c.CARICO_CONTRASSEGNI: "sell", c.LAVORAZIONE: "science", c.PRODUZIONE: "water_drop",
-              c.SCARICO: "local_shipping"}
+              c.SCARICO: "local_shipping", c.RETTIFICA: "exposure"}
 PILLOLE_TIPI = {"Alcol": c.ACQUISTO_ALCOL, "Bottiglie": c.CARICO_BOTTIGLIE, "Contrassegni": c.CARICO_CONTRASSEGNI,
-                "Lavorazioni": c.LAVORAZIONE, "Produzione": c.PRODUZIONE, "Scarichi": c.SCARICO}
+                "Lavorazioni": c.LAVORAZIONE, "Produzione": c.PRODUZIONE, "Scarichi": c.SCARICO,
+                "Rettifiche": c.RETTIFICA}
 MESI_MAIUSCOLI = [m.upper() for m in MESI]
 
 
@@ -381,6 +446,8 @@ def valore_movimento(m: dict) -> tuple[str, str]:
         return f"+{c.numero(sum(float(x or 0) for x in m['litri'].values()))} L", "piu"
     if t == c.SCARICO:
         return f"−{c.numero(sum(float(n or 0) for n in m['bottiglie'].values()), 0)}", "meno"
+    if t == c.RETTIFICA:
+        return c.quantita_rettifica(m), "piu" if float(m["quantita"]) > 0 else "meno"
     return "", ""
 
 
@@ -602,10 +669,11 @@ def completa_dato() -> None:
     st.session_state["contr_completa"] = True
 
 
-def apri_registra(tipo: str | None = None, ritorno: str = "Situazione") -> None:
-    """Apre "Registra un movimento" con il tipo già scelto; salvato o annullato, si torna a `ritorno`."""
+def apri_registra(tipo: str | None = None, ritorno: str = "Situazione", registro: str | None = None) -> None:
+    """Apre "Registra un movimento" con il tipo già scelto (per la rettifica anche il registro da correggere);
+    salvato o annullato, si torna a `ritorno`."""
     st.session_state.update(contr_registra=True, contr_ritorno=ritorno, contr_in_cima=True,
-                            contr_tipo=tipo or list(c.NOMI_TIPI)[0])
+                            contr_tipo=tipo or list(c.NOMI_TIPI)[0], contr_rett_registro=registro)
 
 
 def apri_iniziali(ritorno: str = "Situazione") -> None:
@@ -777,8 +845,8 @@ def mostra(id_drive: str | None = None, credenziali: str | None = None) -> None:
         mostra_controlli(r)
         with st.container(key="schede-registri"):
             st.html('<div class="cs-sezione">Registri</div>')
-            st.caption("Apri un registro per scrivere a mano i suoi dati (acquisti, carichi, rimanenza iniziale): "
-                       "totali e rimanenze finali si calcolano da soli.")
+            st.caption("Apri un registro per scrivere a mano i suoi dati (acquisti, carichi, rimanenza iniziale, "
+                       "rettifiche): totali e rimanenze finali si calcolano da soli.")
             vista_registri(dati, r)
             st.html('<div class="cs-sezione">Strumenti</div>')
             with st.expander("**Andamento % alcol** dell'alcolato", icon=":material/show_chart:"):

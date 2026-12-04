@@ -808,5 +808,36 @@ class TestYesAlpsNoteDel4Dicembre(unittest.TestCase):
         s.importa_richieste_yesalps(config, g, client, False, stato, ora + dt.timedelta(minutes=45))
         self.assertEqual(client.letture[-1], dt.datetime(2026, 12, 4, 9, 15))
 
+
+class TestScaricaIcs(unittest.TestCase):
+    """agriturismo.it a volte rifiuta per qualche secondo (403): si riprova prima di dare errore."""
+
+    @staticmethod
+    def risposta(codice: int, testo: str = "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"):
+        r = s.requests.Response()
+        r.status_code, r._content, r.url = codice, testo.encode(), "https://esempio/cal.ics"
+        return r
+
+    def test_403_passeggero(self):
+        attese = []
+        with mock.patch.object(s.requests, "get", side_effect=[self.risposta(403), self.risposta(200)]):
+            self.assertIn("BEGIN:VCALENDAR", s.scarica_ics("https://esempio/cal.ics", attendi=attese.append))
+        self.assertEqual(attese, [5])
+
+    def test_403_che_resta_e_segnalato(self):
+        attese = []
+        with mock.patch.object(s.requests, "get", return_value=self.risposta(403)):
+            with self.assertRaises(s.requests.HTTPError):
+                s.scarica_ics("https://esempio/cal.ics", attendi=attese.append)
+        self.assertEqual(attese, [5, 20])
+
+    def test_link_sbagliato_subito(self):
+        attese = []
+        with mock.patch.object(s.requests, "get", return_value=self.risposta(404)):
+            with self.assertRaises(s.requests.HTTPError):
+                s.scarica_ics("https://esempio/cal.ics", attendi=attese.append)
+        self.assertEqual(attese, [])            # un link errato non si sistema riprovando
+
+
 if __name__ == "__main__":
     unittest.main()

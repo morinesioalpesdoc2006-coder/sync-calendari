@@ -11,6 +11,8 @@ Logica (senza interfaccia) dei sei registri collegati tra loro:
                       (processo produttivo, nessuna rimanenza; la % si tiene sotto controllo nel tempo)
   PRODOTTO FINITO     per gradazione: rimanenza + litri prodotti − litri scaricati = rimanenza
   SCARICO             bottiglie scaricate per gradazione e formato; i litri = bottiglie × capacità
+  RETTIFICA           correzione di una giacenza (alcol, bottiglie, contrassegni, prodotto finito) con la sua
+                      causale: rotture, contrassegni deteriorati o smarriti, cali, conteggio di inventario
 
 Ogni dato entra come "movimento" con una data: il riepilogo di un periodo si ricava sempre da lì,
 quindi i registri quadrano per costruzione e i controlli segnalano solo giacenze che andrebbero sotto zero
@@ -41,6 +43,7 @@ CARICO_CONTRASSEGNI = "carico_contrassegni"
 LAVORAZIONE = "lavorazione"
 PRODUZIONE = "produzione"
 SCARICO = "scarico"
+RETTIFICA = "rettifica"
 
 NOMI_TIPI = {
     ACQUISTO_ALCOL: "Acquisto alcol",
@@ -49,12 +52,36 @@ NOMI_TIPI = {
     LAVORAZIONE: "Lavorazione (alcolato)",
     PRODUZIONE: "Produzione prodotto finito",
     SCARICO: "Scarico prodotto in bottiglie",
+    RETTIFICA: "Rettifica",
 }
 # Nello stesso giorno prima i carichi, poi le lavorazioni, poi la produzione, infine gli scarichi.
+# Le rettifiche (conteggi, rotture, cali) chiudono la giornata.
 ORDINE_TIPI = {ACQUISTO_ALCOL: 0, CARICO_BOTTIGLIE: 0, CARICO_CONTRASSEGNI: 0, LAVORAZIONE: 1, PRODUZIONE: 2,
-               SCARICO: 3}
+               SCARICO: 3, RETTIFICA: 4}
 CAUSALE_ACQUISTO = "acquisto"
 CAUSALE_RIUTILIZZO = "ristoro/riutilizzo"
+
+# Rettifiche: quali giacenze si possono correggere e con quali causali
+REGISTRI_RETTIFICA = {"alcol": "Alcol", "bottiglie": "Bottiglie", "contrassegni": "Contrassegni",
+                      "prodotto": "Prodotto finito"}
+CAUSALI_RETTIFICA = {
+    "alcol": ["calo", "conteggio di inventario", "altro"],
+    "bottiglie": ["rottura", "smarrimento", "conteggio di inventario", "altro"],
+    "contrassegni": ["deterioramento", "smarrimento", "conteggio di inventario", "altro"],
+    "prodotto": ["calo", "rottura", "conteggio di inventario", "altro"],
+}
+
+
+def chiave_rettifica(m: dict) -> str | None:
+    """Giacenza toccata da una rettifica: None per l'alcol, poi formato, formato|gradazione, gradazione."""
+    registro = m["registro"]
+    if registro == "alcol":
+        return None
+    if registro == "bottiglie":
+        return kf(m["formato"])
+    if registro == "contrassegni":
+        return kc(m["formato"], m["gradazione"])
+    return kg(m["gradazione"])
 
 
 # --------------------------------------------------------------------------- #
@@ -227,7 +254,29 @@ def descrivi(mov: dict) -> str:
         parti = [f"{numero(n, 0)} × {etichetta_formato(f)}" for f, n in mov["bottiglie"].items() if n]
         return (f"{etichetta_gradazione(mov['gradazione'])}: " + ", ".join(parti) +
                 f" = {numero(sum(litri_scarico(mov).values()))} L")
+    if t == RETTIFICA:
+        return f"{voce_rettifica(mov)}: {quantita_rettifica(mov)} ({mov.get('causale', '')})"
     return ""
+
+
+def voce_rettifica(mov: dict) -> str:
+    """Cosa corregge una rettifica: "Alcol", "Bottiglie L 0,5", "Contrassegni L 1 · 36%", "Prodotto finito 23%"."""
+    registro, chiave = mov["registro"], chiave_rettifica(mov)
+    if registro == "alcol":
+        return "Alcol"
+    if registro == "bottiglie":
+        return f"Bottiglie {etichetta_formato(chiave)}"
+    if registro == "contrassegni":
+        return f"Contrassegni {etichetta_contrassegno(chiave)}"
+    return f"Prodotto finito {etichetta_gradazione(chiave)}"
+
+
+def quantita_rettifica(mov: dict) -> str:
+    """Quantità con segno e unità: "−3", "+2", "−1,5 L"."""
+    q = float(mov["quantita"])
+    litri = mov["registro"] in ("alcol", "prodotto")
+    testo = numero(abs(q), 2 if litri else 0) + (" L" if litri else "")
+    return ("+" if q > 0 else "−") + testo
 
 
 # --------------------------------------------------------------------------- #
@@ -254,6 +303,7 @@ class Riepilogo:
     semilavorato: dict
     prodotto: dict[str, dict]
     scarico: dict[str, dict]
+    rettifiche: list[dict] = field(default_factory=list)     # movimenti di rettifica del periodo
     controlli: list[Controllo] = field(default_factory=list)
 
     @property
@@ -301,6 +351,8 @@ class _Giacenze:
             for g, litri in m["litri"].items():
                 if litri:
                     somma("prodotto", kg(g), float(litri))
+        elif t == RETTIFICA:
+            somma(m["registro"], chiave_rettifica(m), float(m["quantita"]))
         elif t == SCARICO:
             g = kg(m["gradazione"])
             for f, n in m["bottiglie"].items():
@@ -351,10 +403,11 @@ def riepiloga(dati: dict, da: dt.date | None = None, a: dt.date | None = None) -
     gia_segnalate: set[tuple[str, str]] = set()
     iniziali_periodo = None
 
-    alcol = {"acquisti": [], "totale_acquisti": 0.0, "utilizzato": 0.0}
-    bottiglie = {f: {"acquisti": 0.0, "riutilizzo": 0.0, "scaricate": 0.0} for f in formati}
-    contr = {c: {"acquisti": 0.0, "utilizzati": 0.0} for c in chiavi_c}
-    prodotto = {g: {"prodotto": 0.0, "scaricato": 0.0} for g in gradazioni}
+    alcol = {"acquisti": [], "totale_acquisti": 0.0, "utilizzato": 0.0, "rettifiche": 0.0}
+    bottiglie = {f: {"acquisti": 0.0, "riutilizzo": 0.0, "scaricate": 0.0, "rettifiche": 0.0} for f in formati}
+    contr = {c: {"acquisti": 0.0, "utilizzati": 0.0, "rettifiche": 0.0} for c in chiavi_c}
+    prodotto = {g: {"prodotto": 0.0, "scaricato": 0.0, "rettifiche": 0.0} for g in gradazioni}
+    rettifiche: list[dict] = []
     scarico = {g: {"bottiglie": {f: 0.0 for f in formati}, "litri": {f: 0.0 for f in formati}, "totale_litri": 0.0}
                for g in gradazioni}
     lavorazioni: list[dict] = []
@@ -409,6 +462,11 @@ def riepiloga(dati: dict, da: dt.date | None = None, a: dt.date | None = None) -
                 scarico[g]["litri"][f] += litri[f]
             scarico[g]["totale_litri"] += sum(litri.values())
             prodotto[g]["scaricato"] += sum(litri.values())
+        elif t == RETTIFICA:
+            rettifiche.append(m)
+            q, chiave = float(m["quantita"]), chiave_rettifica(m)
+            {"alcol": alcol, "bottiglie": bottiglie.get(chiave), "contrassegni": contr.get(chiave),
+             "prodotto": prodotto.get(chiave)}[m["registro"]]["rettifiche"] += q
 
     if iniziali_periodo is None:          # nessun movimento nel periodo
         iniziali_periodo = giacenze.copia()
@@ -448,7 +506,7 @@ def riepiloga(dati: dict, da: dt.date | None = None, a: dt.date | None = None) -
 
     return Riepilogo(da=da, a=a, formati=formati, gradazioni=gradazioni, contrassegni_chiavi=chiavi_c, alcol=alcol,
                      bottiglie=bottiglie, contrassegni=contr, lavorazioni=lavorazioni, semilavorato=semilavorato,
-                     prodotto=prodotto, scarico=scarico, controlli=controlli)
+                     prodotto=prodotto, scarico=scarico, rettifiche=rettifiche, controlli=controlli)
 
 
 def _messaggio_negativo(registro: str, chiave: str, valore: float, m: dict) -> str:
@@ -527,20 +585,27 @@ def esporta_excel(dati: dict, r: Riepilogo) -> bytes:
     scrivi(["Totale acquisti", r.alcol["totale_acquisti"]], grassetto)
     scrivi(["Totale", r.alcol["totale"]], grassetto)
     scrivi(["Scaricato in lavorazione", r.alcol["utilizzato"]])
+    if r.alcol["rettifiche"]:
+        scrivi(["Rettifiche (±)", r.alcol["rettifiche"]])
     scrivi(["Rimanenza finale", r.alcol["finale"]], grassetto)
 
     sezione("BOTTIGLIE (pezzi)")
     scrivi([""] + [etichetta_formato(f) for f in r.formati], grassetto, sfondo)
     for nome, chiave in (("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"),
                          ("Ristoro/riutilizzo", "riutilizzo"), ("Totale", "totale"),
-                         ("Scaricate", "scaricate"), ("Rimanenza finale", "finale")):
+                         ("Scaricate", "scaricate"), ("Rettifiche (±)", "rettifiche"), ("Rimanenza finale", "finale")):
+        if chiave == "rettifiche" and not any(r.bottiglie[f][chiave] for f in r.formati):
+            continue
         scrivi([nome] + [r.bottiglie[f][chiave] for f in r.formati],
                grassetto if chiave in ("totale", "finale") else None)
 
     sezione("CONTRASSEGNI (pezzi)")
     scrivi([""] + [etichetta_contrassegno(c) for c in r.contrassegni_chiavi], grassetto, sfondo)
     for nome, chiave in (("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"), ("Totale", "totale"),
-                         ("Utilizzati", "utilizzati"), ("Rimanenza finale", "finale")):
+                         ("Utilizzati", "utilizzati"), ("Rettifiche (±)", "rettifiche"),
+                         ("Rimanenza finale", "finale")):
+        if chiave == "rettifiche" and not any(r.contrassegni[c][chiave] for c in r.contrassegni_chiavi):
+            continue
         scrivi([nome] + [r.contrassegni[c][chiave] for c in r.contrassegni_chiavi],
                grassetto if chiave in ("totale", "finale") else None)
 
@@ -554,7 +619,10 @@ def esporta_excel(dati: dict, r: Riepilogo) -> bytes:
     sezione("PRODOTTO FINITO (litri)")
     scrivi([""] + [etichetta_gradazione(g) for g in r.gradazioni], grassetto, sfondo)
     for nome, chiave in (("Rimanenza iniziale", "iniziale"), ("Prodotto", "prodotto"), ("Totale", "totale"),
-                         ("Scaricato", "scaricato"), ("Rimanenza finale", "finale")):
+                         ("Scaricato", "scaricato"), ("Rettifiche (±)", "rettifiche"),
+                         ("Rimanenza finale", "finale")):
+        if chiave == "rettifiche" and not any(r.prodotto[g][chiave] for g in r.gradazioni):
+            continue
         scrivi([nome] + [r.prodotto[g][chiave] for g in r.gradazioni],
                grassetto if chiave in ("totale", "finale") else None)
 
