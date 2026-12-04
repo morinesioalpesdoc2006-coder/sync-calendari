@@ -11,6 +11,7 @@ import streamlit as st
 
 import contrassegni as c
 import esporta
+import stile
 
 MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre",
         "novembre", "dicembre"]
@@ -130,7 +131,8 @@ def mostra_controlli(r: c.Riepilogo) -> None:
     if errori:
         st.error("**I registri non quadrano.**\n\n" + "\n".join(f"- {k.messaggio}" for k in errori))
     else:
-        st.success("I registri quadrano: nessuna giacenza sotto zero.")
+        st.html(f'<div class="cs-ok">{stile.icona("check_circle")}I registri quadrano: nessuna giacenza sotto zero.'
+                '</div>')
     if avvisi:
         st.warning("\n".join(f"- {k.messaggio}" for k in avvisi))
 
@@ -139,66 +141,76 @@ def mostra_controlli(r: c.Riepilogo) -> None:
 # Schede
 # --------------------------------------------------------------------------- #
 def vista_registri(dati: dict, r: c.Riepilogo) -> None:
+    """Ogni registro è una scheda che si apre (come "Gruppo d'acquisto" con la freccia): nel titolo il dato
+    che serve di più, dentro la tabella completa."""
     F = [c.etichetta_formato(f) for f in r.formati]
     G = [c.etichetta_gradazione(g) for g in r.gradazioni]
-
+    n = lambda x, d=2: c.numero(x, d)  # noqa: E731
     tabelle: list[tuple[str, pd.DataFrame]] = []
-    st.subheader("Alcol (litri)")
-    righe = {"Rimanenza iniziale": [r.alcol["iniziale"], ""]}
-    for m in r.alcol["acquisti"]:
-        base = f"Acquisto {c.data_it(m['data'])}" + (f" · {m['documento']}" if m.get("documento") else "")
-        nome, n = base, 2
-        while nome in righe:            # due acquisti identici: le righe devono restare distinte
-            nome, n = f"{base} ({n})", n + 1
-        righe[nome] = [m["litri"], ""]
-    righe.update({"Totale acquisti": [r.alcol["totale_acquisti"], ""], "Totale": [r.alcol["totale"], ""],
-                  "Scaricato in lavorazione": [r.alcol["utilizzato"], ""],
-                  "Rimanenza finale": [r.alcol["finale"], "OK" if r.alcol["finale"] >= 0 else "Sotto zero"]})
-    tabelle.append(("Alcol (litri)", tabella(righe, ["Litri", "Esito"])))
 
-    st.subheader("Bottiglie (pezzi)")
-    voci = [("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"), ("Ristoro/riutilizzo", "riutilizzo"),
-            ("Totale", "totale"), ("Scaricate", "scaricate"), ("Rimanenza finale", "finale")]
-    tabelle.append(("Bottiglie (pezzi)", tabella({n: [r.bottiglie[f][k] for f in r.formati] for n, k in voci}, F, 0)))
+    with st.expander(f"**Alcol** · rimanenza {n(r.alcol['finale'])} L", icon=":material/shopping_cart:"):
+        righe = {"Rimanenza iniziale": [r.alcol["iniziale"], ""]}
+        for m in r.alcol["acquisti"]:
+            base = f"Acquisto {c.data_it(m['data'])}" + (f" · {m['documento']}" if m.get("documento") else "")
+            nome, k = base, 2
+            while nome in righe:            # due acquisti identici: le righe devono restare distinte
+                nome, k = f"{base} ({k})", k + 1
+            righe[nome] = [m["litri"], ""]
+        righe.update({"Totale acquisti": [r.alcol["totale_acquisti"], ""], "Totale": [r.alcol["totale"], ""],
+                      "Scaricato in lavorazione": [r.alcol["utilizzato"], ""],
+                      "Rimanenza finale": [r.alcol["finale"], "OK" if r.alcol["finale"] >= 0 else "Sotto zero"]})
+        tabelle.append(("Alcol (litri)", tabella(righe, ["Litri", "Esito"])))
 
-    st.subheader("Contrassegni (pezzi)")
-    voci = [("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"), ("Totale", "totale"),
-            ("Utilizzati", "utilizzati"), ("Rimanenza finale", "finale")]
-    tabelle.append(("Contrassegni (pezzi)", tabella(
-        {n: [r.contrassegni[k2][k] for k2 in r.contrassegni_chiavi] for n, k in voci},
-        [c.etichetta_contrassegno(k2) for k2 in r.contrassegni_chiavi], 0)))
+    bottiglie = sum(r.bottiglie[f]["finale"] for f in r.formati)
+    with st.expander(f"**Bottiglie** · rimanenza {n(bottiglie, 0)} pezzi", icon=":material/wine_bar:"):
+        voci = [("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"), ("Ristoro/riutilizzo", "riutilizzo"),
+                ("Totale", "totale"), ("Scaricate", "scaricate"), ("Rimanenza finale", "finale")]
+        tabelle.append(("Bottiglie (pezzi)",
+                        tabella({v: [r.bottiglie[f][k] for f in r.formati] for v, k in voci}, F, 0)))
 
-    st.subheader("Prodotto semilavorato (processo produttivo, senza rimanenza)")
-    if r.lavorazioni:
-        righe = {}
-        for l in r.lavorazioni:
-            base = c.data_it(l["data"])
-            nome, n = base, 2
-            while nome in righe:        # più lavorazioni nello stesso giorno: righe distinte
-                nome, n = f"{base} ({n})", n + 1
-            righe[nome] = [l["alcol_litri"], l["alcolato_litri"], l["percentuale"], l["anidro"], l["note"]]
-        s = r.semilavorato
-        righe["Totale"] = [s["alcol_litri"], s["alcolato_litri"], s["percentuale_media"], s["anidro_alcolato"], ""]
-        tabelle.append(("Prodotto semilavorato", tabella(
-            righe, ["Alcol scaricato L", "Alcolato L", "% alcol", "Alcol puro L", "Note"], prima="Lavorazione")))
-        st.caption(f"Alcol puro nell'alcolato: {c.numero(s['anidro_alcolato'])} L · nel prodotto finito del periodo: "
-                   f"{c.numero(s['anidro_prodotto'])} L (litri × gradazione). % media ponderata sui litri.")
-    else:
-        st.caption("Nessuna lavorazione nel periodo.")
+    contrassegni = sum(r.contrassegni[k]["finale"] for k in r.contrassegni_chiavi)
+    with st.expander(f"**Contrassegni** · rimanenza {n(contrassegni, 0)} pezzi", icon=":material/sell:"):
+        voci = [("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"), ("Totale", "totale"),
+                ("Utilizzati", "utilizzati"), ("Rimanenza finale", "finale")]
+        tabelle.append(("Contrassegni (pezzi)", tabella(
+            {v: [r.contrassegni[k2][k] for k2 in r.contrassegni_chiavi] for v, k in voci},
+            [c.etichetta_contrassegno(k2) for k2 in r.contrassegni_chiavi], 0)))
 
-    st.subheader("Prodotto finito (litri)")
-    voci = [("Rimanenza iniziale", "iniziale"), ("Prodotto", "prodotto"), ("Totale", "totale"),
-            ("Scaricato", "scaricato"), ("Rimanenza finale", "finale")]
-    tabelle.append(("Prodotto finito (litri)", tabella({n: [r.prodotto[g][k] for g in r.gradazioni] for n, k in voci}, G)))
+    quante = len(r.lavorazioni)
+    with st.expander(f"**Semilavorato** · {quante} lavorazion{'e' if quante == 1 else 'i'}",
+                     icon=":material/science:"):
+        st.caption("Processo produttivo, senza rimanenza.")
+        if r.lavorazioni:
+            righe = {}
+            for l in r.lavorazioni:
+                base = c.data_it(l["data"])
+                nome, k = base, 2
+                while nome in righe:        # più lavorazioni nello stesso giorno: righe distinte
+                    nome, k = f"{base} ({k})", k + 1
+                righe[nome] = [l["alcol_litri"], l["alcolato_litri"], l["percentuale"], l["anidro"], l["note"]]
+            s = r.semilavorato
+            righe["Totale"] = [s["alcol_litri"], s["alcolato_litri"], s["percentuale_media"], s["anidro_alcolato"], ""]
+            tabelle.append(("Prodotto semilavorato", tabella(
+                righe, ["Alcol scaricato L", "Alcolato L", "% alcol", "Alcol puro L", "Note"], prima="Lavorazione")))
+            st.caption(f"Alcol puro nell'alcolato: {n(s['anidro_alcolato'])} L · nel prodotto finito del periodo: "
+                       f"{n(s['anidro_prodotto'])} L (litri × gradazione). % media ponderata sui litri.")
+        else:
+            st.caption("Nessuna lavorazione nel periodo.")
 
-    c1, c2 = st.columns(2)
-    with c1:
-        st.subheader("Scarico prodotto in bottiglie")
+    finito = sum(r.prodotto[g]["finale"] for g in r.gradazioni)
+    with st.expander(f"**Prodotto finito** · rimanenza {n(finito)} L", icon=":material/water_drop:"):
+        voci = [("Rimanenza iniziale", "iniziale"), ("Prodotto", "prodotto"), ("Totale", "totale"),
+                ("Scaricato", "scaricato"), ("Rimanenza finale", "finale")]
+        tabelle.append(("Prodotto finito (litri)",
+                        tabella({v: [r.prodotto[g][k] for g in r.gradazioni] for v, k in voci}, G)))
+
+    scaricate = sum(r.scarico[g]["bottiglie"][f] for g in r.gradazioni for f in r.formati)
+    with st.expander(f"**Scarichi** · {n(scaricate, 0)} bottiglie", icon=":material/local_shipping:"):
+        st.markdown("**In bottiglie**")
         tabelle.append(("Scarico prodotto in bottiglie", tabella(
             {c.etichetta_gradazione(g): [r.scarico[g]["bottiglie"][f] for f in r.formati] for g in r.gradazioni},
             F, 0, prima="Gradazione")))
-    with c2:
-        st.subheader("Scarico prodotto in litri")
+        st.markdown("**In litri**")
         tabelle.append(("Scarico prodotto in litri", tabella(
             {c.etichetta_gradazione(g): [r.scarico[g]["litri"][f] for f in r.formati]
              + [r.scarico[g]["totale_litri"]] for g in r.gradazioni}, F + ["Totale scarico"], prima="Gradazione")))
@@ -326,13 +338,63 @@ def vista_registra(dati: dict) -> None:
             salva(dati, f"Registrato lo scarico di {c.numero(litri)} L al {c.etichetta_gradazione(gradazione)}.")
 
 
+ICONE_TIPI = {c.ACQUISTO_ALCOL: "shopping_cart", c.CARICO_BOTTIGLIE: "wine_bar",
+              c.CARICO_CONTRASSEGNI: "sell", c.LAVORAZIONE: "science", c.PRODUZIONE: "water_drop",
+              c.SCARICO: "local_shipping"}
+PILLOLE_TIPI = {"Alcol": c.ACQUISTO_ALCOL, "Bottiglie": c.CARICO_BOTTIGLIE, "Contrassegni": c.CARICO_CONTRASSEGNI,
+                "Lavorazioni": c.LAVORAZIONE, "Produzione": c.PRODUZIONE, "Scarichi": c.SCARICO}
+MESI_MAIUSCOLI = [m.upper() for m in MESI]
+
+
+def valore_movimento(m: dict) -> tuple[str, str]:
+    """Il numero a destra della riga (come l'importo di un ordine) e la sua classe."""
+    t = m["tipo"]
+    if t == c.ACQUISTO_ALCOL:
+        return f"+{c.numero(m['litri'])} L", "piu"
+    if t in (c.CARICO_BOTTIGLIE, c.CARICO_CONTRASSEGNI):
+        return f"+{c.numero(m['quantita'], 0)}", "piu"
+    if t == c.LAVORAZIONE:
+        if m.get("alcolato_litri") is None:
+            return "Da completare", "att"
+        return f"{c.numero(m['alcolato_litri'])} L", ""
+    if t == c.PRODUZIONE:
+        return f"+{c.numero(sum(float(x or 0) for x in m['litri'].values()))} L", "piu"
+    if t == c.SCARICO:
+        return f"−{c.numero(sum(float(n or 0) for n in m['bottiglie'].values()), 0)}", "meno"
+    return "", ""
+
+
+def movimenti_html(movimenti: list[dict]) -> str:
+    """Movimenti raggruppati per mese (dal più recente): riga con icona, tipo, descrizione e valore a destra."""
+    pezzi, mese = [], None
+    for m in movimenti:
+        if m["data"][:7] != mese:
+            if mese is not None:
+                pezzi.append("</div>")
+            mese = m["data"][:7]
+            pezzi.append(f'<div class="cs-mese">{MESI_MAIUSCOLI[int(mese[5:7]) - 1]} {mese[:4]}</div>'
+                         '<div class="cs-lista">')
+        valore, classe = valore_movimento(m)
+        note = f" · {html.escape(m['note'])}" if m.get("note") else ""
+        pezzi.append(
+            f'<div class="cs-riga"><div class="cs-ico">{stile.icona(ICONE_TIPI.get(m["tipo"], "inventory_2"))}</div>'
+            f'<div class="cs-riga-testo"><div class="cs-riga-tit">{html.escape(c.NOMI_TIPI[m["tipo"]])}</div>'
+            f'<div class="cs-riga-sotto">{html.escape(c.descrivi(m))}</div>'
+            f'<div class="cs-riga-meta">{c.data_it(m["data"])}{note} · rif. {html.escape(m["id"][:4])}</div></div>'
+            f'<div class="cs-riga-val {classe}">{html.escape(valore)}</div></div>')
+    if mese is not None:
+        pezzi.append("</div>")
+    return "".join(pezzi)
+
+
 def vista_movimenti(dati: dict) -> None:
     movimenti = list(reversed(c.ordina(dati["movimenti"])))
     if not movimenti:
         st.info("Nessun movimento registrato.")
         return
-    tipi = st.multiselect("Tipo", list(c.NOMI_TIPI), format_func=c.NOMI_TIPI.get, key="contr_filtro",
-                          placeholder="Tutti i tipi")
+    scelta = st.pills("Tipo di movimento", ["Tutti", *PILLOLE_TIPI], default="Tutti", key="contr_tipo",
+                      label_visibility="collapsed") or "Tutti"
+    tipi = [] if scelta == "Tutti" else [PILLOLE_TIPI[scelta]]
     scelti = [m for m in movimenti if not tipi or m["tipo"] in tipi]
     elenco = pd.DataFrame([{"Data": c.data_it(m["data"]), "Tipo": c.NOMI_TIPI[m["tipo"]],
                             "Descrizione": c.descrivi(m), "Note": m.get("note", ""), "Rif.": m["id"][:4]}
@@ -342,20 +404,15 @@ def vista_movimenti(dati: dict) -> None:
         return
     completa_prima = st.session_state.get("contr_completa", False)   # arrivo da "Completa il dato"
     if completa_prima:
-        modifica_movimento(dati, scelti)
-        st.divider()
-    st.html('<div class="elenco-giorni">' + "".join(
-        f'<div class="riga-elenco"><div class="quando">{html.escape(r["Data"])}</div><div><b>{html.escape(r["Tipo"])}'
-        f'</b> · {html.escape(r["Descrizione"])}'
-        + (f'<div class="dettaglio">{html.escape(r["Note"])}</div>' if r["Note"] else "")
-        + f'<div class="dettaglio">rif. {html.escape(r["Rif."])}</div></div></div>'
-        for r in elenco.to_dict("records")) + "</div>")
+        with st.container(key="card-completa"):
+            modifica_movimento(dati, scelti)
+    st.html(movimenti_html(scelti))
+    if not completa_prima:
+        with st.expander("Correggi o elimina un movimento", icon=":material/edit:"):
+            modifica_movimento(dati, scelti)
     esporta.barra("Movimenti contrassegni", [("Movimenti", elenco)], chiave="movimenti",
                   sottotitolo="Tipi: " + (", ".join(c.NOMI_TIPI[t] for t in tipi) if tipi else "tutti"),
                   tabelle_whatsapp=[("Movimenti", elenco[["Data", "Tipo", "Descrizione"]])])
-    if not completa_prima:
-        st.divider()
-        modifica_movimento(dati, scelti)
 
 
 def modifica_movimento(dati: dict, scelti: list[dict]) -> None:
@@ -529,49 +586,67 @@ def apri_registra() -> None:
     st.session_state["contr_registra"] = True
 
 
-def rimanenze_html(dati: dict, r: c.Riepilogo) -> str:
-    """Rimanenze a oggi, in grande: l'alcol disponibile in evidenza, poi bottiglie, contrassegni e prodotto."""
-    def tessera(etichetta: str, valore: float, unita: str = "") -> str:
-        stato = " neg" if valore < 0 else " zero" if valore == 0 else ""
-        misura = f" <small>{unita}</small>" if unita else ""
-        return (f'<div class="rim-tessera{stato}"><div class="rim-et">{html.escape(etichetta)}</div>'
-                f'<div class="rim-num">{c.numero(valore)}{misura}</div></div>')
+def tessera_html(etichetta: str, valore: float, unita: str, decimali: int = 0) -> str:
+    """Riquadro della griglia (come le schede prodotto): etichetta, numero grande, sotto l'unità o lo stato."""
+    if valore < 0:
+        stato, sotto = " neg", '<div class="cs-stato s-neg">Sotto zero</div>'
+    elif valore == 0:
+        stato, sotto = " zero", '<div class="cs-stato s-zero">Esaurito</div>'
+    else:
+        stato, sotto = "", f'<div class="cs-unita">{html.escape(unita)}</div>'
+    return (f'<div class="cs-tessera{stato}"><div class="cs-et">{html.escape(etichetta)}</div>'
+            f'<div class="cs-num">{c.numero(valore, decimali)}</div>{sotto}</div>')
 
+
+def alcol_html(dati: dict, r: c.Riepilogo) -> str:
+    """Scheda grande dell'alcol disponibile con lo stato dei registri (come la tessera socio)."""
+    errori = any(k.livello == "errore" for k in r.controlli)
+    avvisi = any(k.livello == "avviso" for k in r.controlli)
+    chip = ('<span class="cs-chip c-neg">Non quadra</span>' if errori else
+            '<span class="cs-chip c-att">Da verificare</span>' if avvisi else
+            f'<span class="cs-chip c-ok">{stile.icona("check_circle")}In regola</span>')
     alcol = r.alcol["finale"]
     acquisti = [m["data"] for m in dati["movimenti"] if m["tipo"] == c.ACQUISTO_ALCOL]
-    ultimo = f'<div class="rim-sotto">Ultimo acquisto: {c.data_it(max(acquisti))}</div>' if acquisti else ""
-    gruppi = [("Bottiglie", [tessera(c.etichetta_formato(f), r.bottiglie[f]["finale"]) for f in r.formati]),
-              ("Contrassegni", [tessera(c.etichetta_contrassegno(k), r.contrassegni[k]["finale"])
+    ultimo = f'<div class="cs-hero-sotto">Ultimo acquisto: {c.data_it(max(acquisti))}</div>' if acquisti else ""
+    return (f'<div class="cs-hero{" neg" if alcol < 0 else ""}"><div class="cs-hero-testa">'
+            f'<div class="cs-hero-et">Alcol disponibile</div>{chip}</div>'
+            f'<div class="cs-hero-num">{c.numero(alcol)} <small>litri</small></div>{ultimo}</div>')
+
+
+def griglie_html(r: c.Riepilogo) -> str:
+    """Bottiglie, contrassegni e prodotto finito in griglia a due colonne (come le schede prodotto)."""
+    gruppi = [("Bottiglie", [tessera_html(c.etichetta_formato(f), r.bottiglie[f]["finale"], "bottiglie")
+                             for f in r.formati]),
+              ("Contrassegni", [tessera_html(c.etichetta_contrassegno(k), r.contrassegni[k]["finale"], "pezzi")
                                 for k in r.contrassegni_chiavi]),
-              ("Prodotto finito", [tessera(c.etichetta_gradazione(g), r.prodotto[g]["finale"], "L")
+              ("Prodotto finito", [tessera_html(c.etichetta_gradazione(g), r.prodotto[g]["finale"], "litri", 2)
                                    for g in r.gradazioni])]
-    return ('<div class="rim"><div class="rim-titolo">Rimanenze a oggi</div>'
-            f'<div class="rim-alcol{" neg" if alcol < 0 else ""}"><div class="rim-et">Alcol disponibile</div>'
-            f'<div class="rim-num">{c.numero(alcol)} <small>litri</small></div>{ultimo}</div>'
-            + "".join(f'<div class="rim-gruppo">{nome}</div><div class="rim-griglia">{"".join(tessere)}</div>'
-                      for nome, tessere in gruppi if tessere)
-            + "</div>")
+    return "".join(f'<div class="cs-sezione">{nome}</div><div class="cs-griglia">{"".join(tessere)}</div>'
+                   for nome, tessere in gruppi if tessere)
 
 
 def vista_situazione(dati: dict) -> None:
     """Prima schermata: rimanenze a oggi ben visibili, cosa c'è da verificare, il pulsante per registrare."""
     r = c.riepiloga(dati)
-    st.html(rimanenze_html(dati, r))
+    st.html('<div class="cs-titolo">Rimanenze a oggi</div>')
+    st.html(alcol_html(dati, r))
+    st.button("Registra un movimento", key="registra-movimento", icon=":material/add:", type="primary",
+              on_click=apri_registra, width="stretch")
     errori = [k for k in r.controlli if k.livello == "errore"]
     avvisi = [k for k in r.controlli if k.livello == "avviso"]
     if errori:
-        st.error("**I registri non quadrano.**\n\n" + "\n".join(f"- {k.messaggio}" for k in errori))
-        st.button("Controlla i movimenti", key="contr-vai-movimenti", icon=":material/list:",
-                  on_click=vai_a, args=("Movimenti",), width="stretch")
+        with st.container(key="card-errori-contrassegni"):
+            st.html('<div class="cs-card-tit t-neg">I registri non quadrano</div><ul class="cs-elenco">'
+                    + "".join(f"<li>{html.escape(k.messaggio)}</li>" for k in errori) + "</ul>")
+            st.button("Controlla i movimenti", key="contr-vai-movimenti", icon=":material/list:",
+                      on_click=vai_a, args=("Movimenti",), width="stretch")
     if avvisi:
-        with st.container(key="avviso-contrassegni"):
-            st.markdown("**Da verificare**\n\n" + "\n".join(f"- {k.messaggio}" for k in avvisi))
+        with st.container(key="card-avvisi-contrassegni"):
+            st.html('<div class="cs-card-tit t-att">Da verificare</div><ul class="cs-elenco">'
+                    + "".join(f"<li>{html.escape(k.messaggio)}</li>" for k in avvisi) + "</ul>")
             st.button("Completa il dato", key="contr-completa", icon=":material/edit:", on_click=completa_dato,
                       width="stretch")
-    if not errori and not avvisi:
-        st.caption(":material/check: Tutto in regola: i registri quadrano.")
-    st.button("Registra un movimento", key="registra-movimento", icon=":material/add:", type="primary",
-              on_click=apri_registra, width="stretch")
+    st.html(griglie_html(r))
 
 
 def mostra(id_drive: str | None = None, credenziali: str | None = None) -> None:
@@ -606,8 +681,11 @@ def mostra(id_drive: str | None = None, credenziali: str | None = None) -> None:
         da, a = scegli_periodo(dati)
         r = c.riepiloga(dati, da, a)
         mostra_controlli(r)
-        vista_registri(dati, r)
-        with st.expander("Andamento della % di alcol dell'alcolato", icon=":material/show_chart:"):
-            vista_percentuale(dati)
-        with st.expander("Rimanenze iniziali, formati e gradazioni", icon=":material/tune:"):
-            vista_impostazioni(copy.deepcopy(dati))
+        with st.container(key="schede-registri"):
+            st.html('<div class="cs-sezione">Registri</div>')
+            vista_registri(dati, r)
+            st.html('<div class="cs-sezione">Strumenti</div>')
+            with st.expander("**Andamento % alcol** dell'alcolato", icon=":material/show_chart:"):
+                vista_percentuale(dati)
+            with st.expander("**Impostazioni** · rimanenze iniziali, formati, gradazioni", icon=":material/tune:"):
+                vista_impostazioni(copy.deepcopy(dati))

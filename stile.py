@@ -223,24 +223,82 @@ h1 {{ font-size: 2.3rem !important; }}
 }}
 
 /* Contrassegni: rimanenze a oggi in grande */
-.rim {{ display: flex; flex-direction: column; gap: 0.6rem; margin-bottom: 0.4rem; }}
-.rim-titolo {{ font-family: var(--font-titoli); font-size: 1.7rem; font-weight: 700; color: var(--marrone); }}
-.rim-alcol {{ background: var(--contrassegni); border-radius: 1.2rem; padding: 1.1rem 1.3rem; }}
-.rim-alcol .rim-et, .rim-alcol .rim-sotto {{ color: var(--bianco); font-size: 1.05rem; }}
-.rim-alcol .rim-num {{ font-family: var(--font-titoli); font-size: 3.1rem; font-weight: 700; line-height: 1.1;
+/* Contrassegni (struttura ispirata alle app di Ed: scheda grande, griglia a due colonne, righe con icona) */
+.cs-titolo {{ font-family: var(--font-titoli); font-size: 1.6rem; font-weight: 700; color: var(--marrone);
+  margin-top: 0.2rem; }}
+.cs-hero {{ background: var(--contrassegni); border-radius: 1.3rem; padding: 1.3rem 1.5rem 1.4rem 1.5rem;
   color: var(--bianco); }}
-.rim-alcol.neg {{ background: var(--rosso); }}
-.rim-gruppo {{ font-weight: 700; color: var(--terra); font-size: 1.05rem; margin-top: 0.35rem; }}
-.rim-griglia {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(6.3rem, 1fr)); gap: 0.5rem; }}
-.rim-tessera {{ background: var(--bianco); border: 1px solid var(--pietra); border-radius: 0.9rem;
-  padding: 0.6rem 0.75rem; }}
-.rim-tessera .rim-et {{ font-size: 0.95rem; color: var(--terra); }}
-.rim-tessera .rim-num {{ font-family: var(--font-titoli); font-size: 2rem; font-weight: 700; color: var(--marrone);
-  line-height: 1.15; }}
-.rim-num small {{ font-family: var(--font-testo); font-size: 0.5em; font-weight: 600; }}
-.rim-tessera.zero .rim-num {{ color: var(--terra); }}
-.rim-tessera.neg {{ background: var(--rosso-chiaro); border-color: var(--rosso); }}
-.rim-tessera.neg .rim-num, .rim-tessera.neg .rim-et {{ color: var(--rosso-scuro); }}
+.cs-hero.neg {{ background: var(--rosso); }}
+.cs-hero-testa {{ display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; }}
+.cs-hero-et {{ font-size: 0.92rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase;
+  white-space: nowrap; }}
+.cs-hero-num {{ font-family: var(--font-titoli); font-size: 3.2rem; font-weight: 700; line-height: 1.1;
+  margin-top: 0.5rem; }}
+.cs-hero-num small {{ font-family: var(--font-testo); font-size: 0.4em; font-weight: 600; }}
+.cs-hero-sotto {{ font-size: 1rem; opacity: 0.92; margin-top: 0.3rem; }}
+.cs-chip {{ display: inline-flex; align-items: center; gap: 0.3rem; border-radius: 999px; padding: 0.3rem 0.8rem;
+  font-weight: 600; font-size: 0.95rem; white-space: nowrap; }}
+.cs-chip .ico {{ font-size: 1.1rem; }}
+.cs-chip.c-ok {{ background: var(--verde-chiaro); color: var(--verde-scuro); }}
+.cs-chip.c-att {{ background: var(--ambra-chiaro); color: var(--ambra-scuro); }}
+.cs-chip.c-neg {{ background: var(--bianco); color: var(--rosso-scuro); }}
+.cs-sezione {{ font-family: var(--font-titoli); font-size: 1.35rem; font-weight: 700; color: var(--marrone);
+  margin: 0.9rem 0 0.5rem 0; }}
+.cs-griglia {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }}
+@media (min-width: 900px) {{ .cs-griglia {{ grid-template-columns: repeat(4, minmax(0, 1fr)); }} }}
+.cs-tessera {{ background: var(--bianco); border-radius: 1.1rem; padding: 1rem 1.1rem;
+  box-shadow: 0 1px 3px rgba(58, 37, 22, 0.08); }}
+.cs-et {{ font-size: 0.98rem; color: var(--terra); }}
+.cs-num {{ font-family: var(--font-titoli); font-size: 2.1rem; font-weight: 700; color: var(--contrassegni);
+  line-height: 1.15; margin-top: 0.15rem; }}
+.cs-unita {{ font-size: 0.95rem; color: var(--terra); }}
+.cs-stato {{ font-size: 0.95rem; font-weight: 600; }}
+.cs-stato.s-zero {{ color: var(--ambra-scuro); }}
+.cs-stato.s-neg {{ color: var(--rosso); }}
+.cs-tessera.zero .cs-num {{ color: var(--terra); }}
+.cs-tessera.neg {{ background: var(--rosso-chiaro); }}
+.cs-tessera.neg .cs-num {{ color: var(--rosso-scuro); }}
+.cs-card-tit {{ font-weight: 700; font-size: 1.15rem; }}
+.cs-card-tit.t-att {{ color: var(--ambra-scuro); }}
+.cs-card-tit.t-neg {{ color: var(--rosso); }}
+.cs-elenco {{ margin: 0.3rem 0 0.2rem 1.1rem; padding: 0; font-size: 1.02rem; color: var(--marrone); }}
+.cs-ok {{ display: flex; align-items: center; gap: 0.4rem; color: var(--verde-scuro); font-weight: 600; }}
+.cs-ok .ico {{ color: var(--verde); }}
+/* Movimenti: mesi in maiuscoletto, righe con icona a sinistra e valore a destra (come gli ordini) */
+.cs-mese {{ font-size: 0.92rem; font-weight: 700; letter-spacing: 0.08em; color: var(--terra); margin: 1rem 0 0.45rem 0.2rem; }}
+.cs-lista {{ background: var(--bianco); border-radius: 1.1rem; overflow: hidden;
+  box-shadow: 0 1px 3px rgba(58, 37, 22, 0.08); }}
+.cs-riga {{ display: flex; align-items: center; gap: 0.85rem; padding: 0.9rem 1.1rem;
+  border-bottom: 1px solid var(--pietra); }}
+.cs-riga:last-child {{ border-bottom: 0; }}
+.cs-ico {{ flex-shrink: 0; width: 2.9rem; height: 2.9rem; border-radius: 0.8rem; background: var(--crema);
+  display: flex; align-items: center; justify-content: center; }}
+.cs-ico .ico {{ font-size: 1.5rem; color: var(--contrassegni); }}
+.cs-riga-testo {{ flex: 1 1 auto; min-width: 0; }}
+.cs-riga-tit {{ font-weight: 700; font-size: 1.05rem; color: var(--marrone); }}
+.cs-riga-sotto {{ font-size: 0.98rem; color: var(--marrone); overflow: hidden; display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical; }}
+.cs-riga-meta {{ font-size: 0.9rem; color: var(--terra); }}
+.cs-riga-val {{ flex-shrink: 0; font-family: var(--font-titoli); font-weight: 700; font-size: 1.25rem;
+  color: var(--marrone); text-align: right; }}
+.cs-riga-val.att {{ font-family: var(--font-testo); font-size: 0.95rem; color: var(--ambra-scuro); }}
+/* Filtri a pillole su una riga che scorre (come Tutti / Da ritirare / Da pagare) */
+.st-key-contr_tipo [data-testid="stButtonGroup"] > div {{ flex-wrap: nowrap !important; overflow-x: auto;
+  scrollbar-width: none; padding-bottom: 0.2rem; }}
+.st-key-contr_tipo button {{ flex-shrink: 0; border-radius: 999px !important; padding: 0.35rem 1rem !important;
+  background: var(--bianco) !important; border: 1px solid var(--pietra) !important; }}
+.st-key-contr_tipo button[kind="pillsActive"], .st-key-contr_tipo button[aria-checked="true"] {{
+  background: var(--marrone) !important; border-color: var(--marrone) !important; color: var(--bianco) !important; }}
+.st-key-contr_tipo button[kind="pillsActive"] *, .st-key-contr_tipo button[aria-checked="true"] * {{ color: inherit !important; }}
+/* Registri: ogni registro è una scheda bianca con icona in un quadratino e freccia */
+.st-key-schede-registri [data-testid="stExpander"] details {{ background: var(--bianco); border: 0 !important;
+  border-radius: 1.1rem; box-shadow: 0 1px 3px rgba(58, 37, 22, 0.08); }}
+.st-key-schede-registri [data-testid="stExpander"] summary {{ padding: 0.9rem 1.1rem; font-size: 1.05rem; }}
+.st-key-schede-registri summary span:has(> [data-testid="stExpanderIcon"]) {{ width: auto; height: auto; }}
+.st-key-schede-registri summary [data-testid="stExpanderIcon"] {{ background: var(--crema); color: var(--contrassegni);
+  border-radius: 0.7rem; padding: 0.45rem; font-size: 1.45rem; width: auto; height: auto; line-height: 1;
+  margin-right: 0.4rem; }}
+.st-key-schede-registri .cs-sezione {{ margin-bottom: 0; }}
 .st-key-registra-movimento button {{ background: var(--contrassegni) !important;
   border-color: var(--contrassegni) !important; color: var(--bianco) !important; }}
 .st-key-registra-movimento button * {{ color: inherit !important; }}
