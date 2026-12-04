@@ -195,12 +195,18 @@ def _prefisso_capacita(versione: str) -> str:
 
 class ClientAlpineBits:
     def __init__(self, url: str, utente: str, password: str, versione: str = "2022-10",
-                 client_id: str = "alpesdoc-sync", sessione: requests.Session | None = None):
+                 client_id: str = "alpesdoc-sync", sessione: requests.Session | None = None,
+                 capacita: set[str] | None = None):
+        """`capacita`: quelle negoziate con un handshake precedente (salvate dalla sincronizzazione). YesAlps
+        (4/12/2026): l'handshake non va ripetuto a ogni chiamata, solo periodicamente, dopo un cambio di
+        configurazione o quando il server lo chiede (Warning Status="ALPINEBITS_SEND_HANDSHAKE")."""
         if not (url and utente and password):
             raise ErroreAlpineBits("YesAlps: mancano url, utente o password AlpineBits.")
         self.url, self.auth, self.versione, self.client_id = url, (utente, password), versione, client_id
         self.sessione = sessione or requests.Session()
-        self._capacita: set[str] | None = None
+        self._capacita: set[str] | None = set(capacita) if capacita is not None else None
+        self.handshake_fatto = False      # in questo giro: le capacità vanno salvate
+        self.chiede_handshake = False     # il server ha chiesto di rifarlo
 
     def _invia(self, azione: str, xml: str) -> ET.Element:
         risposta = self.sessione.post(
@@ -222,7 +228,10 @@ class ClientAlpineBits:
         if errori:
             raise ErroreAlpineBits(f"{azione}: il server ha risposto con errore: {'; '.join(errori)}")
         for avviso in radice.iter(f"{{{NS}}}Warning"):
-            if avviso.get("Status") != "ALPINEBITS_HANDSHAKE":
+            if avviso.get("Status") == "ALPINEBITS_SEND_HANDSHAKE":
+                log.info("YesAlps (%s): il server chiede un nuovo handshake.", azione)
+                self.chiede_handshake, self._capacita = True, None
+            elif avviso.get("Status") != "ALPINEBITS_HANDSHAKE":
                 log.warning("YesAlps (%s): %s", azione, (avviso.text or avviso.get("Status") or "").strip())
         return radice
 
@@ -251,6 +260,7 @@ class ClientAlpineBits:
                         capacita.add(azione["action"])
                         capacita.update(azione.get("supports", []))
         self._capacita = capacita
+        self.handshake_fatto, self.chiede_handshake = True, False
         return capacita
 
     def invia_disponibilita(self, hotel_code: str, periodi: list[Periodo]) -> str:
@@ -281,7 +291,8 @@ class ClientAlpineBits:
 
         Senza `da`: quelle non ancora consegnate (YesAlps le considera consegnate anche senza conferma di
         ricezione, verificato il 3/12/2026). Con `da`: tutte quelle dal momento indicato (YesAlps considera al
-        massimo l'ultimo mese), anche già consegnate: è il modo sicuro, i doppioni li scarta chi chiama.
+        massimo l'ultimo mese), anche già consegnate. La sincronizzazione passa il momento dell'ultima lettura
+        riuscita (come suggerito da YesAlps il 4/12/2026): così un giro interrotto non perde richieste.
         """
         capacita = self.handshake()
         if capacita and "action_OTA_Read" not in capacita:

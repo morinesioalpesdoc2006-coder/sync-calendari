@@ -2,6 +2,7 @@
 import datetime as dt
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -725,6 +726,87 @@ class TestYesAlpsPrenotazioni(unittest.TestCase):
         server.post = post
         ClientAlpineBits("https://x", "u", "p", sessione=server).leggi_richieste("H1", da=dt.datetime(2026, 11, 28))
         self.assertIn('<SelectionCriteria Start="2026-11-28T00:00:00"/>', server.richieste[-1][1])
+
+
+class TestYesAlpsNoteDel4Dicembre(unittest.TestCase):
+    """Indicazioni di YesAlps del 4/12/2026: handshake solo periodico, lettura dall'ultima volta."""
+
+    def test_capacita_salvate_niente_handshake(self):
+        from yesalps_alpinebits import ClientAlpineBits, Periodo
+        server = ServerAlpineBitsFinto()
+        capacita = {"action_OTA_HotelInvCountNotif", "OTA_HotelInvCountNotif_accept_categories",
+                    "OTA_HotelInvCountNotif_accept_complete_set"}
+        client = ClientAlpineBits("https://x", "u", "p", sessione=server, capacita=capacita)
+        client.invia_disponibilita("H1", [Periodo("DOPPIA", None, OGGI, OGGI, 1)])
+        self.assertEqual([r[0] for r in server.richieste], ["OTA_HotelInvCountNotif:FreeRooms"])
+        self.assertEqual(server.richieste[0][2]["X-AlpineBits-ClientProtocolVersion"], "2022-10")
+        self.assertFalse(client.handshake_fatto)
+
+    def test_il_server_chiede_un_nuovo_handshake(self):
+        from yesalps_alpinebits import ClientAlpineBits, Periodo
+        server = ServerAlpineBitsFinto()
+        post_originale = server.post
+
+        def post(url, auth, headers, files, timeout):
+            risposta = post_originale(url, auth, headers, files, timeout)
+            if files["action"][1].endswith("FreeRooms"):
+                risposta.text = risposta.text.replace(
+                    "<Success/>", '<Success/><Warnings><Warning Type="11" Status="ALPINEBITS_SEND_HANDSHAKE"/>'
+                                  "</Warnings>")
+            return risposta
+        server.post = post
+        client = ClientAlpineBits("https://x", "u", "p", sessione=server, capacita=set())
+        client.invia_disponibilita("H1", [Periodo("DOPPIA", None, OGGI, OGGI, 1)])
+        self.assertTrue(client.chiede_handshake)
+        stato = {"_yesalps_handshake": {"versione": "2022-10", "data": "2026-12-04T10:00:00+00:00", "capacita": []}}
+        s.ricorda_handshake(client, stato)
+        self.assertNotIn("_yesalps_handshake", stato)                 # al giro dopo si rinegozia
+        client.invia_disponibilita("H1", [Periodo("DOPPIA", None, OGGI, OGGI, 1)])
+        self.assertEqual(server.richieste[1][0], "OTA_Ping:Handshaking")  # anzi, già alla chiamata dopo
+
+    def test_handshake_salvato_scade_e_dipende_dalla_versione(self):
+        ora = dt.datetime(2026, 12, 4, 10, tzinfo=dt.timezone.utc)
+
+        class C:
+            versione, handshake_fatto, chiede_handshake, _capacita = "2022-10", True, False, {"b", "a"}
+        stato = {}
+        s.ricorda_handshake(C(), stato, adesso=ora)
+        self.assertEqual(stato["_yesalps_handshake"]["capacita"], ["a", "b"])
+        self.assertEqual(s.handshake_salvato(stato, "2022-10", ora + dt.timedelta(days=6)), {"a", "b"})
+        self.assertIsNone(s.handshake_salvato(stato, "2022-10", ora + dt.timedelta(days=7)))
+        self.assertIsNone(s.handshake_salvato(stato, "2024-10", ora))
+        s.ricorda_handshake(C(), stato, problemi=True)
+        self.assertNotIn("_yesalps_handshake", stato)
+
+    def test_lettura_dall_ultima_volta(self):
+        from yesalps_alpinebits import RichiestaOspite
+
+        class ClientFinto:
+            def __init__(self):
+                self.letture = []
+
+            def leggi_richieste(self, hotel_code, da=None):
+                self.letture.append(da)
+                return []
+
+            def conferma_ricezione(self, richieste):
+                pass
+
+        config = {"yesalps": {"hotel_code": "H1"}, "alloggi": []}
+        stato = {"_yesalps_richieste": {"da": "2026-11-28T00:00:00"}}
+        client, g = ClientFinto(), GoogleFinto([])
+        ora = dt.datetime(2026, 12, 4, 10, 0, tzinfo=dt.timezone.utc)
+        s.importa_richieste_yesalps(config, g, client, False, stato, ora)
+        self.assertEqual(client.letture[-1], dt.datetime(2026, 11, 28))     # la prima volta: dall'attivazione
+        s.importa_richieste_yesalps(config, g, client, False, stato, ora + dt.timedelta(minutes=15))
+        self.assertEqual(client.letture[-1], dt.datetime(2026, 12, 4, 9, 0))  # dall'ultima lettura, meno 1 ora
+
+        # una richiesta non registrata: la data non avanza, al giro dopo si rilegge
+        import prenotazioni
+        with mock.patch.object(prenotazioni, "importa_da_yesalps", return_value=([], ["errore"], [])):
+            s.importa_richieste_yesalps(config, g, client, False, stato, ora + dt.timedelta(minutes=30))
+        s.importa_richieste_yesalps(config, g, client, False, stato, ora + dt.timedelta(minutes=45))
+        self.assertEqual(client.letture[-1], dt.datetime(2026, 12, 4, 9, 15))
 
 if __name__ == "__main__":
     unittest.main()

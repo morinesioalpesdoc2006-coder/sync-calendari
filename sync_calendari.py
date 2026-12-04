@@ -511,11 +511,40 @@ def config_yesalps(config: dict) -> dict:
     return yes
 
 
-def client_yesalps(yes: dict):
+GIORNI_HANDSHAKE = 7      # YesAlps: l'handshake si rinnova periodicamente, non a ogni chiamata
+
+
+def handshake_salvato(stato: dict | None, versione: str, adesso: dt.datetime | None = None) -> set[str] | None:
+    """Capacità negoziate con YesAlps in un giro precedente, se ancora buone (stessa versione, meno di
+    GIORNI_HANDSHAKE giorni). None = serve un nuovo handshake."""
+    salvato = (stato or {}).get("_yesalps_handshake") or {}
+    if salvato.get("versione") != versione or not salvato.get("data"):
+        return None
+    adesso = adesso or dt.datetime.now(dt.timezone.utc)
+    if adesso - dt.datetime.fromisoformat(salvato["data"]) >= dt.timedelta(days=GIORNI_HANDSHAKE):
+        return None
+    return set(salvato.get("capacita", []))
+
+
+def ricorda_handshake(client, stato: dict, problemi: bool = False, adesso: dt.datetime | None = None) -> None:
+    """Salva le capacità dopo un handshake; le dimentica se il server ha chiesto di rifarlo o se YesAlps ha
+    dato problemi (al giro dopo si rinegozia, come raccomandato dopo cambi di configurazione)."""
+    if client is None:
+        return
+    if problemi or client.chiede_handshake:
+        stato.pop("_yesalps_handshake", None)
+    elif client.handshake_fatto and client._capacita is not None:
+        adesso = adesso or dt.datetime.now(dt.timezone.utc)
+        stato["_yesalps_handshake"] = {"versione": client.versione, "data": adesso.isoformat(timespec="seconds"),
+                                       "capacita": sorted(client._capacita)}
+
+
+def client_yesalps(yes: dict, stato: dict | None = None):
     from yesalps_alpinebits import ClientAlpineBits
+    versione = yes.get("versione", "2022-10")
     return ClientAlpineBits(yes.get("url", ""), yes["utente"], yes["password"],
-                            versione=yes.get("versione", "2022-10"),
-                            client_id=yes.get("client_id", "alpesdoc-sync"))
+                            versione=versione, client_id=yes.get("client_id", "alpesdoc-sync"),
+                            capacita=handshake_salvato(stato, versione))
 
 
 def aggiorna_yesalps(
@@ -571,16 +600,20 @@ def aggiorna_yesalps(
 
 
 GIORNI_RILETTURA_YESALPS = 30      # YesAlps considera al massimo l'ultimo mese
+MARGINE_LETTURA_YESALPS = dt.timedelta(hours=1)   # sovrapposizione tra una lettura e l'altra (orologi, fusi)
 
 
 def importa_richieste_yesalps(config: dict, google, client, dry_run: bool, stato: dict | None = None,
                               adesso: dt.datetime | None = None) -> tuple[list[str], list[str]]:
-    """Legge da YesAlps le richieste dell'ultimo mese e registra solo quelle non ancora gestite.
+    """Legge da YesAlps le richieste arrivate dall'ultima lettura riuscita e registra quelle non ancora gestite.
 
-    Si rilegge sempre una finestra (e non solo "le non consegnate") perché YesAlps segna le richieste come
-    consegnate già alla lettura: se un giro si interrompe dopo la lettura, al giro dopo vengono riprese.
-    In `stato["_yesalps_richieste"]`: `da` = attivazione (le richieste precedenti non vengono importate)
-    e `gestite` = uid|stato già registrati (così un cambio di stato, es. annullata, viene visto).
+    YesAlps segna le richieste come consegnate già alla lettura: per questo non si legge "solo le non
+    consegnate" ma dal momento dell'ultima lettura andata a buon fine (meno un margine), come suggerito da
+    YesAlps il 4/12/2026. Se un giro si interrompe o qualcosa non si registra, la data non avanza e al giro
+    dopo le richieste vengono riprese. Mai più indietro di GIORNI_RILETTURA_YESALPS giorni.
+    In `stato["_yesalps_richieste"]`: `da` = attivazione (le richieste precedenti non vengono importate),
+    `ultima_lettura` = inizio dell'ultima lettura riuscita e `gestite` = uid|stato già registrati (così un
+    cambio di stato, es. annullata, viene visto).
     """
     from prenotazioni import importa_da_yesalps
 
@@ -590,6 +623,8 @@ def importa_richieste_yesalps(config: dict, google, client, dry_run: bool, stato
     attivazione = dt.datetime.fromisoformat(memoria.setdefault("da", adesso.strftime("%Y-%m-%dT%H:%M:%S")))
     da = max(attivazione.replace(tzinfo=None),
              (adesso - dt.timedelta(days=GIORNI_RILETTURA_YESALPS)).replace(tzinfo=None))
+    if memoria.get("ultima_lettura"):
+        da = max(da, dt.datetime.fromisoformat(memoria["ultima_lettura"]) - MARGINE_LETTURA_YESALPS)
     gestite: dict[str, str] = memoria.setdefault("gestite", {})
 
     tz = ZoneInfo(config.get("generale", {}).get("fuso_orario", "Europe/Rome"))
@@ -604,6 +639,8 @@ def importa_richieste_yesalps(config: dict, google, client, dry_run: bool, stato
         gestite.update({chiave(r): oggi for r in registrate})
         limite = (adesso - dt.timedelta(days=2 * GIORNI_RILETTURA_YESALPS)).date().isoformat()
         memoria["gestite"] = {k: v for k, v in gestite.items() if v >= limite}
+    if not dry_run and not errori:
+        memoria["ultima_lettura"] = adesso.replace(tzinfo=None).strftime("%Y-%m-%dT%H:%M:%S")
     return messaggi, errori
 
 
@@ -656,7 +693,7 @@ def main(argv: list[str] | None = None) -> int:
     # Indipendente da `attivo` (invio delle disponibilità): leggere non cambia niente su YesAlps.
     if config.get("yesalps", {}).get("importa_prenotazioni", False):
         try:
-            client = client_yesalps(config_yesalps(config))
+            client = client_yesalps(config_yesalps(config), stato)
             m, e = importa_richieste_yesalps(config, google, client, args.dry_run, stato)
             messaggi += m
             errori += e
@@ -679,6 +716,11 @@ def main(argv: list[str] | None = None) -> int:
         notti_per_alloggio[alloggio["nome"]] = esito.notti
 
     if yesalps_auto:
+        if client is None:
+            try:
+                client = client_yesalps(config_yesalps(config), stato)
+            except Exception:  # noqa: BLE001  (l'errore lo segnala aggiorna_yesalps)
+                client = None
         if len(notti_per_alloggio) < len(config["alloggi"]):
             # Un invio completo con un alloggio mancante lo farebbe risultare libero: meglio non inviare.
             errori.append("⚠️ YesAlps: invio saltato perché almeno un calendario non è stato letto.")
@@ -701,6 +743,7 @@ def main(argv: list[str] | None = None) -> int:
         log.error(riga)
 
     if not args.dry_run:
+        ricorda_handshake(client, stato, problemi=any("YesAlps" in riga for riga in errori))
         salva_stato(percorso_stato, stato)
         if messaggi or errori:
             invia_telegram(config, "Calendari Alpes d'OC\n\n" + "\n".join(messaggi + errori))
