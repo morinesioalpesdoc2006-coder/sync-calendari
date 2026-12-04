@@ -196,6 +196,29 @@ h1 {{ font-size: 2.3rem !important; }}
   .tabella.densa thead th {{ font-size: 0.72rem; }}
 }}
 
+/* Contrassegni: rimanenze a oggi in grande */
+.rim {{ display: flex; flex-direction: column; gap: 0.6rem; margin-bottom: 0.4rem; }}
+.rim-titolo {{ font-family: var(--font-titoli); font-size: 1.7rem; font-weight: 700; color: var(--marrone); }}
+.rim-alcol {{ background: var(--contrassegni); border-radius: 1.2rem; padding: 1.1rem 1.3rem; }}
+.rim-alcol .rim-et, .rim-alcol .rim-sotto {{ color: var(--bianco); font-size: 1.05rem; }}
+.rim-alcol .rim-num {{ font-family: var(--font-titoli); font-size: 3.1rem; font-weight: 700; line-height: 1.1;
+  color: var(--bianco); }}
+.rim-alcol.neg {{ background: var(--rosso); }}
+.rim-gruppo {{ font-weight: 700; color: var(--terra); font-size: 1.05rem; margin-top: 0.35rem; }}
+.rim-griglia {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(6.3rem, 1fr)); gap: 0.5rem; }}
+.rim-tessera {{ background: var(--bianco); border: 1px solid var(--pietra); border-radius: 0.9rem;
+  padding: 0.6rem 0.75rem; }}
+.rim-tessera .rim-et {{ font-size: 0.95rem; color: var(--terra); }}
+.rim-tessera .rim-num {{ font-family: var(--font-titoli); font-size: 2rem; font-weight: 700; color: var(--marrone);
+  line-height: 1.15; }}
+.rim-num small {{ font-family: var(--font-testo); font-size: 0.5em; font-weight: 600; }}
+.rim-tessera.zero .rim-num {{ color: var(--terra); }}
+.rim-tessera.neg {{ background: var(--rosso-chiaro); border-color: var(--rosso); }}
+.rim-tessera.neg .rim-num, .rim-tessera.neg .rim-et {{ color: var(--rosso-scuro); }}
+.st-key-registra-movimento button {{ background: var(--contrassegni) !important;
+  border-color: var(--contrassegni) !important; color: var(--bianco) !important; }}
+.st-key-registra-movimento button * {{ color: inherit !important; }}
+
 /* Elenchi brevi */
 .mini-elenco {{ margin-top: 0.55rem; font-size: 1rem; line-height: 1.65; }}
 .mini-elenco .vuoto {{ color: var(--terra); }}
@@ -281,8 +304,6 @@ def sopratitolo(testo: str) -> None:
     st.markdown(f'<div class="sopratitolo">{html.escape(testo)}</div>', unsafe_allow_html=True)
 
 
-def saluto(ora: int) -> str:
-    return "Buongiorno" if ora < 13 else "Buon pomeriggio" if ora < 18 else "Buonasera"
 
 
 def icona(nome: str) -> str:

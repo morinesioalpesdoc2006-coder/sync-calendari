@@ -917,7 +917,7 @@ def pagina_home() -> None:
     tz = CTX.tz or ZoneInfo("Europe/Rome")
     adesso = dt.datetime.now(tz)
     nome = ((CTX.config or {}).get("cruscotto", {}).get("nome") or NOME_PREDEFINITO).strip()
-    stile.fascia(f"{stile.saluto(adesso.hour)} {e(nome)}", sotto=stile.data_lunga(adesso.date(), anno=False).capitalize(),
+    stile.fascia(f"<em>Benvenuto, {e(nome)}!</em>", sotto=stile.data_lunga(adesso.date(), anno=False).capitalize(),
                  logo=True)
     if CTX.errore:
         st.error(CTX.errore + " Riprova tra qualche minuto.")

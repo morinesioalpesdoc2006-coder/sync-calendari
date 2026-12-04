@@ -36,6 +36,8 @@ def salva(dati: dict, messaggio: str) -> None:
                  + "\n".join(f"- {e}" for e in nuovi))
         return
     archivio().salva(dati)
+    st.session_state.pop("contr_registra", None)          # dopo una registrazione si torna alla Situazione
+    st.session_state.pop("contr_completa", None)
     st.session_state["contr_avviso"] = messaggio
     st.session_state["contr_versione"] = st.session_state.get("contr_versione", 0) + 1   # svuota i campi
     st.rerun()
@@ -338,6 +340,10 @@ def vista_movimenti(dati: dict) -> None:
     if not scelti:
         st.info("Nessun movimento di questo tipo.")
         return
+    completa_prima = st.session_state.get("contr_completa", False)   # arrivo da "Completa il dato"
+    if completa_prima:
+        modifica_movimento(dati, scelti)
+        st.divider()
     st.html('<div class="elenco-giorni">' + "".join(
         f'<div class="riga-elenco"><div class="quando">{html.escape(r["Data"])}</div><div><b>{html.escape(r["Tipo"])}'
         f'</b> · {html.escape(r["Descrizione"])}'
@@ -347,7 +353,13 @@ def vista_movimenti(dati: dict) -> None:
     esporta.barra("Movimenti contrassegni", [("Movimenti", elenco)], chiave="movimenti",
                   sottotitolo="Tipi: " + (", ".join(c.NOMI_TIPI[t] for t in tipi) if tipi else "tutti"),
                   tabelle_whatsapp=[("Movimenti", elenco[["Data", "Tipo", "Descrizione"]])])
-    st.divider()
+    if not completa_prima:
+        st.divider()
+        modifica_movimento(dati, scelti)
+
+
+def modifica_movimento(dati: dict, scelti: list[dict]) -> None:
+    """Scelta di un movimento da completare, correggere o eliminare (parte dalle lavorazioni incomplete)."""
     etichette = {m["id"]: f"{c.data_it(m['data'])} · {c.NOMI_TIPI[m['tipo']]} · {c.descrivi(m)} (#{m['id'][:4]})"
                  for m in scelti}
     da_completare = [m["id"] for m in scelti if m["tipo"] == c.LAVORAZIONE and m.get("alcolato_litri") is None]
@@ -374,11 +386,11 @@ def vista_movimenti(dati: dict) -> None:
     else:
         st.caption("Per correggere questo movimento eliminalo e registralo di nuovo.")
 
-    if st.button("Elimina movimento", key=f"del{scelta}", icon=":material/delete:"):
+    if st.button("Elimina movimento", key=f"cancella-del{scelta}", icon=":material/delete:"):
         st.session_state["contr_elimina"] = scelta
     if st.session_state.get("contr_elimina") == scelta:
         st.warning(f"Eliminare «{etichette[scelta]}»? Non si può annullare.")
-        if st.button("Sì, elimina", type="primary", key=f"delok{scelta}"):
+        if st.button("Sì, elimina", key=f"definitivo-del{scelta}"):
             dati["movimenti"] = [x for x in dati["movimenti"] if x["id"] != scelta]
             st.session_state.pop("contr_elimina", None)
             salva(dati, "Movimento eliminato.")
@@ -495,6 +507,73 @@ def da_verificare(id_drive: str | None, credenziali: str | None) -> int | None:
         return None
 
 
+VISTE = ["Situazione", "Movimenti", "Registri"]
+
+
+def vai_a(vista: str) -> None:
+    st.session_state["vista_contrassegni"] = vista
+    lascia_vista()
+
+
+def lascia_vista() -> None:
+    st.session_state.pop("contr_registra", None)
+    st.session_state.pop("contr_completa", None)
+
+
+def completa_dato() -> None:
+    vai_a("Movimenti")
+    st.session_state["contr_completa"] = True
+
+
+def apri_registra() -> None:
+    st.session_state["contr_registra"] = True
+
+
+def rimanenze_html(dati: dict, r: c.Riepilogo) -> str:
+    """Rimanenze a oggi, in grande: l'alcol disponibile in evidenza, poi bottiglie, contrassegni e prodotto."""
+    def tessera(etichetta: str, valore: float, unita: str = "") -> str:
+        stato = " neg" if valore < 0 else " zero" if valore == 0 else ""
+        misura = f" <small>{unita}</small>" if unita else ""
+        return (f'<div class="rim-tessera{stato}"><div class="rim-et">{html.escape(etichetta)}</div>'
+                f'<div class="rim-num">{c.numero(valore)}{misura}</div></div>')
+
+    alcol = r.alcol["finale"]
+    acquisti = [m["data"] for m in dati["movimenti"] if m["tipo"] == c.ACQUISTO_ALCOL]
+    ultimo = f'<div class="rim-sotto">Ultimo acquisto: {c.data_it(max(acquisti))}</div>' if acquisti else ""
+    gruppi = [("Bottiglie", [tessera(c.etichetta_formato(f), r.bottiglie[f]["finale"]) for f in r.formati]),
+              ("Contrassegni", [tessera(c.etichetta_contrassegno(k), r.contrassegni[k]["finale"])
+                                for k in r.contrassegni_chiavi]),
+              ("Prodotto finito", [tessera(c.etichetta_gradazione(g), r.prodotto[g]["finale"], "L")
+                                   for g in r.gradazioni])]
+    return ('<div class="rim"><div class="rim-titolo">Rimanenze a oggi</div>'
+            f'<div class="rim-alcol{" neg" if alcol < 0 else ""}"><div class="rim-et">Alcol disponibile</div>'
+            f'<div class="rim-num">{c.numero(alcol)} <small>litri</small></div>{ultimo}</div>'
+            + "".join(f'<div class="rim-gruppo">{nome}</div><div class="rim-griglia">{"".join(tessere)}</div>'
+                      for nome, tessere in gruppi if tessere)
+            + "</div>")
+
+
+def vista_situazione(dati: dict) -> None:
+    """Prima schermata: rimanenze a oggi ben visibili, cosa c'è da verificare, il pulsante per registrare."""
+    r = c.riepiloga(dati)
+    st.html(rimanenze_html(dati, r))
+    errori = [k for k in r.controlli if k.livello == "errore"]
+    avvisi = [k for k in r.controlli if k.livello == "avviso"]
+    if errori:
+        st.error("**I registri non quadrano.**\n\n" + "\n".join(f"- {k.messaggio}" for k in errori))
+        st.button("Controlla i movimenti", key="contr-vai-movimenti", icon=":material/list:",
+                  on_click=vai_a, args=("Movimenti",), width="stretch")
+    if avvisi:
+        with st.container(key="avviso-contrassegni"):
+            st.markdown("**Da verificare**\n\n" + "\n".join(f"- {k.messaggio}" for k in avvisi))
+            st.button("Completa il dato", key="contr-completa", icon=":material/edit:", on_click=completa_dato,
+                      width="stretch")
+    if not errori and not avvisi:
+        st.caption(":material/check: Tutto in regola: i registri quadrano.")
+    st.button("Registra un movimento", key="registra-movimento", icon=":material/add:", type="primary",
+              on_click=apri_registra, width="stretch")
+
+
 def mostra(id_drive: str | None = None, credenziali: str | None = None) -> None:
     """id_drive: file dei dati su Google Drive (se manca, file locale dati/contrassegni.json)."""
     _SORGENTE.update(id_drive=id_drive, credenziali=credenziali)
@@ -508,20 +587,27 @@ def mostra(id_drive: str | None = None, credenziali: str | None = None) -> None:
     if messaggio := st.session_state.pop("contr_avviso", None):
         st.success(messaggio)
 
-    schede = st.tabs([":material/table_chart: Registri", ":material/add: Registra", ":material/history: Movimenti",
-                      ":material/show_chart: % alcolato",
-                      ":material/tune: Rimanenze iniziali"])
-    with schede[0]:
+    if st.session_state.get("contr_registra"):
+        st.button("Torna alla situazione", key="contr-indietro", icon=":material/arrow_back:",
+                  on_click=vai_a, args=("Situazione",))
+        st.subheader("Registra un movimento")
+        vista_registra(copy.deepcopy(dati))
+        return
+
+    st.session_state.setdefault("vista_contrassegni", VISTE[0])
+    vista = st.segmented_control("Cosa vuoi vedere", VISTE, key="vista_contrassegni", label_visibility="collapsed",
+                                 width="stretch", on_change=lascia_vista) or VISTE[0]
+    # Ogni vista lavora su una copia: una modifica rifiutata non deve restare nei dati mostrati altrove.
+    if vista == "Situazione":
+        vista_situazione(dati)
+    elif vista == "Movimenti":
+        vista_movimenti(copy.deepcopy(dati))
+    else:
         da, a = scegli_periodo(dati)
         r = c.riepiloga(dati, da, a)
         mostra_controlli(r)
         vista_registri(dati, r)
-    # Ogni scheda lavora su una copia: una modifica rifiutata non deve comparire nelle altre schede.
-    with schede[1]:
-        vista_registra(copy.deepcopy(dati))
-    with schede[2]:
-        vista_movimenti(copy.deepcopy(dati))
-    with schede[3]:
-        vista_percentuale(dati)
-    with schede[4]:
-        vista_impostazioni(copy.deepcopy(dati))
+        with st.expander("Andamento della % di alcol dell'alcolato", icon=":material/show_chart:"):
+            vista_percentuale(dati)
+        with st.expander("Rimanenze iniziali, formati e gradazioni", icon=":material/tune:"):
+            vista_impostazioni(copy.deepcopy(dati))
