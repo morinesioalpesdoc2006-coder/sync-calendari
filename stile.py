@@ -237,6 +237,11 @@ h1 {{ font-size: 2.3rem !important; }}
 [class*="st-key-nuova-stato"] button:first-child:is([aria-checked="true"], [aria-pressed="true"], [data-selected="true"]) *,
 [class*="st-key-nuova-stato"] button[kind$="Active"]:first-child * {{ color: var(--bianco) !important; }}
 
+/* Elenco di tutte le prenotazioni: conteggio e titoli dei mesi */
+.conteggio {{ font-weight: 700; color: var(--terra); font-size: 1.05rem; margin: 0.2rem 0; }}
+.titolo-gruppo {{ font-family: var(--font-titoli); font-size: 1.45rem; font-weight: 700; color: var(--marrone);
+  margin: 0.8rem 0 0.1rem 0; border-bottom: 2px solid var(--pietra); padding-bottom: 0.2rem; }}
+
 /* Elenchi brevi */
 .mini-elenco {{ margin-top: 0.55rem; font-size: 1rem; line-height: 1.65; }}
 .mini-elenco .vuoto {{ color: var(--terra); }}

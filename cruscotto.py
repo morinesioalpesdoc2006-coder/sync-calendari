@@ -872,17 +872,23 @@ def pagina_nuova() -> None:
 # Pagina: Prenotazioni
 # --------------------------------------------------------------------------- #
 FILTRI = {"Attive": {STATO_CONFERMATA, STATO_IN_ATTESA}, "Da confermare": {STATO_IN_ATTESA},
-          "Confermate": {STATO_CONFERMATA}, "Rifiutate e annullate": {STATO_RIFIUTATA}}
+          "Confermate": {STATO_CONFERMATA}, "Annullate": {STATO_RIFIUTATA}}   # Annullate = anche le rifiutate
 QUANTE_SCHEDE = 30
 
 
 def vista_tutte() -> None:
-    c1, c2 = st.columns([1.4, 1])
-    cerca = c1.text_input("Cerca", icon=":material/search:", placeholder="Scrivi un nome, un telefono o un'email…", key="el_cerca")
+    cerca = st.text_input("Cerca", icon=":material/search:", placeholder="Nome, telefono o email…", key="el_cerca",
+                          label_visibility="collapsed")
+    quali = st.pills("Quali prenotazioni?", list(FILTRI), default="Attive", key="el_quali",
+                     label_visibility="collapsed") or "Attive"
     tutti = "Tutti gli alloggi"
-    alloggio = c2.selectbox("Alloggio", [tutti] + [a["nome"] for a in CTX.alloggi], key="el_alloggio")
-    quali = st.segmented_control("Quali prenotazioni?", list(FILTRI), default="Attive", key="el_quali") or "Attive"
-    passate = st.toggle("Mostra anche quelle già finite (ultimo anno)", key="el_passate")
+    alloggio = st.session_state.get("el_alloggio", tutti)
+    passate = st.session_state.get("el_passate", False)
+    attivi = [nome_breve(alloggio) if alloggio != tutti else "", "anche quelle finite" if passate else ""]
+    titolo = "Altri filtri" + (" · " + ", ".join(x for x in attivi if x) if any(attivi) else "")
+    with st.expander(titolo, icon=":material/filter_list:"):
+        alloggio = st.selectbox("Alloggio", [tutti] + [a["nome"] for a in CTX.alloggi], key="el_alloggio")
+        passate = st.toggle("Mostra anche quelle già finite (ultimo anno)", key="el_passate")
 
     testo = cerca.strip().lower()
     scelte = [v for v in CTX.voci if v.stato in FILTRI[quali]
@@ -890,25 +896,33 @@ def vista_tutte() -> None:
               and (alloggio == tutti or v.alloggio == alloggio)
               and (not testo or testo in " ".join((v.ospite, v.titolo, v.email, v.telefono)).lower())]
 
-    st.markdown(f"#### {len(scelte)} prenotazion{'e' if len(scelte) == 1 else 'i'}")
+    st.markdown(f'<div class="conteggio">{len(scelte)} prenotazion{"e" if len(scelte) == 1 else "i"}</div>',
+                unsafe_allow_html=True)
     if not scelte:
-        st.markdown("Nessuna prenotazione con questi filtri.")
+        st.caption("Nessuna prenotazione con questi filtri: prova a cambiarli o a svuotare la ricerca.")
         return
+    mostra_tutte = st.session_state.get("el_tutte", False)
+    mese_prima = None
+    for v in scelte if mostra_tutte else scelte[:QUANTE_SCHEDE]:
+        if (v.inizio.year, v.inizio.month) != mese_prima:       # un titolo per ogni mese di arrivo
+            mese_prima = (v.inizio.year, v.inizio.month)
+            st.markdown(f'<div class="titolo-gruppo">{stile.MESI[v.inizio.month - 1].capitalize()} '
+                        f'{v.inizio.year}</div>', unsafe_allow_html=True)
+        azioni = {STATO_IN_ATTESA: "decidi", STATO_CONFERMATA: "annulla"}.get(v.stato, "")
+        scheda(v, azioni if v.fine > CTX.oggi else "", "elenco")
+    if not mostra_tutte and len(scelte) > QUANTE_SCHEDE:
+        if st.button(f"Mostra le altre {len(scelte) - QUANTE_SCHEDE}", icon=":material/expand_more:",
+                     width="stretch"):
+            st.session_state["el_tutte"] = True
+            st.rerun()
+
+    st.write("")
     sottotitolo = " - ".join(x for x in (quali, alloggio, "comprese le passate" if passate else "da oggi in poi",
                                          f"ricerca: {cerca.strip()}" if testo else "") if x)
     tabella = tabella_prenotazioni(scelte)
     esporta.barra("Prenotazioni Alpes d'OC", [("Prenotazioni", tabella)], sottotitolo=sottotitolo, chiave="elenco",
                   tabelle_whatsapp=[("Prenotazioni", tabella[["Ospite", "Alloggio", "Arrivo", "Partenza", "Ospiti",
                                                               "Stato", "Telefono"]])])
-    st.write("")
-    mostra_tutte = st.session_state.get("el_tutte", False)
-    for v in scelte if mostra_tutte else scelte[:QUANTE_SCHEDE]:
-        azioni = {STATO_IN_ATTESA: "decidi", STATO_CONFERMATA: "annulla"}.get(v.stato, "")
-        scheda(v, azioni if v.fine > CTX.oggi else "", "elenco")
-    if not mostra_tutte and len(scelte) > QUANTE_SCHEDE:
-        if st.button(f"Mostra le altre {len(scelte) - QUANTE_SCHEDE}", width="stretch"):
-            st.session_state["el_tutte"] = True
-            st.rerun()
 
 
 # --------------------------------------------------------------------------- #
