@@ -65,9 +65,9 @@
     ]
   },
   "_yesalps": {
-    "impronta": "8e6bf445ec18aa6ab1165e5b19e8d326d588dc30",
+    "impronta": "bf3028eb6bdcbb33c3204ffa5f76fdbb6df16327",
     "modalita": "complete_set",
-    "ultimo_invio": "2026-12-07T17:47:42.705299+00:00"
+    "ultimo_invio": "2026-12-07T23:02:34.130514+00:00"
   },
   "_yesalps_handshake": {
     "capacita": [
@@ -96,6 +96,6 @@
       "6524876|Requested": "2026-12-05",
       "6526533|Requested": "2026-12-07"
     },
-    "ultima_lettura": "2026-12-07T22:47:23"
+    "ultima_lettura": "2026-12-07T23:02:29"
   }
 }
