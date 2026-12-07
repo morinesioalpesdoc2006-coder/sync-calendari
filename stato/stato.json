@@ -58,6 +58,9 @@
     "salutati": [
       "29a3fc0b8e8a3d4e"
     ],
+    "scadute": [
+      "ev:booking6bfe4bb46cac420baee6e6d38ea3f722"
+    ],
     "viste": [
       "ev:booking6bfe4bb46cac420baee6e6d38ea3f722",
       "ev:booking7ebafa27736449abbd8f2507603a1002",
@@ -66,9 +69,9 @@
     ]
   },
   "_yesalps": {
-    "impronta": "ab48123faf7fd031097e921d6deb43f967e750e3",
+    "impronta": "8e6bf445ec18aa6ab1165e5b19e8d326d588dc30",
     "modalita": "complete_set",
-    "ultimo_invio": "2026-12-07T16:32:34.510133+00:00"
+    "ultimo_invio": "2026-12-07T17:47:42.705299+00:00"
   },
   "_yesalps_handshake": {
     "capacita": [
@@ -97,6 +100,6 @@
       "6524876|Requested": "2026-12-05",
       "6526533|Requested": "2026-12-07"
     },
-    "ultima_lettura": "2026-12-07T17:36:04"
+    "ultima_lettura": "2026-12-07T17:47:34"
   }
 }
