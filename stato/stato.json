@@ -62,7 +62,8 @@
       "ev:booking6bfe4bb46cac420baee6e6d38ea3f722",
       "ev:booking7ebafa27736449abbd8f2507603a1002",
       "ev:bookingdd8ac9a0aeca4c55b143f22b4c3b09bb",
-      "ya:6524297"
+      "ya:6524297",
+      "ya:6526533"
     ]
   },
   "_yesalps": {
@@ -94,8 +95,9 @@
       "6520720|Requested": "2026-12-03",
       "6522746|Requested": "2026-12-03",
       "6524297|Requested": "2026-12-05",
-      "6524876|Requested": "2026-12-05"
+      "6524876|Requested": "2026-12-05",
+      "6526533|Requested": "2026-12-07"
     },
-    "ultima_lettura": "2026-12-07T15:32:28"
+    "ultima_lettura": "2026-12-07T15:47:25"
   }
 }
