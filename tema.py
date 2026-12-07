@@ -20,10 +20,13 @@ COLORI: dict[str, str] = {
     "pietra": "#E4E0D8",        # bordi e divisori
     "sabbia": "#D0B796",        # evidenze tenui, bordi dei pulsanti secondari
     "oro": "#EED89B",           # dettagli su fondo marrone
+    "festivo": "#7F7262",       # numeri del sabato e della domenica nel calendario
     # Semaforo: solo per stati e per le azioni Conferma / Cancella
     "verde": "#3B7A2A", "verde_chiaro": "#E3F1DF", "verde_scuro": "#1E4620",
     "ambra": "#E8A317", "ambra_chiaro": "#FFF1CC", "ambra_scuro": "#5C3D00",
     "rosso": "#A61B1B", "rosso_chiaro": "#FBE3E1", "rosso_scuro": "#7A1010",
+    # Pulsante Modifica, tra Conferma e Rifiuta (richiesta di Ed, 7/12/2026): giallo ocra
+    "ocra": "#D4A02A",
     # Marchio di WhatsApp (solo per il suo pulsante)
     "whatsapp": "#25D366", "whatsapp_scuro": "#0B3D1E",
 }
@@ -40,6 +43,9 @@ COPPIE_LEGGIBILI = [
     ("whatsapp_scuro", "whatsapp"),
     # Fasce della gradazione nei Contrassegni (dalla più chiara alla più scura)
     ("marrone", "pietra"), ("marrone", "sabbia"),
+    # Calendario (sabato e domenica) e provenienza delle richieste
+    ("festivo", "bianco"), ("marrone", "bianco"),
+    ("marrone", "ocra"),
 ]
 
 

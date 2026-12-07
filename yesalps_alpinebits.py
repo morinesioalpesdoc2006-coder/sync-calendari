@@ -98,6 +98,7 @@ class RichiestaOspite:
     telefono: str = ""
     ospiti: int = 0
     note: str = ""
+    ricevuta: str = ""               # CreateDateTime: quando l'ospite ha inviato la richiesta
 
     @property
     def annullata(self) -> bool:
@@ -146,6 +147,7 @@ def leggi_guest_requests(radice: ET.Element) -> list[RichiestaOspite]:
                 inizio=dt.date.fromisoformat(periodo.get("Start")[:10]),
                 fine=dt.date.fromisoformat(periodo.get("End")[:10]),
                 nome=nome, email=email, telefono=telefono, ospiti=ospiti, note=note,
+                ricevuta=res.get("CreateDateTime", ""),
             ))
         if not stanze:   # annullamenti senza dettagli delle camere
             risultato.append(RichiestaOspite(uid.get("ID"), uid.get("Type", "15"), 0,

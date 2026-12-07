@@ -49,12 +49,31 @@ h1 {{ font-size: 2.3rem !important; }}
 .stPageLink a:hover {{ border-color: var(--prenotazioni); }}
 
 /* Semaforo sui pulsanti: contenitori con chiave "conferma-..." (verde) e "cancella-..." (rosso) */
-[class*="st-key-conferma"] button {{ background: var(--verde) !important; border-color: var(--verde) !important;
+[class*="st-key-conferma"] button {{ background: var(--verde) !important; border: 2px solid var(--verde) !important;
   color: var(--bianco) !important; }}
 [class*="st-key-cancella"] button {{ background: var(--rosso) !important; border: 2px solid var(--rosso) !important;
   color: var(--bianco) !important; }}
-[class*="st-key-conferma"] button:hover, [class*="st-key-cancella"] button:hover {{ filter: brightness(1.12); }}
-[class*="st-key-conferma"] button *, [class*="st-key-cancella"] button * {{ color: inherit !important; }}
+/* Modifica, sempre tra Conferma e Rifiuta (o Annulla): giallo ocra con scritta marrone */
+[class*="st-key-modifica"] button {{ background: var(--ocra) !important; border: 2px solid var(--ocra) !important;
+  color: var(--marrone) !important; }}
+[class*="st-key-conferma"] button:hover, [class*="st-key-cancella"] button:hover,
+[class*="st-key-modifica"] button:hover {{ filter: brightness(1.12); }}
+[class*="st-key-conferma"] button *, [class*="st-key-cancella"] button *,
+[class*="st-key-modifica"] button * {{ color: inherit !important; }}
+/* Telefono: schede meno imbottite; i tre pulsanti Conferma · Modifica · Rifiuta (e Scegli l'alloggio ·
+   Scarta) stanno affiancati con l'icona sopra la scritta, così la scritta non viene tagliata */
+@media (max-width: 640px) {{
+  [class*="st-key-card"] {{ padding: 1.1rem 1rem 1.2rem 1rem !important; }}
+  [class*="st-key-azioni-decidi-"], [class*="st-key-azioni-annulla-"] {{ gap: 0.5rem !important; }}
+  [class*="st-key-azioni-decidi-"] button, [class*="st-key-azioni-yes-"] button {{ padding: 0.35rem 0.3rem; }}
+  [class*="st-key-azioni-decidi-"] button span:has(> span > [data-testid="stIconMaterial"]),
+  [class*="st-key-azioni-yes-"] button span:has(> span > [data-testid="stIconMaterial"]) {{
+    flex-direction: column; gap: 0.05rem; }}
+  /* Data d'arrivo e telefono interi: più larghi del numero accanto (notti, persone) */
+  [class*="st-key-azioni-mod-date-"] > :first-child, [class*="st-key-azioni-mod-chi-"] > :first-child,
+  .st-key-azioni-quando > :first-child {{ flex-grow: 1.6; }}
+  [data-testid="stDialog"] [role="dialog"] > * {{ padding-left: 1rem; padding-right: 1rem; }}
+}}
 /* Pulsanti affiancati della stessa larghezza (schede e finestre di conferma) */
 [class*="st-key-azioni-"] > *, [class*="st-key-scelta-"] > * {{ flex: 1 1 0; min-width: 0; }}
 /* Azione definitiva nelle finestre di conferma (Sì, rifiuta / annulla / scarta): rosso pieno */
@@ -96,6 +115,8 @@ h1 {{ font-size: 2.3rem !important; }}
 [class*="st-key-vista_"] [role="radiogroup"] , [class*="st-key-nuova-stato"] [role="radiogroup"] {{ flex-wrap: nowrap !important; width: 100%; }}
 [class*="st-key-vista_"] [role="radiogroup"] button , [class*="st-key-nuova-stato"] [role="radiogroup"] button {{ flex: 1 1 auto; min-width: 0; padding: 0.3rem 0.5rem; }}
 [class*="st-key-vista_"] [role="radiogroup"] button p , [class*="st-key-nuova-stato"] [role="radiogroup"] button p {{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+/* Ordine delle richieste: tre scelte su una riga anche a 375 px, senza puntini */
+.st-key-vista_ordine_richieste [role="radiogroup"] button {{ padding: 0.3rem 0.3rem; }}
 
 /* Azione principale di una sezione (es. Nuova prenotazione) */
 .st-key-azione-principale .stPageLink a {{ background: var(--prenotazioni); border-color: var(--prenotazioni);
@@ -103,14 +124,18 @@ h1 {{ font-size: 2.3rem !important; }}
 .st-key-azione-principale .stPageLink a p, .st-key-azione-principale .stPageLink a span {{ color: var(--bianco) !important;
   font-size: 1.1rem; }}
 [class*="st-key-blocco-"] .stPageLink a:hover {{ filter: brightness(1.08); }}
-.distintivo {{ position: absolute; top: 1.6rem; right: 1.6rem; z-index: 2; pointer-events: none;
-  border-radius: 999px; padding: 0.4rem 0.9rem; font-weight: 600; font-size: 1.05rem; }}
+/* Bollini in alto a destra, uno sotto l'altro (es. "4 da confermare" e, in rosso, "1 in ritardo") */
+.distintivi {{ position: absolute; top: 1.6rem; right: 1.6rem; z-index: 2; pointer-events: none;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 0.4rem; }}
+.distintivo {{ border-radius: 999px; padding: 0.4rem 0.9rem; font-weight: 600; font-size: 1.05rem; }}
 /* Riquadri stretti (tablet, finestra piccola): distintivo più piccolo, non tocca l'icona */
 @media (min-width: 641px) and (max-width: 960px) {{
-  .distintivo {{ font-size: 0.88rem; padding: 0.3rem 0.7rem; top: 1.3rem; right: 1.3rem; }}
+  .distintivi {{ top: 1.3rem; right: 1.3rem; }}
+  .distintivo {{ font-size: 0.88rem; padding: 0.3rem 0.7rem; }}
   [class*="st-key-blocco-"] .stPageLink a [data-testid="stIconMaterial"] {{ font-size: 2.8rem; }}
 }}
 .distintivo.d-attesa {{ background: var(--ambra-chiaro); color: var(--ambra-scuro); }}
+.distintivo.d-scaduta {{ background: var(--rosso-chiaro); color: var(--rosso-scuro); }}
 .distintivo.d-ok {{ background: var(--crema); color: var(--marrone); }}
 
 .st-key-gettone, .st-key-contr-in-cima {{ display: none !important; }}
@@ -136,6 +161,9 @@ h1 {{ font-size: 2.3rem !important; }}
   border: 1px solid var(--ambra); border-radius: 0.8rem; padding: 0.75rem 1rem; font-size: 1.05rem;
   font-weight: 500; color: var(--ambra-scuro); line-height: 1.4; }}
 .info .ico {{ font-size: 1.35rem; color: var(--ambra-scuro); flex-shrink: 0; }}
+/* Avviso urgente (es. richieste che aspettano una risposta da più di 7 giorni) */
+.info.allerta {{ background: var(--rosso-chiaro); border: 2px solid var(--rosso); color: var(--rosso-scuro); }}
+.info.allerta .ico {{ color: var(--rosso-scuro); }}
 
 /* Schede (riquadri) */
 [class*="st-key-card"] {{ background: var(--bianco); border: 1px solid var(--pietra); border-radius: 1rem;
@@ -173,18 +201,57 @@ h1 {{ font-size: 2.3rem !important; }}
   line-height: 1; vertical-align: -0.22em; margin-right: 0.3rem; color: var(--terra); display: inline-block;
   font-feature-settings: "liga"; -webkit-font-smoothing: antialiased; user-select: none; }}
 .pulsante-whatsapp .ico {{ color: inherit; }}
-/* Scheda di una prenotazione: chi e dove, stato a destra, quando, dettagli */
+/* Scheda di una prenotazione: da dove arriva, stato e gestione (ricevuta il, da gestire entro), chi e dove,
+   poi i dati della prenotazione */
 .nome-ospite {{ font-family: var(--font-testo); font-size: 1.3rem; font-weight: 700; color: var(--marrone);
   line-height: 1.25; }}
+/* Intestazione. Telefono: provenienza, stato con ricevuta e scadenza, poi chi e dove (tutto in colonna).
+   Computer: provenienza e chi a sinistra; stato, ricevuta e scadenza in alto a destra. */
+.sc-intesta {{ display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "origine" "stato" "chi";
+  gap: 0.55rem; align-items: start; }}
+.sc-intesta > .sc-origine {{ grid-area: origine; justify-self: start; }}
+.sc-intesta > .sc-stato {{ grid-area: stato; display: flex; flex-direction: column; align-items: flex-start;
+  gap: 0.35rem; min-width: 0; }}
+.sc-intesta > .sc-chi {{ grid-area: chi; min-width: 0; }}
+@media (min-width: 641px) {{
+  .sc-intesta {{ grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto 1fr;
+    grid-template-areas: "origine stato" "chi stato"; column-gap: 1.5rem; row-gap: 0.6rem; }}
+  .sc-intesta > .sc-stato {{ align-items: flex-end; text-align: right; max-width: 26rem; }}
+}}
 .sc-testa {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 0.6rem; }}
+.sc-testa > div:first-child {{ min-width: 0; }}
 .sc-stato {{ flex-shrink: 0; }}
 .sc-stato .etichetta {{ margin-right: 0; }}
+/* Provenienza: un colore del sito per ogni canale (non il semaforo, che resta per gli stati) */
+.sc-origine {{ display: inline-flex; align-items: center; gap: 0.35rem; max-width: 100%; border-radius: 999px;
+  padding: 0.3rem 0.85rem 0.3rem 0.7rem; font-weight: 700; font-size: 1rem; line-height: 1.2;
+  border: 1px solid transparent; }}
+.sc-origine .ico {{ color: inherit; margin: 0; font-size: 1.3rem; vertical-align: 0; flex-shrink: 0; }}
+.sc-origine.o-sito {{ background: var(--marrone); color: var(--crema); }}
+.sc-origine.o-yesalps {{ background: var(--contrassegni); color: var(--bianco); }}
+.sc-origine.o-agri {{ background: var(--sabbia); color: var(--marrone); }}
+.sc-origine.o-mano {{ background: var(--crema); color: var(--terra); border-color: var(--pietra); }}
 .sc-alloggio {{ color: var(--terra); font-size: 1.02rem; margin-top: 0.1rem; }}
 .sc-quando {{ font-size: 1.1rem; font-weight: 600; color: var(--marrone); margin-top: 0.7rem; }}
 .sc-dettaglio {{ color: var(--terra); font-size: 1.02rem; }}
+/* Gestione della richiesta, sotto lo stato: quando è arrivata e entro quando rispondere */
+.sc-ricevuta, .sc-scadenza {{ display: inline-flex; align-items: flex-start; gap: 0.35rem; max-width: 100%;
+  font-size: 1rem; line-height: 1.35; }}
+.sc-ricevuta {{ font-weight: 600; color: var(--marrone); }}
+.sc-ricevuta .ico, .sc-scadenza .ico {{ margin: 0; flex-shrink: 0; vertical-align: 0; color: inherit; }}
+.sc-scadenza {{ padding: 0.25rem 0.7rem; border-radius: 0.5rem; font-weight: 700; }}
+.sc-scadenza.s-attesa {{ background: var(--ambra-chiaro); color: var(--ambra-scuro); }}
+.sc-scadenza.s-scaduta {{ background: var(--rosso-chiaro); color: var(--rosso-scuro); }}
 .sc-contatti {{ display: flex; flex-wrap: wrap; gap: 0.2rem 1.2rem; margin-top: 0.45rem; font-size: 1.02rem; }}
+.sc-contatti a, .sc-contatti > span {{ display: inline-flex; align-items: flex-start; gap: 0.3rem; min-width: 0;
+  max-width: 100%; }}
 .sc-contatti a {{ color: var(--prenotazioni); font-weight: 600; text-decoration: none; }}
+.sc-contatti .ico {{ margin: 0; flex-shrink: 0; vertical-align: 0; }}
 .sc-contatti a .ico {{ color: inherit; }}
+/* I dati dell'ospite (email lunghe, nomi doppi, note) vanno a capo: non escono mai dalla scheda */
+.nome-ospite, .sc-alloggio, .sc-dettaglio, .sc-contatti span, .sc-ricevuta span, .sc-scadenza span, .nota {{
+  overflow-wrap: anywhere; min-width: 0; }}
+[class*="st-key-card"] {{ min-width: 0; }}
 .sopratitolo {{ font-size: 1rem; color: var(--terra); font-weight: 600; }}
 .numero-grande {{ font-family: var(--font-titoli); font-size: 2.6rem; font-weight: 700;
   color: var(--marrone); line-height: 1.1; }}
@@ -365,7 +432,7 @@ h1 {{ font-size: 2.3rem !important; }}
 .cm-giorno {{ min-width: 0; display: flex; flex-direction: column; gap: 0.3rem; }}
 .cm-num {{ align-self: center; width: 2.3rem; height: 2.3rem; line-height: 2.3rem; text-align: center;
   border-radius: 50%; font-size: 1.25rem; font-weight: 600; color: var(--marrone); }}
-.cm-giorno.we .cm-num {{ color: #9A8E80; }}
+.cm-giorno.we .cm-num {{ color: var(--festivo); }}
 .cm-giorno.oggi .cm-num {{ background: var(--marrone); color: var(--bianco); font-weight: 700; }}
 .cm-barre {{ display: flex; flex-direction: column; gap: 3px; }}
 .cm-barra {{ display: block; height: 6px; margin: 0 1px; }}
@@ -451,6 +518,11 @@ def icona(nome: str) -> str:
 def info(testo: str, nome_icona: str = "info") -> str:
     """Nota informativa ben visibile, con icona (`testo` già sicuro per l'HTML)."""
     return f'<div class="info">{icona(nome_icona)}<div>{testo}</div></div>'
+
+
+def allerta(testo: str, nome_icona: str = "error") -> str:
+    """Come info(), ma in rosso: per ciò che è in ritardo e va fatto subito (`testo` già sicuro per l'HTML)."""
+    return f'<div class="info allerta">{icona(nome_icona)}<div>{testo}</div></div>'
 
 
 def fascia(titolo: str, sezione: str | None = None, sotto: str = "", logo: bool = False) -> None:

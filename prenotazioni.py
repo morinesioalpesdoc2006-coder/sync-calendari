@@ -4,14 +4,15 @@ Prenotazioni Alpes d'OC – logica del cruscotto.
 Il "database" è Google Calendar: ogni alloggio ha il suo calendario e ogni prenotazione è un evento
 giornata intera. Lo stato della prenotazione è salvato nell'evento stesso:
 
-  in_attesa  → evento "provvisorio" (tentative). Arriva dal sito, da agriturismo.it o da YesAlps.
-               Blocca le date sui portali se `blocca_richieste = true`.
-  confermata → evento normale. Blocca le date ovunque.
+  in_attesa  → richiesta da confermare. Sta nel calendario delle richieste (`yesalps.calendario_richieste`)
+               con l'alloggio in `sync_alloggio`: così NON chiude le date da nessuna parte, nemmeno sul
+               sito, che conta come occupato qualunque evento del calendario dell'alloggio. Regola di Ed
+               (7/12/2026): le date si bloccano solo quando conferma, dopo l'accredito della caparra.
+               Le richieste che il sito scrive direttamente nell'alloggio le sposta lì la sincronizzazione.
+  confermata → evento normale nel calendario dell'alloggio. Blocca le date ovunque.
   rifiutata  → evento con titolo [RIFIUTATA]/[ANNULLATA], spostato nel calendario d'archivio
-               (`generale.calendario_archivio`): esce dal calendario dell'alloggio, così anche il sito
-               (che conta come occupato qualunque evento dell'alloggio) torna a mostrare le date libere.
-               Resta come storico e la sincronizzazione non lo ricrea. Senza archivio configurato resta
-               nell'alloggio come evento trasparente (vecchio comportamento: il sito non lo libera).
+               (`generale.calendario_archivio`). Resta come storico e la sincronizzazione non lo ricrea.
+               Senza archivio configurato resta dov'era come evento trasparente.
 
 Il cruscotto (cruscotto.py) e la sincronizzazione (sync_calendari.py) usano entrambi queste funzioni.
 """
@@ -23,8 +24,9 @@ import re
 from dataclasses import dataclass
 from urllib.parse import quote
 
-from sync_calendari import (ORIGINE_AGRI, ORIGINE_GOOGLE, ORIGINE_YESALPS, STATO_CONFERMATA,
-                            STATO_IN_ATTESA, STATO_RIFIUTATA, UN_GIORNO, da_evento_google, stato_evento)
+from sync_calendari import (COPIA_EVENTO, ORIGINE_AGRI, ORIGINE_GOOGLE, ORIGINE_SITO, ORIGINE_YESALPS,
+                            STATO_CONFERMATA, STATO_IN_ATTESA, STATO_RIFIUTATA, UN_GIORNO, da_evento_google,
+                            origine_evento, stato_evento)
 
 log = logging.getLogger("sync.prenotazioni")
 
@@ -32,8 +34,12 @@ ORIGINE_CRUSCOTTO = "cruscotto"
 PREFISSI = ("[RICHIESTA]", "[DA CONFERMARE]", "[CONFERMATA]", "[RIFIUTATA]", "[ANNULLATA]",
             "[DA ASSEGNARE]", "[ASSEGNATA]", "[SCARTATA]", "[RITIRATA]")
 NOMI_ORIGINE = {ORIGINE_AGRI: "agriturismo.it", ORIGINE_YESALPS: "YesAlps",
-                ORIGINE_CRUSCOTTO: "Cruscotto", "sito": "Sito web", ORIGINE_GOOGLE: "Google Calendar"}
+                ORIGINE_CRUSCOTTO: "Cruscotto", ORIGINE_SITO: "Sito web", ORIGINE_GOOGLE: "Google Calendar"}
 COLORE = {ORIGINE_AGRI: "6", ORIGINE_YESALPS: "9"}       # arancione, blu
+GIORNI_SCADENZA = 7          # dopo tanti giorni senza risposta una richiesta è "scaduta": avviso a Ed
+# Casella da cui partono le email agli ospiti: solo in config.toml ([cruscotto] email_mittente), perché il
+# repository è pubblico. Qui vuota: il pulsante ricorda di usare la casella dell'agriturismo.
+MITTENTE_PREDEFINITO = ""
 
 
 @dataclass
@@ -54,6 +60,7 @@ class Voce:
     prezzo: str = ""
     note: str = ""
     conflitto: bool = False          # si sovrappone a un'altra prenotazione attiva dello stesso alloggio
+    ricevuta: dt.datetime | None = None   # quando è arrivata la richiesta (o è stata inserita)
 
     @property
     def notti(self) -> int:
@@ -62,6 +69,14 @@ class Voce:
     @property
     def origine_leggibile(self) -> str:
         return NOMI_ORIGINE.get(self.origine, self.origine)
+
+    @property
+    def scadenza(self) -> dt.datetime | None:
+        """Entro quando rispondere a una richiesta (GIORNI_SCADENZA dopo l'arrivo)."""
+        return self.ricevuta + dt.timedelta(days=GIORNI_SCADENZA) if self.ricevuta else None
+
+    def scaduta(self, adesso: dt.datetime) -> bool:
+        return self.stato == STATO_IN_ATTESA and self.scadenza is not None and adesso >= self.scadenza
 
 
 # --------------------------------------------------------------------------- #
@@ -78,14 +93,23 @@ def titolo_pulito(titolo: str) -> str:
     return titolo
 
 
-def origine_evento(evento: dict) -> str:
-    privato = evento.get("extendedProperties", {}).get("private", {})
-    if privato.get("sync_source"):
-        return privato["sync_source"]
-    creatore = evento.get("creator", {}).get("email", "")
-    if creatore.endswith("gserviceaccount.com") or evento.get("summary", "").upper().startswith("[RICHIESTA]"):
-        return "sito"
-    return ORIGINE_GOOGLE
+def privato(evento: dict) -> dict:
+    return evento.get("extendedProperties", {}).get("private", {}) or {}
+
+
+def ricevuta_evento(evento: dict, tz) -> dt.datetime | None:
+    """Quando è arrivata la richiesta: `sync_ricevuta` (data della richiesta su YesAlps, o creazione
+    dell'evento originale prima di uno spostamento) oppure la creazione dell'evento in Google."""
+    valore = privato(evento).get("sync_ricevuta") or evento.get("created") or ""
+    if not valore:
+        return None
+    try:
+        momento = dt.datetime.fromisoformat(valore.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if momento.tzinfo is None:                  # YesAlps può mandare l'ora senza fuso: è ora italiana
+        momento = momento.replace(tzinfo=tz)
+    return momento.astimezone(tz)
 
 
 def _campo(descrizione: str, *etichette: str) -> str:
@@ -116,6 +140,7 @@ def voce_da_evento(alloggio: dict, evento: dict, tz) -> Voce | None:
         inizio=p.inizio, fine=p.fine, stato=p.stato, origine=origine_evento(evento), titolo=titolo,
         ospite=ospite, email=_campo(descrizione, "Email", "E-mail"), telefono=_campo(descrizione, "Telefono", "Tel"),
         ospiti=_campo(descrizione, "Ospiti"), prezzo=_campo(descrizione, "Prezzo"), note=_note(descrizione),
+        ricevuta=ricevuta_evento(evento, tz),
     )
 
 
@@ -128,8 +153,25 @@ def segna_conflitti(voci: list[Voce]) -> None:
                 a.conflitto = b.conflitto = True
 
 
+def calendario_richieste(config: dict) -> str:
+    """Calendario delle richieste da confermare ("" se non configurato). Nato per le richieste YesAlps
+    senza alloggio, dal 7/12/2026 raccoglie tutte le richieste in attesa (con l'alloggio in sync_alloggio)."""
+    return (config.get("yesalps", {}) or {}).get("calendario_richieste", "") or ""
+
+
+def alloggio_per_nome(config: dict, nome: str) -> dict | None:
+    return next((a for a in config.get("alloggi", []) if a["nome"] == nome), None)
+
+
+def in_richieste(voce: Voce, config: dict) -> bool:
+    """La voce sta nel calendario delle richieste (in attesa), non in quello dell'alloggio."""
+    cal = calendario_richieste(config)
+    return bool(cal) and voce.calendario == cal
+
+
 def elenca(google, config: dict, da: dt.date, a: dt.date, tz) -> tuple[list[Voce], list[str]]:
-    """Tutte le prenotazioni di tutti gli alloggi tra `da` e `a`. Restituisce (voci, errori)."""
+    """Tutte le prenotazioni di tutti gli alloggi tra `da` e `a`, comprese le richieste in attesa del
+    calendario delle richieste (come voci del loro alloggio). Restituisce (voci, errori)."""
     voci: list[Voce] = []
     errori: list[str] = []
     for alloggio in config["alloggi"]:
@@ -139,18 +181,30 @@ def elenca(google, config: dict, da: dt.date, a: dt.date, tz) -> tuple[list[Voce
             errori.append(f"{alloggio['nome']}: calendario non leggibile ({errore})")
             continue
         voci += [v for ev in eventi if (v := voce_da_evento(alloggio, ev, tz))]
+    if cal := calendario_richieste(config):
+        try:
+            eventi = google.elenca(cal, da, a)
+        except Exception as errore:  # noqa: BLE001
+            errori.append(f"Richieste da confermare: calendario non leggibile ({errore})")
+            eventi = []
+        for ev in eventi:
+            nome = privato(ev).get("sync_alloggio")
+            if nome and (v := voce_da_evento({"nome": nome, "google_calendar_id": cal}, ev, tz)) \
+                    and v.stato == STATO_IN_ATTESA:
+                voci.append(v)
     segna_conflitti(voci)
     voci.sort(key=lambda v: (v.inizio, v.alloggio))
     return voci, errori
 
 
 def libero(google, alloggio: dict, inizio: dt.date, fine: dt.date, tz, escludi_id: str | None = None) -> list[Voce]:
-    """Prenotazioni attive (confermate o in attesa) che occupano l'alloggio in quel periodo."""
+    """Prenotazioni confermate che occupano l'alloggio in quel periodo (una richiesta in attesa non occupa:
+    le date restano prenotabili finché Ed non la conferma)."""
     eventi = google.elenca(alloggio["google_calendar_id"], inizio - UN_GIORNO, fine + UN_GIORNO)
     occupanti = []
     for ev in eventi:
         v = voce_da_evento(alloggio, ev, tz)
-        if v and v.stato != STATO_RIFIUTATA and ev.get("id") != escludi_id and v.inizio < fine and inizio < v.fine:
+        if v and v.stato == STATO_CONFERMATA and ev.get("id") != escludi_id and v.inizio < fine and inizio < v.fine:
             occupanti.append(v)
     return occupanti
 
@@ -164,14 +218,45 @@ def _privato(evento: dict, **valori: str) -> dict:
     return {"private": privato}
 
 
-def conferma(google, voce: Voce) -> dict:
+def _memoria(voce: Voce) -> dict[str, str]:
+    """Cosa deve sopravvivere quando un evento viene ricreato altrove: l'evento di partenza (le notifiche
+    lo riconoscono) e quando è arrivata la richiesta."""
+    memoria = {"sync_origine_id": privato(voce.evento).get("sync_origine_id") or voce.evento["id"]}
+    if voce.ricevuta:
+        memoria["sync_ricevuta"] = (privato(voce.evento).get("sync_ricevuta") or voce.evento.get("created")
+                                    or voce.ricevuta.isoformat())
+    return memoria
+
+
+def _ricrea(google, voce: Voce, calendario: str, corpo: dict) -> dict:
+    """Ricrea l'evento in un altro calendario con le modifiche di `corpo`, poi cancella l'originale.
+    Prima la copia, poi la cancellazione: se qualcosa va storto non si perde nulla."""
+    nuovo = {k: voce.evento[k] for k in (*COPIA_EVENTO, "status", "transparency") if k in voce.evento}
+    nuovo.update(corpo)
+    creato = google.crea(calendario, nuovo)
+    google.elimina(voce.calendario, voce.evento["id"])
+    return creato
+
+
+def conferma(google, voce: Voce, config: dict | None = None) -> dict:
+    """Conferma (di solito dopo l'accredito della caparra): da qui le date sono chiuse ovunque.
+    Una richiesta del calendario delle richieste passa nel calendario del suo alloggio."""
+    valori = {"sync_stato": STATO_CONFERMATA}
     corpo = {
         "status": "confirmed",
         "transparency": "opaque",
         "summary": f"[CONFERMATA] {voce.titolo}",
-        "extendedProperties": _privato(voce.evento, sync_stato=STATO_CONFERMATA),
     }
-    return google.aggiorna(voce.calendario, voce.evento["id"], corpo)
+    if not in_richieste(voce, config or {}):
+        corpo["extendedProperties"] = _privato(voce.evento, **valori)
+        return google.aggiorna(voce.calendario, voce.evento["id"], corpo)
+    alloggio = alloggio_per_nome(config, voce.alloggio)
+    if alloggio is None:
+        raise ValueError(f"L'alloggio «{voce.alloggio}» non è più nella configurazione.")
+    privati = dict(privato(voce.evento), **_memoria(voce), **valori)
+    privati.pop("sync_alloggio", None)
+    corpo["extendedProperties"] = {"private": privati}
+    return _ricrea(google, voce, alloggio["google_calendar_id"], corpo)
 
 
 def calendario_archivio(config: dict) -> str:
@@ -190,7 +275,8 @@ def rifiuta(google, voce: Voce, annullata: bool = False, archivio: str = "") -> 
         "transparency": "transparent",
         "colorId": "8",
         "summary": f"{'[ANNULLATA]' if annullata else '[RIFIUTATA]'} {voce.titolo}",
-        "extendedProperties": _privato(voce.evento, sync_stato=STATO_RIFIUTATA, sync_alloggio=voce.alloggio),
+        "extendedProperties": _privato(voce.evento, sync_stato=STATO_RIFIUTATA, sync_alloggio=voce.alloggio,
+                                       **_memoria(voce)),
     }
     if not archivio:
         return google.aggiorna(voce.calendario, voce.evento["id"], corpo)
@@ -232,10 +318,16 @@ def descrizione_prenotazione(nome: str, email: str = "", telefono: str = "", osp
 
 def nuova(google, alloggio: dict, inizio: dt.date, fine: dt.date, nome: str, email: str = "",
           telefono: str = "", ospiti: int | str = "", prezzo: str = "", note: str = "",
-          confermata: bool = True) -> dict:
+          confermata: bool = True, richieste: str = "") -> dict:
+    """Prenotazione inserita da Ed. Se è ancora da confermare e c'è il calendario delle richieste
+    (`richieste`), va lì: le date restano libere finché non la conferma."""
     if fine <= inizio:
         raise ValueError("La partenza deve essere dopo l'arrivo.")
     stato = STATO_CONFERMATA if confermata else STATO_IN_ATTESA
+    privati = {"sync_source": ORIGINE_CRUSCOTTO, "sync_stato": stato}
+    attesa = not confermata and bool(richieste)
+    if attesa:
+        privati["sync_alloggio"] = alloggio["nome"]
     corpo = {
         "summary": f"{'[CONFERMATA]' if confermata else '[DA CONFERMARE]'} {alloggio['nome']} - {nome}",
         "description": descrizione_prenotazione(nome, email, telefono, ospiti, prezzo, note,
@@ -243,10 +335,81 @@ def nuova(google, alloggio: dict, inizio: dt.date, fine: dt.date, nome: str, ema
         "start": {"date": inizio.isoformat()},
         "end": {"date": fine.isoformat()},
         "status": "confirmed" if confermata else "tentative",
-        "transparency": "opaque",
-        "extendedProperties": {"private": {"sync_source": ORIGINE_CRUSCOTTO, "sync_stato": stato}},
+        "transparency": "transparent" if attesa else "opaque",
+        "extendedProperties": {"private": privati},
     }
-    return google.crea(alloggio["google_calendar_id"], corpo)
+    return google.crea(richieste if attesa else alloggio["google_calendar_id"], corpo)
+
+
+# --------------------------------------------------------------------------- #
+# Modifica (dati cambiati dopo, es. via chat con l'ospite)
+# --------------------------------------------------------------------------- #
+ETICHETTE = {"Nome": ("Nome", "Ospite"), "Email": ("Email", "E-mail"), "Telefono": ("Telefono", "Tel"),
+             "Ospiti": ("Ospiti",), "Prezzo": ("Prezzo",)}
+INIZIO_NOTE = re.compile(r"^[ \t]*Note[ \t]*:", re.IGNORECASE | re.MULTILINE)
+
+
+def aggiorna_descrizione(descrizione: str, campi: dict[str, str]) -> str:
+    """Cambia nella descrizione dell'evento le righe "Etichetta: valore" (Nome, Email, Telefono, Ospiti,
+    Prezzo) e le note finali, lasciando com'è tutto il resto (ogni portale scrive la descrizione a modo
+    suo). Valore vuoto = riga tolta; campo che non c'era = riga aggiunta prima delle note."""
+    note_trovate = INIZIO_NOTE.search(descrizione)
+    testa = descrizione[:note_trovate.start()] if note_trovate else descrizione
+    coda = descrizione[note_trovate.start():] if note_trovate else ""
+    for chiave, valore in campi.items():
+        if chiave == "Note":
+            continue
+        valore = " ".join(str(valore).split())            # una riga sola
+        schema = re.compile(rf"^[ \t]*(?:{'|'.join(map(re.escape, ETICHETTE[chiave]))})[ \t]*:.*$\n?",
+                            re.IGNORECASE | re.MULTILINE)
+        if schema.search(testa):
+            testa = schema.sub(lambda m: f"{chiave}: {valore}\n" if valore else "", testa, count=1)
+        elif valore:
+            testa = testa.rstrip("\n") + ("\n" if testa.strip() else "") + f"{chiave}: {valore}\n"
+    if "Note" in campi:
+        note = campi["Note"].strip()
+        coda = f"Note: {note}" if note else ""
+    testa = testa.rstrip("\n")
+    return f"{testa}\n\n{coda}" if coda else testa
+
+
+def modifica(google, voce: Voce, config: dict, alloggio: str | None = None, inizio: dt.date | None = None,
+             fine: dt.date | None = None, campi: dict[str, str] | None = None) -> dict:
+    """Cambia date, alloggio e dati dell'ospite di una prenotazione o richiesta.
+
+    Una richiesta in attesa resta nel calendario delle richieste (cambia solo l'alloggio segnato); una
+    prenotazione confermata che cambia alloggio viene ricreata nel calendario del nuovo alloggio."""
+    inizio, fine = inizio or voce.inizio, fine or voce.fine
+    if fine <= inizio:
+        raise ValueError("La partenza deve essere dopo l'arrivo.")
+    corpo: dict = {}
+    if campi:
+        descrizione = voce.evento.get("description", "") or ""
+        nuova_descrizione = aggiorna_descrizione(descrizione, campi)
+        if nuova_descrizione != descrizione:
+            corpo["description"] = nuova_descrizione
+    titolo = voce.evento.get("summary", "")
+    nome = (campi or {}).get("Nome", "").strip()
+    if nome and voce.ospite and nome != voce.ospite and voce.ospite in titolo:
+        titolo = titolo.replace(voce.ospite, nome)
+    if alloggio and alloggio != voce.alloggio and voce.alloggio in titolo:
+        titolo = titolo.replace(voce.alloggio, alloggio)
+    if titolo != voce.evento.get("summary", ""):
+        corpo["summary"] = titolo
+    if (inizio, fine) != (voce.inizio, voce.fine):
+        corpo["start"], corpo["end"] = {"date": inizio.isoformat()}, {"date": fine.isoformat()}
+    cambia_alloggio = bool(alloggio) and alloggio != voce.alloggio
+    if cambia_alloggio and in_richieste(voce, config):
+        corpo["extendedProperties"] = _privato(voce.evento, sync_alloggio=alloggio)
+    elif cambia_alloggio:
+        nuovo = alloggio_per_nome(config, alloggio)
+        if nuovo is None:
+            raise ValueError(f"L'alloggio «{alloggio}» non è nella configurazione.")
+        corpo["extendedProperties"] = _privato(voce.evento, **_memoria(voce))
+        return _ricrea(google, voce, nuovo["google_calendar_id"], corpo)
+    if not corpo:
+        return voce.evento
+    return google.aggiorna(voce.calendario, voce.evento["id"], corpo)
 
 
 def messaggio_ospite(voce: Voce, confermata: bool, struttura: str = "Alpes d'OC") -> tuple[str, str]:
@@ -264,12 +427,39 @@ def messaggio_ospite(voce: Voce, confermata: bool, struttura: str = "Alpes d'OC"
     return oggetto, testo
 
 
-def link_email(voce: Voce, confermata: bool, struttura: str = "Alpes d'OC") -> str:
-    """Link mailto: con un messaggio già scritto per l'ospite (si apre nel programma di posta)."""
-    if not voce.email:
+def messaggio_contatto(voce: Voce, struttura: str = "Alpes d'OC") -> tuple[str, str]:
+    """(oggetto, inizio del testo) per scrivere all'ospite di una richiesta: il resto lo scrive Ed."""
+    nome = voce.ospite.split()[0].title() if voce.ospite else ""
+    oggetto = f"{struttura} – {voce.alloggio}, dal {voce.inizio:%d/%m/%Y} al {voce.fine:%d/%m/%Y}"
+    testo = f"Gentile {nome},\n\n\n\nCordiali saluti,\n{struttura}"
+    return oggetto, testo
+
+
+def link_posta(email: str, oggetto: str, testo: str, programma: str = "outlook") -> str:
+    """Link per scrivere un'email già impostata. "outlook" = Outlook sul web (Microsoft 365): parte dalla
+    casella con cui si è entrati, cioè quella di alpesdoc.com; "mailto" = programma di posta predefinito."""
+    if not email:
         return ""
-    oggetto, testo = messaggio_ospite(voce, confermata, struttura)
-    return f"mailto:{quote(voce.email)}?subject={quote(oggetto)}&body={quote(testo)}"
+    if programma == "outlook":
+        return ("https://outlook.office.com/mail/deeplink/compose?"
+                f"to={quote(email)}&subject={quote(oggetto)}&body={quote(testo)}")
+    return f"mailto:{quote(email)}?subject={quote(oggetto)}&body={quote(testo)}"
+
+
+def link_email(voce: Voce, confermata: bool, struttura: str = "Alpes d'OC", programma: str = "mailto") -> str:
+    """Link per un'email con il messaggio di conferma o di rifiuto già scritto per l'ospite."""
+    return link_posta(voce.email, *messaggio_ospite(voce, confermata, struttura), programma)
+
+
+def link_scrivi(voce: Voce, struttura: str = "Alpes d'OC", programma: str = "outlook") -> str:
+    """Link del pulsante "Scrivi": email all'ospite con oggetto e saluto già pronti."""
+    return link_posta(voce.email, *messaggio_contatto(voce, struttura), programma)
+
+
+def link_chiama(telefono: str) -> str:
+    """Link del pulsante "Chiama" (tel:), "" se il numero non c'è."""
+    numero = re.sub(r"[^0-9+]", "", telefono or "")
+    return f"tel:{numero}" if len(re.sub(r"\D", "", numero)) >= 6 else ""
 
 
 def numero_whatsapp(telefono: str) -> str:
@@ -305,7 +495,17 @@ def scegli_alloggio(google, config: dict, richiesta, tz) -> tuple[dict | None, b
     return (candidati[0], False) if candidati else (None, False)
 
 
-def corpo_da_yesalps(richiesta, alloggio: dict) -> dict:
+def _privati_yesalps(richiesta, **altri: str) -> dict:
+    privati = {"sync_source": ORIGINE_YESALPS, "sync_uid": richiesta.uid, "sync_res": richiesta.id_yesalps,
+               "sync_stato": STATO_IN_ATTESA, **altri}
+    if getattr(richiesta, "ricevuta", ""):
+        privati["sync_ricevuta"] = richiesta.ricevuta        # quando l'ospite l'ha inviata su YesAlps
+    return {"private": privati}
+
+
+def corpo_da_yesalps(richiesta, alloggio: dict, tra_le_richieste: bool = False) -> dict:
+    """Richiesta YesAlps per un alloggio, da confermare. `tra_le_richieste`: va nel calendario delle
+    richieste (con l'alloggio segnato), così non chiude le date finché Ed non la conferma."""
     tipo = "Prenotazione" if richiesta.stato.lower() == "reserved" else "Richiesta di prenotazione"
     return {
         "summary": f"[DA CONFERMARE] YesAlps – {alloggio['nome']} - {richiesta.nome or 'Ospite'}",
@@ -315,16 +515,11 @@ def corpo_da_yesalps(richiesta, alloggio: dict) -> dict:
         "start": {"date": richiesta.inizio.isoformat()},
         "end": {"date": richiesta.fine.isoformat()},
         "status": "tentative",
-        "transparency": "opaque",
+        "transparency": "transparent" if tra_le_richieste else "opaque",
         "colorId": COLORE[ORIGINE_YESALPS],
-        "extendedProperties": {"private": {"sync_source": ORIGINE_YESALPS, "sync_uid": richiesta.uid,
-                                           "sync_res": richiesta.id_yesalps, "sync_stato": STATO_IN_ATTESA}},
+        "extendedProperties": _privati_yesalps(
+            richiesta, **({"sync_alloggio": alloggio["nome"]} if tra_le_richieste else {})),
     }
-
-
-def calendario_richieste(config: dict) -> str:
-    """Calendario delle richieste YesAlps senza alloggio ("" se non configurato)."""
-    return (config.get("yesalps", {}) or {}).get("calendario_richieste", "") or ""
 
 
 def corpo_richiesta_generica(richiesta) -> dict:
@@ -340,15 +535,16 @@ def corpo_richiesta_generica(richiesta) -> dict:
         "status": "tentative",
         "transparency": "transparent",          # questo calendario non va sui portali: non deve segnare "occupato"
         "colorId": COLORE[ORIGINE_YESALPS],
-        "extendedProperties": {"private": {"sync_source": ORIGINE_YESALPS, "sync_uid": richiesta.uid,
-                                           "sync_res": richiesta.id_yesalps, "sync_stato": STATO_IN_ATTESA}},
+        "extendedProperties": _privati_yesalps(richiesta),
     }
 
 
 def importa_da_yesalps(google, config: dict, richieste: list, tz, dry_run: bool = False) -> tuple[list[str], list[str], list]:
     """Registra in Google le richieste lette da YesAlps.
 
-    Con l'alloggio indicato: evento "da confermare" nel primo alloggio libero di quella tipologia.
+    Con l'alloggio indicato: richiesta "da confermare" per il primo alloggio libero di quella tipologia,
+    nel calendario delle richieste (non chiude le date finché Ed non conferma; senza quel calendario,
+    nel calendario dell'alloggio).
     Senza alloggio (richieste generiche alla struttura): evento nel calendario `calendario_richieste`,
     da cui Ed sceglie gli alloggi nel cruscotto; se il calendario non è configurato, solo un avviso.
 
@@ -411,7 +607,8 @@ def importa_da_yesalps(google, config: dict, richieste: list, tz, dry_run: bool 
                               "che non corrisponde a nessun alloggio in configurazione.")
                 continue
             if not dry_run:
-                google.crea(alloggio["google_calendar_id"], corpo_da_yesalps(r, alloggio))
+                google.crea(cal_richieste or alloggio["google_calendar_id"],
+                            corpo_da_yesalps(r, alloggio, tra_le_richieste=bool(cal_richieste)))
             avviso = "" if era_libero else " ⚠️ DATE GIÀ OCCUPATE: controlla nel cruscotto"
             messaggi.append(f"🕓 {alloggio['nome']}: nuova richiesta da YesAlps {periodo} – da confermare{avviso}")
             registrate.append(r)
@@ -424,37 +621,43 @@ def importa_da_yesalps(google, config: dict, richieste: list, tz, dry_run: bool 
 # Richieste YesAlps senza alloggio (azioni del cruscotto)
 # --------------------------------------------------------------------------- #
 def richieste_da_assegnare(google, config: dict, da: dt.date, a: dt.date, tz) -> list[Voce]:
-    """Richieste del calendario `calendario_richieste` ancora da assegnare (non scartate, non ritirate)."""
+    """Richieste del calendario `calendario_richieste` ancora senza alloggio (non scartate, non ritirate)."""
     cal = calendario_richieste(config)
     if not cal:
         return []
     contenitore = {"nome": "Richiesta YesAlps", "google_calendar_id": cal}
-    voci = [v for ev in google.elenca(cal, da, a) if (v := voce_da_evento(contenitore, ev, tz))]
+    voci = [v for ev in google.elenca(cal, da, a)
+            if not privato(ev).get("sync_alloggio") and (v := voce_da_evento(contenitore, ev, tz))]
     return sorted((v for v in voci if v.stato == STATO_IN_ATTESA), key=lambda v: v.inizio)
 
 
 def assegna(google, richiesta: Voce, alloggi: list[dict], confermata: bool) -> list[dict]:
-    """Blocca le date della richiesta negli alloggi scelti e segna la richiesta come assegnata."""
+    """Assegna la richiesta agli alloggi scelti e la segna come assegnata. Confermata: le date si chiudono
+    negli alloggi; da confermare: resta nel calendario delle richieste, con l'alloggio segnato."""
     if not alloggi:
         raise ValueError("Scegli almeno un alloggio.")
-    privato = richiesta.evento.get("extendedProperties", {}).get("private", {})
-    riferimento = privato.get("sync_res", "")
+    dati = privato(richiesta.evento)
+    riferimento = dati.get("sync_res", "")
     stato = STATO_CONFERMATA if confermata else STATO_IN_ATTESA
     creati = []
     for alloggio in alloggi:
-        creati.append(google.crea(alloggio["google_calendar_id"], {
+        privati = {"sync_source": ORIGINE_YESALPS, "sync_res": riferimento,
+                   "sync_uid": f"{dati.get('sync_uid', riferimento)}@{alloggio['google_calendar_id']}",
+                   "sync_stato": stato}
+        if richiesta.ricevuta:
+            privati["sync_ricevuta"] = dati.get("sync_ricevuta") or richiesta.ricevuta.isoformat()
+        if not confermata:
+            privati["sync_alloggio"] = alloggio["nome"]
+        creati.append(google.crea(richiesta.calendario if not confermata else alloggio["google_calendar_id"], {
             "summary": f"{'[CONFERMATA]' if confermata else '[DA CONFERMARE]'} YesAlps – {alloggio['nome']} - "
                        f"{richiesta.ospite or 'Ospite'}",
             "description": richiesta.evento.get("description", ""),
             "start": {"date": richiesta.inizio.isoformat()},
             "end": {"date": richiesta.fine.isoformat()},
             "status": "confirmed" if confermata else "tentative",
-            "transparency": "opaque",
+            "transparency": "opaque" if confermata else "transparent",
             "colorId": COLORE[ORIGINE_YESALPS],
-            "extendedProperties": {"private": {
-                "sync_source": ORIGINE_YESALPS, "sync_res": riferimento,
-                "sync_uid": f"{privato.get('sync_uid', riferimento)}@{alloggio['google_calendar_id']}",
-                "sync_stato": stato}},
+            "extendedProperties": {"private": privati},
         }))
     google.aggiorna(richiesta.calendario, richiesta.evento["id"], {
         "summary": f"[ASSEGNATA] {richiesta.titolo} → {', '.join(a['nome'] for a in alloggi)}",

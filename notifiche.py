@@ -97,11 +97,12 @@ def periodo_breve(inizio: dt.date, fine: dt.date) -> str:
 
 def chiave_voce(voce) -> str:
     """Identità di una prenotazione. Per YesAlps il numero della prenotazione: così, quando Ed assegna una
-    richiesta a un alloggio, il nuovo evento non risulta una novità."""
+    richiesta a un alloggio, il nuovo evento non risulta una novità. Per le altre l'evento di partenza
+    (`sync_origine_id`): una richiesta spostata tra quelle da confermare, o confermata, resta la stessa."""
     privato = voce.evento.get("extendedProperties", {}).get("private", {})
     if voce.origine == "yesalps" and privato.get("sync_res"):
         return f"ya:{privato['sync_res']}"
-    return f"ev:{voce.evento.get('id', '')}"
+    return f"ev:{privato.get('sync_origine_id') or voce.evento.get('id', '')}"
 
 
 def descrivi(voce, da_assegnare: bool = False) -> Novita:
@@ -143,12 +144,38 @@ def trova_novita(voci: list, richieste: list, stato: dict, completo: bool = True
     return nuove
 
 
-def messaggi_da_inviare(novita: list[Novita]) -> list[dict]:
+def trova_scadute(voci: list, richieste: list, stato: dict, adesso: dt.datetime,
+                  giorni: int = 7) -> list[Novita]:
+    """Richieste ancora da confermare dopo `giorni` giorni dall'arrivo: un promemoria per ciascuna, una
+    volta sola (chiavi in stato["_notifiche"]["scadute"]). Anche la prima volta: sono proprio quelle
+    rimaste indietro."""
+    memoria = stato.setdefault(CHIAVE_STATO, {"viste": [], "salutati": []})
+    gia = set(memoria.get("scadute", []))
+    in_attesa = [(v, False) for v in voci if v.stato == "in_attesa"] + [(r, True) for r in richieste]
+    in_attesa = [(v, assegnare) for v, assegnare in in_attesa if v.fine > adesso.date()]
+    scadute, chiavi = [], set()
+    for v, assegnare in in_attesa:
+        chiave = chiave_voce(v)
+        chiavi.add(chiave)
+        ricevuta = getattr(v, "ricevuta", None)
+        if not ricevuta or adesso - ricevuta < dt.timedelta(days=giorni) or chiave in gia:
+            continue
+        gia.add(chiave)
+        dove = "alloggio da scegliere" if assegnare else v.alloggio.replace("Appartamento ", "").replace("Camera ", "")
+        attesa = (adesso - ricevuta).days
+        scadute.append(Novita(chiave, f"Richiesta in attesa da {attesa} giorni",
+                              f"{v.ospite or 'Ospite'} · {dove} · {periodo_breve(v.inizio, v.fine)}. "
+                              "Confermala o rifiutala."))
+    memoria["scadute"] = sorted(gia & chiavi)      # dimentica quelle già gestite
+    return scadute
+
+
+def messaggi_da_inviare(novita: list[Novita], riepilogo: str = "novità da gestire") -> list[dict]:
     if len(novita) <= MAX_SINGOLE:
         return [{"titolo": n.titolo, "testo": n.testo, "tag": n.chiave} for n in novita]
-    return [{"titolo": f"{len(novita)} novità da gestire",
+    return [{"titolo": f"{len(novita)} {riepilogo}",
              "testo": "\n".join(n.testo for n in novita[:MAX_SINGOLE]) + f"\n… e altre {len(novita) - MAX_SINGOLE}",
-             "tag": "riepilogo"}]
+             "tag": "riepilogo-" + riepilogo.split()[0]}]
 
 
 # --------------------------------------------------------------------------- #
@@ -206,6 +233,8 @@ def controlla_e_invia(google, config: dict, stato: dict, oggi: dt.date, tz, dry_
     except Exception:  # noqa: BLE001
         richieste, errori = [], errori + ["richieste"]
     novita = trova_novita(voci, richieste, stato, completo=not errori)
+    giorni = pr.GIORNI_SCADENZA
+    promemoria = [] if errori else trova_scadute(voci, richieste, stato, dt.datetime.now(tz), giorni)
     da_gestire = sum(1 for v in voci if v.stato == "in_attesa") + len(richieste)
 
     iscrizioni = leggi_iscrizioni(config)
@@ -213,11 +242,12 @@ def controlla_e_invia(google, config: dict, stato: dict, oggi: dt.date, tz, dry_
     salutati = set(memoria.get("salutati", []))
     righe: list[str] = []
     if dry_run:
-        return [f"Notifiche (prova): {len(novita)} novità, {len(iscrizioni)} telefoni iscritti."]
+        return [f"Notifiche (prova): {len(novita)} novità, {len(promemoria)} richieste in attesa da "
+                f"{giorni} giorni, {len(iscrizioni)} telefoni iscritti."]
 
     inviate = scadute = 0
     for iscrizione in iscrizioni:
-        messaggi = messaggi_da_inviare(novita)
+        messaggi = messaggi_da_inviare(novita) + messaggi_da_inviare(promemoria, "richieste in attesa da tempo")
         if impronta(iscrizione["endpoint"]) not in salutati:
             messaggi.insert(0, {"titolo": "Notifiche attive",
                                 "testo": "Da ora ti avviso qui quando arriva una nuova prenotazione o richiesta.",
@@ -232,7 +262,8 @@ def controlla_e_invia(google, config: dict, stato: dict, oggi: dt.date, tz, dry_
             salutati.add(impronta(iscrizione["endpoint"]))
     memoria["salutati"] = sorted(salutati & {impronta(i["endpoint"]) for i in iscrizioni})
 
-    if novita or inviate or scadute:
-        righe.append(f"🔔 Notifiche: {len(novita)} novità, {inviate} inviate a {len(iscrizioni)} telefoni"
+    if novita or promemoria or inviate or scadute:
+        righe.append(f"🔔 Notifiche: {len(novita)} novità, {len(promemoria)} promemoria (attesa oltre {giorni} "
+                     f"giorni), {inviate} inviate a {len(iscrizioni)} telefoni"
                      + (f", {scadute} iscrizioni scadute" if scadute else "") + ".")
     return righe

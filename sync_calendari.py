@@ -6,7 +6,9 @@ Sincronizzazione calendari prenotazioni – Alpes d'OC
 Calendario principale: Google Calendar. Le prenotazioni si inseriscono SOLO lì.
 
 A ogni esecuzione, per ciascun alloggio configurato:
-  1. legge le prenotazioni dal calendario Google dell'alloggio;
+  1. legge le prenotazioni dal calendario Google dell'alloggio; le richieste ancora da confermare
+     (es. quelle che il sito scrive lì) passano nel calendario delle richieste: regola di Ed del
+     7/12/2026, le date si bloccano solo quando conferma (dopo l'accredito della caparra);
   2. scarica il calendario iCal esportato da agriturismo.it e copia in Google
      le prenotazioni arrivate dal portale (crea / sposta / cancella);
   3. scrive un feed iCal "Non disponibile" che agriturismo.it importa
@@ -44,8 +46,8 @@ log = logging.getLogger("sync")
 ORIGINE_GOOGLE = "google"
 ORIGINE_AGRI = "agriturismo.it"
 ORIGINE_YESALPS = "yesalps"
-STATO_IN_ATTESA = "in_attesa"      # blocca le date (se blocca_richieste) finché non confermi o rifiuti
-STATO_CONFERMATA = "confermata"
+STATO_IN_ATTESA = "in_attesa"      # da confermare: NON blocca le date (regola di Ed, 7/12/2026)
+STATO_CONFERMATA = "confermata"    # l'unico stato che chiude le date sul sito e sui portali
 STATO_RIFIUTATA = "rifiutata"      # rifiutata o annullata dal cruscotto: non blocca più nulla
 UID_SUFFIX = "@alpesdoc-sync"
 TITOLO_FEED = "Non disponibile"
@@ -64,11 +66,12 @@ class Prenotazione:
     origine: str = ORIGINE_GOOGLE
     google_id: str | None = None
     stato: str = STATO_CONFERMATA
+    calendario: str | None = None    # dove sta l'evento, se non nel calendario dell'alloggio (es. le richieste)
 
-    def blocca(self, blocca_richieste: bool = True) -> bool:
-        if self.stato == STATO_CONFERMATA:
-            return True
-        return self.stato == STATO_IN_ATTESA and blocca_richieste
+    def blocca(self) -> bool:
+        """Solo le prenotazioni confermate chiudono le date: una richiesta in attesa lascia l'alloggio
+        prenotabile da altri finché Ed non la conferma (regola del 7/12/2026)."""
+        return self.stato == STATO_CONFERMATA
 
     def notti(self) -> Iterable[dt.date]:
         giorno = self.inizio
@@ -328,10 +331,27 @@ def da_evento_google(evento: dict, tz: ZoneInfo) -> Prenotazione | None:
 
 
 PREFISSO_IN_ATTESA = "[DA CONFERMARE] "
+ORIGINE_SITO = "sito"
 
 
-def corpo_evento_importato(p: Prenotazione) -> dict:
+def origine_evento(evento: dict) -> str:
+    """Da dove arriva un evento: sync_source se c'è; le richieste del sito le scrive un service account."""
+    privato = evento.get("extendedProperties", {}).get("private", {})
+    if privato.get("sync_source"):
+        return privato["sync_source"]
+    creatore = evento.get("creator", {}).get("email", "")
+    if creatore.endswith("gserviceaccount.com") or evento.get("summary", "").upper().startswith("[RICHIESTA]"):
+        return ORIGINE_SITO
+    return ORIGINE_GOOGLE
+
+
+def corpo_evento_importato(p: Prenotazione, alloggio: str = "") -> dict:
+    """Prenotazione arrivata da agriturismo.it, da confermare. Con `alloggio` va nel calendario delle
+    richieste (così non chiude le date altrove finché Ed non la conferma)."""
     titolo = f"agriturismo.it – {p.titolo}" if p.titolo else "agriturismo.it – Prenotazione"
+    privato = {"sync_source": ORIGINE_AGRI, "sync_uid": p.uid, "sync_stato": STATO_IN_ATTESA}
+    if alloggio:
+        privato["sync_alloggio"] = alloggio
     return {
         "summary": PREFISSO_IN_ATTESA + titolo,
         "description": ("Importata automaticamente da agriturismo.it. Confermala o rifiutala dal cruscotto. "
@@ -339,11 +359,27 @@ def corpo_evento_importato(p: Prenotazione) -> dict:
         "start": {"date": p.inizio.isoformat()},
         "end": {"date": p.fine.isoformat()},
         "status": "tentative",
-        "transparency": "opaque",
+        "transparency": "transparent" if alloggio else "opaque",
         "colorId": "6",
-        "extendedProperties": {"private": {"sync_source": ORIGINE_AGRI, "sync_uid": p.uid,
-                                           "sync_stato": STATO_IN_ATTESA}},
+        "extendedProperties": {"private": privato},
     }
+
+
+COPIA_EVENTO = ("summary", "description", "start", "end", "colorId")
+
+
+def corpo_in_richieste(evento: dict, alloggio: str) -> dict:
+    """Copia di una richiesta in attesa per il calendario delle richieste: ricorda l'alloggio, l'evento
+    di partenza (per non copiarla due volte) e quando è arrivata."""
+    privato = dict(evento.get("extendedProperties", {}).get("private", {}))
+    privato.setdefault("sync_source", origine_evento(evento))
+    privato.setdefault("sync_origine_id", evento["id"])
+    if evento.get("created"):
+        privato.setdefault("sync_ricevuta", evento["created"])
+    privato.update(sync_alloggio=alloggio, sync_stato=STATO_IN_ATTESA)
+    corpo = {k: evento[k] for k in COPIA_EVENTO if k in evento}
+    corpo.update(status="tentative", transparency="transparent", extendedProperties={"private": privato})
+    return corpo
 
 
 # --------------------------------------------------------------------------- #
@@ -363,10 +399,13 @@ def _intervalli(notti: Iterable[dt.date]) -> list[tuple[dt.date, dt.date]]:
 def importa_da_agriturismo(
     alloggio: dict, native: list[Prenotazione], importate: dict[str, Prenotazione],
     google, oggi: dt.date, tz: ZoneInfo, dry_run: bool, scarica: Callable[[str], str], esito: Esito,
-    rifiutate: set[str] | None = frozenset(),
+    rifiutate: set[str] | None = frozenset(), cal_richieste: str = "",
 ) -> None:
     """`rifiutate`: UID delle prenotazioni del portale che Ed ha rifiutato o annullato (spostate
-    nell'archivio): non vanno reimportate. None = archivio non leggibile → import saltato per sicurezza."""
+    nell'archivio): non vanno reimportate. None = archivio non leggibile → import saltato per sicurezza.
+    `importate`: quelle già in Google, sia nell'alloggio (confermate) sia tra le richieste (in attesa).
+    Le nuove vanno nel calendario delle richieste `cal_richieste`, se c'è: finché Ed non le conferma
+    non chiudono le date sul sito e su YesAlps."""
     nome, calendario = alloggio["nome"], alloggio["google_calendar_id"]
     url = (alloggio.get("agriturismo_it_export_url") or "").strip()
     if not url:
@@ -382,7 +421,7 @@ def importa_da_agriturismo(
         return
 
     tutte = leggi_ics(testo, ORIGINE_AGRI, tz)
-    periodi_nativi = {(p.inizio, p.fine) for p in native}
+    periodi_nativi = {(p.inizio, p.fine) for p in native if p.blocca()}   # solo queste vanno nel nostro feed
     dal_portale = [
         p for p in tutte
         if p.fine > oggi
@@ -399,13 +438,16 @@ def importa_da_agriturismo(
         if esistente is None:
             esito.messaggi.append(f"🕓 {nome}: nuova prenotazione da agriturismo.it {periodo(p.inizio, p.fine)} "
                                   "– da confermare nel cruscotto")
-            google_id = None if dry_run else google.crea(calendario, corpo_evento_importato(p))["id"]
-            importate[p.uid] = dataclasses.replace(p, google_id=google_id, stato=STATO_IN_ATTESA)
+            dove = cal_richieste or calendario
+            corpo = corpo_evento_importato(p, nome if cal_richieste else "")
+            google_id = None if dry_run else google.crea(dove, corpo)["id"]
+            importate[p.uid] = dataclasses.replace(p, google_id=google_id, stato=STATO_IN_ATTESA,
+                                                   calendario=cal_richieste or None)
         elif (esistente.inizio, esistente.fine) != (p.inizio, p.fine):
             esito.messaggi.append(f"✏️ {nome}: prenotazione agriturismo.it spostata "
                                   f"{periodo(esistente.inizio, esistente.fine)} ⇒ {periodo(p.inizio, p.fine)}")
             if not dry_run:
-                google.aggiorna(calendario, esistente.google_id,
+                google.aggiorna(esistente.calendario or calendario, esistente.google_id,
                                 {"start": {"date": p.inizio.isoformat()}, "end": {"date": p.fine.isoformat()}})
             importate[p.uid] = dataclasses.replace(esistente, inizio=p.inizio, fine=p.fine)
 
@@ -417,31 +459,81 @@ def importa_da_agriturismo(
     for p in sparite:
         esito.messaggi.append(f"❌ {nome}: prenotazione agriturismo.it annullata {periodo(p.inizio, p.fine)}")
         if not dry_run and p.google_id:
-            google.elimina(calendario, p.google_id)
+            google.elimina(p.calendario or calendario, p.google_id)
         del importate[p.uid]
+
+
+def sposta_in_richieste(
+    alloggio: dict, eventi: list[dict], google, cal_richieste: str, richieste: list[dict] | None,
+    oggi: dt.date, tz: ZoneInfo, dry_run: bool, esito: Esito,
+) -> list[dict]:
+    """Le richieste in attesa trovate nel calendario dell'alloggio (es. quelle che scrive il sito) passano
+    nel calendario delle richieste: lì non chiudono le date, nemmeno sul sito, che conta come occupato
+    qualunque evento dell'alloggio. Prima la copia, poi la cancellazione: se qualcosa va storto non si
+    perde nulla, e al giro dopo la copia già fatta viene riconosciuta (sync_origine_id).
+    `richieste` = eventi già nel calendario delle richieste per questo alloggio (la lista si allunga con
+    le copie); None = non leggibile → niente spostamenti. Restituisce gli eventi rimasti nell'alloggio."""
+    nome, calendario = alloggio["nome"], alloggio["google_calendar_id"]
+    da_spostare = [ev for ev in eventi if (p := da_evento_google(ev, tz))
+                   and p.stato == STATO_IN_ATTESA and p.fine > oggi]
+    if not da_spostare:
+        return eventi
+    if richieste is None:
+        esito.errori.append(f"⚠️ {nome}: calendario delle richieste non leggibile, {len(da_spostare)} richieste "
+                            "in attesa non spostate (il sito le vede ancora occupate).")
+        return eventi
+    gia_copiate = {ev.get("extendedProperties", {}).get("private", {}).get("sync_origine_id") for ev in richieste}
+    for ev in da_spostare:
+        p = da_evento_google(ev, tz)
+        if dry_run:
+            richieste.append(dict(corpo_in_richieste(ev, nome), id=f"prova-{ev['id']}"))
+        else:
+            if ev["id"] not in gia_copiate:
+                richieste.append(google.crea(cal_richieste, corpo_in_richieste(ev, nome)))
+            google.elimina(calendario, ev["id"])
+        esito.messaggi.append(f"📥 {nome}: richiesta {periodo(p.inizio, p.fine)} tra quelle da confermare "
+                              "(date libere finché non la confermi)")
+    spostati = {ev["id"] for ev in da_spostare}
+    return [ev for ev in eventi if ev["id"] not in spostati]
 
 
 def sincronizza_alloggio(
     alloggio: dict, google, stato: dict, generale: dict, oggi: dt.date,
     dry_run: bool = False, scarica: Callable[[str], str] = scarica_ics,
     promemoria_yesalps: bool = True, rifiutate_agri: set[str] | None = frozenset(),
+    cal_richieste: str = "", richieste: list[dict] | None = (),
 ) -> Esito:
+    """`cal_richieste`: calendario delle richieste da confermare ("" = non usato: le richieste in attesa
+    restano nell'alloggio, comunque senza chiudere le date sui portali). `richieste`: i suoi eventi in
+    attesa per questo alloggio; None = calendario non leggibile → niente spostamenti né import da
+    agriturismo.it (non si saprebbe quali prenotazioni del portale sono già registrate)."""
     esito = Esito()
     nome, calendario = alloggio["nome"], alloggio["google_calendar_id"]
     tz = ZoneInfo(generale.get("fuso_orario", "Europe/Rome"))
     orizzonte = oggi + dt.timedelta(days=31 * int(generale.get("mesi_avanti", 18)))
+    richieste = None if richieste is None else list(richieste)
 
-    # 1. Google Calendar
-    blocca_richieste = bool(generale.get("blocca_richieste", True))
-    prenotazioni = [p for ev in google.elenca(calendario, oggi - UN_GIORNO, orizzonte)
-                    if (p := da_evento_google(ev, tz))]
+    # 1. Google Calendar (le richieste in attesa passano nel calendario delle richieste)
+    eventi = google.elenca(calendario, oggi - UN_GIORNO, orizzonte)
+    if cal_richieste:
+        eventi = sposta_in_richieste(alloggio, eventi, google, cal_richieste, richieste, oggi, tz, dry_run, esito)
+    prenotazioni = [p for ev in eventi if (p := da_evento_google(ev, tz))]
+    in_attesa = [dataclasses.replace(p, calendario=cal_richieste) for ev in (richieste or [])
+                 if (p := da_evento_google(ev, tz))] if cal_richieste else []
     native = [p for p in prenotazioni if p.origine != ORIGINE_AGRI]   # Google, sito, cruscotto, YesAlps
-    importate = {p.uid: p for p in prenotazioni if p.origine == ORIGINE_AGRI}
-    log.info("%s: %d prenotazioni in Google (%d importate da agriturismo.it)", nome, len(prenotazioni), len(importate))
+    importate = {p.uid: p for p in prenotazioni + in_attesa if p.origine == ORIGINE_AGRI}
+    log.info("%s: %d prenotazioni in Google (%d importate da agriturismo.it), %d richieste in attesa",
+             nome, len(prenotazioni), len(importate), len(in_attesa))
 
     # 2. agriturismo.it -> Google
-    importa_da_agriturismo(alloggio, native, importate, google, oggi, tz, dry_run, scarica, esito, rifiutate_agri)
-    tutte = [p for p in native + list(importate.values()) if p.blocca(blocca_richieste)]
+    if cal_richieste and richieste is None:
+        if (alloggio.get("agriturismo_it_export_url") or "").strip():
+            esito.errori.append(f"⚠️ {nome}: calendario delle richieste non leggibile, import da agriturismo.it "
+                                "saltato (altrimenti si duplicherebbero le prenotazioni in attesa).")
+    else:
+        importa_da_agriturismo(alloggio, native, importate, google, oggi, tz, dry_run, scarica, esito,
+                               rifiutate_agri, cal_richieste)
+    tutte = [p for p in native + list(importate.values()) if p.blocca()]
 
     # 3. Feed iCal per agriturismo.it (senza le prenotazioni che arrivano già da lì)
     file_feed = (alloggio.get("feed_file") or "").strip()
@@ -660,6 +752,26 @@ def importa_richieste_yesalps(config: dict, google, client, dry_run: bool, stato
     return messaggi, errori
 
 
+def richieste_per_alloggio(google, config: dict, oggi: dt.date) -> dict[str, list[dict]] | None:
+    """Richieste in attesa del calendario delle richieste, divise per alloggio (`sync_alloggio`).
+    Quelle senza alloggio (YesAlps "da assegnare") non entrano. None = calendario non leggibile."""
+    cal = (config.get("yesalps", {}) or {}).get("calendario_richieste", "") or ""
+    if not cal:
+        return {}
+    mesi = int(config.get("generale", {}).get("mesi_avanti", 18))
+    try:
+        eventi = google.elenca(cal, oggi - UN_GIORNO, oggi + dt.timedelta(days=31 * mesi))
+    except Exception:  # noqa: BLE001
+        log.exception("Calendario delle richieste non leggibile")
+        return None
+    gruppi: dict[str, list[dict]] = {}
+    for ev in eventi:
+        alloggio = ev.get("extendedProperties", {}).get("private", {}).get("sync_alloggio")
+        if alloggio and stato_evento(ev) == STATO_IN_ATTESA:
+            gruppi.setdefault(alloggio, []).append(ev)
+    return gruppi
+
+
 def uid_rifiutate_agriturismo(google, generale: dict) -> set[str] | None:
     """UID delle prenotazioni agriturismo.it rifiutate o annullate da Ed (nel calendario d'archivio).
     Insieme vuoto se l'archivio non è configurato; None se non si riesce a leggerlo."""
@@ -718,11 +830,15 @@ def main(argv: list[str] | None = None) -> int:
             errori.append(f"⚠️ YesAlps: prenotazioni non lette ({errore}).")
 
     rifiutate_agri = uid_rifiutate_agriturismo(google, generale)
+    cal_richieste = (config.get("yesalps", {}) or {}).get("calendario_richieste", "") or ""
+    richieste = richieste_per_alloggio(google, config, oggi)
     notti_per_alloggio: dict[str, set[dt.date]] = {}
     for alloggio in config["alloggi"]:
         try:
             esito = sincronizza_alloggio(alloggio, google, stato, generale, oggi, args.dry_run,
-                                         promemoria_yesalps=not yesalps_auto, rifiutate_agri=rifiutate_agri)
+                                         promemoria_yesalps=not yesalps_auto, rifiutate_agri=rifiutate_agri,
+                                         cal_richieste=cal_richieste,
+                                         richieste=None if richieste is None else richieste.get(alloggio["nome"], []))
         except Exception as errore:  # noqa: BLE001
             log.exception("Errore su %s", alloggio["nome"])
             errori.append(f"⚠️ {alloggio['nome']}: errore imprevisto ({errore})")

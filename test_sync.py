@@ -103,13 +103,19 @@ class TestSync(unittest.TestCase):
         self.assertEqual(feed.count("BEGIN:VEVENT"), 2)       # solo prenotazioni native
         self.assertNotIn("Rossi", feed)                         # nessun nome ospite nel feed
         self.assertIn("primo avvio", esito.messaggi[-1])
-        self.assertEqual(len(stato["Camera"]["notti_yesalps"]), 2 + 2 + 3)
+        # quella di agriturismo.it entra "da confermare": non chiude le date finché Ed non la conferma
+        self.assertEqual(len(stato["Camera"]["notti_yesalps"]), 2 + 2)
         self.assertFalse(esito.errori)
 
     def test_spostamento_annullamento_e_diff_yesalps(self):
+        import prenotazioni as pr
         google = GoogleFinto([ev("g1", "2026-12-05", "2026-12-07")])
         stato = {}
         self.esegui(google, stato)
+        # Ed conferma la prenotazione arrivata da agriturismo.it: solo da qui chiude le date
+        (importato,) = [e for e in google.eventi.values() if e.get("extendedProperties")]
+        pr.conferma(google, pr.voce_da_evento(self.alloggio, importato, TZ))
+        self.assertIn("CHIUDI 20/12/2026 → 23/12/2026", "\n".join(self.esegui(google, stato).messaggi))
         # agriturismo.it sposta la prenotazione e l'utente aggiunge una prenotazione in Google
         google.eventi["g3"] = ev("g3", "2027-01-10", "2027-01-12")
         spostata = ICS_AGRI.replace("20261220", "20261221").replace("20261223", "20261224")
@@ -292,27 +298,76 @@ class TestYesAlps(unittest.TestCase):
 
 
 class TestRichiesteDalSito(unittest.TestCase):
-    def evento(self):
-        return dict(ev("r1", "2026-12-30", "2027-01-03", "[RICHIESTA] Isabella"), status="tentative")
+    """Regola di Ed (7/12/2026): una richiesta da confermare non chiude le date da nessuna parte; si
+    chiudono solo quando Ed la conferma, dopo l'accredito della caparra."""
 
-    def esegui(self, eventi, blocca):
+    def evento(self, **altro):
+        return dict(ev("r1", "2026-12-30", "2027-01-03", "[RICHIESTA] Isabella"), status="tentative",
+                    created="2026-11-30T18:05:00.000Z", cal="x",
+                    creator={"email": "booking-calendar-bot@alpesdoc-sito.iam.gserviceaccount.com"}, **altro)
+
+    def esegui(self, google, **opzioni):
         with tempfile.TemporaryDirectory() as cartella:
             return s.sincronizza_alloggio(
                 {"nome": "Isabella", "google_calendar_id": "x", "feed_file": "f.ics"},
-                GoogleFinto(eventi), {}, {"cartella_feed": cartella, "blocca_richieste": blocca}, OGGI)
+                google, {}, {"cartella_feed": cartella}, OGGI, **opzioni)
 
-    def test_richiesta_in_attesa_blocca_per_default(self):
+    def test_richiesta_in_attesa_non_blocca(self):
         p = s.da_evento_google(self.evento(), TZ)
         self.assertEqual((p.inizio, p.fine, p.stato), (dt.date(2026, 12, 30), dt.date(2027, 1, 3), s.STATO_IN_ATTESA))
-        self.assertEqual(len(self.esegui([self.evento()], True).notti), 4)
+        self.assertFalse(p.blocca())
+        self.assertEqual(self.esegui(GoogleFinto([self.evento()])).notti, set())
 
-    def test_richiesta_non_blocca_se_disattivato(self):
-        self.assertEqual(self.esegui([self.evento()], False).notti, set())
+    def test_confermata_blocca(self):
+        confermata = self.evento(extendedProperties={"private": {"sync_stato": "confermata"}})
+        self.assertEqual(len(self.esegui(GoogleFinto([confermata])).notti), 4)
 
     def test_rifiutata_non_blocca(self):
-        rifiutata = dict(self.evento(), transparency="transparent",
-                         extendedProperties={"private": {"sync_stato": "rifiutata"}})
-        self.assertEqual(self.esegui([rifiutata], True).notti, set())
+        rifiutata = self.evento(transparency="transparent", extendedProperties={"private": {"sync_stato": "rifiutata"}})
+        self.assertEqual(self.esegui(GoogleFinto([rifiutata])).notti, set())
+
+    def test_spostata_tra_le_richieste_una_volta_sola(self):
+        """Il sito conta come occupato ogni evento dell'alloggio: la richiesta passa nel calendario delle
+        richieste (copia, poi cancellazione). Se la cancellazione non era riuscita, niente seconda copia."""
+        import prenotazioni as pr
+        g = GoogleCalendariMultipli([self.evento()])
+        esito = self.esegui(g, cal_richieste="rich", richieste=[])
+        (copia,) = g.eventi.values()
+        privato = copia["extendedProperties"]["private"]
+        self.assertEqual((copia["cal"], copia["status"], copia["transparency"]), ("rich", "tentative", "transparent"))
+        self.assertEqual((privato["sync_alloggio"], privato["sync_stato"], privato["sync_origine_id"],
+                          privato["sync_source"], privato["sync_ricevuta"]),
+                         ("Isabella", "in_attesa", "r1", "sito", "2026-11-30T18:05:00.000Z"))
+        self.assertEqual((esito.notti, esito.errori), (set(), []))
+        self.assertIn("date libere finché non la confermi", esito.messaggi[0])
+        self.assertNotIn("Isabella -", " ".join(esito.messaggi))       # registro pubblico: niente nomi
+        g.eventi["r1"] = self.evento()                                    # cancellazione non riuscita
+        self.esegui(g, cal_richieste="rich", richieste=[copia])
+        self.assertEqual([e["cal"] for e in g.eventi.values()], ["rich"])
+        g.eventi["r1"] = self.evento()                                    # calendario delle richieste illeggibile
+        esito = self.esegui(g, cal_richieste="rich", richieste=None)
+        self.assertIn("non leggibile", esito.errori[0])
+        self.assertIn("r1", g.eventi)
+        del g.eventi["r1"]
+        # Il cruscotto la mostra come richiesta di Isabella, ricevuta quando il sito l'ha scritta
+        config = {"yesalps": {"calendario_richieste": "rich"},
+                  "alloggi": [{"nome": "Isabella", "google_calendar_id": "x", "feed_file": "f.ics"}]}
+        (v,), errori = pr.elenca(g, config, OGGI, OGGI, TZ)
+        self.assertEqual((v.alloggio, v.stato, v.origine, v.ospite, errori), ("Isabella", "in_attesa", "sito",
+                                                                              "Isabella", []))
+        self.assertEqual(v.ricevuta, dt.datetime(2026, 11, 30, 19, 5, tzinfo=TZ))
+        # Conferma (caparra arrivata): torna nel calendario dell'alloggio e chiude le date ovunque
+        pr.conferma(g, v, config)
+        (confermata,) = g.eventi.values()
+        privato = confermata["extendedProperties"]["private"]
+        self.assertEqual((confermata["cal"], confermata["status"], confermata["transparency"]),
+                         ("x", "confirmed", "opaque"))
+        self.assertEqual((privato["sync_stato"], privato["sync_origine_id"], privato["sync_ricevuta"]),
+                         ("confermata", "r1", "2026-11-30T18:05:00.000Z"))
+        self.assertNotIn("sync_alloggio", privato)
+        self.assertTrue(confermata["summary"].startswith("[CONFERMATA]"))
+        esito = self.esegui(g, cal_richieste="rich", richieste=[])
+        self.assertEqual((len(esito.notti), esito.messaggi), (4, []))
 
 
 ICS_UNA = ICS_AGRI.split("BEGIN:VEVENT")[0] + "BEGIN:VEVENT" + ICS_AGRI.split("BEGIN:VEVENT")[1] + "END:VCALENDAR\r\n"
@@ -339,14 +394,41 @@ class TestStatiAgriturismo(unittest.TestCase):
         self.assertEqual(evento["status"], "tentative")
         self.assertTrue(evento["summary"].startswith("[DA CONFERMARE]"))
         self.assertIn("da confermare", esito.messaggi[0])
-        self.assertEqual(len(esito.notti), 3)
+        self.assertEqual(esito.notti, set())             # da confermare: date ancora libere
         voce = pr.voce_da_evento(self.alloggio, evento, TZ)
         self.assertEqual((voce.origine_leggibile, voce.stato), ("agriturismo.it", "in_attesa"))
         pr.rifiuta(google, voce)
         esito = self.esegui(google)
         self.assertEqual(len(google.eventi), 1)          # non ricreata
-        self.assertEqual(esito.notti, set())             # e non blocca più
+        self.assertEqual(esito.notti, set())             # e non blocca nulla
         self.assertFalse(esito.messaggi)
+
+    def test_import_tra_le_richieste_e_conferma(self):
+        import prenotazioni as pr
+        g = GoogleCalendariMultipli([])
+
+        def sync(richieste):
+            return s.sincronizza_alloggio(self.alloggio, g, {}, self.generale, OGGI, scarica=lambda u: ICS_UNA,
+                                          cal_richieste="rich", richieste=richieste)
+
+        esito = sync([])
+        (evento,) = g.eventi.values()
+        self.assertEqual((evento["cal"], evento["status"], evento["transparency"]), ("rich", "tentative", "transparent"))
+        self.assertEqual(evento["extendedProperties"]["private"]["sync_alloggio"], "Camera")
+        self.assertEqual(esito.notti, set())
+        esito = sync([evento])                            # al giro dopo la riconosce: nessun doppione
+        self.assertEqual((len(g.eventi), esito.messaggi), (1, []))
+        esito = sync(None)                                # richieste illeggibili: import saltato, lo dice
+        self.assertEqual(len(g.eventi), 1)
+        self.assertIn("non leggibile", esito.errori[0])
+        config = {"yesalps": {"calendario_richieste": "rich"}, "alloggi": [self.alloggio]}
+        (v,), _ = pr.elenca(g, config, OGGI, OGGI, TZ)
+        self.assertEqual((v.alloggio, v.origine, v.stato), ("Camera", s.ORIGINE_AGRI, s.STATO_IN_ATTESA))
+        pr.conferma(g, v, config)
+        (confermata,) = g.eventi.values()
+        self.assertEqual((confermata["cal"], confermata["status"]), ("cal", "confirmed"))
+        esito = sync([])
+        self.assertEqual((len(esito.notti), len(g.eventi), esito.messaggi), (3, 1, []))
 
 
 class GoogleCalendariMultipli(GoogleFinto):
@@ -472,6 +554,10 @@ class TestCruscotto(unittest.TestCase):
         import prenotazioni as pr
         g = self.google(dict(EVENTO_SITO))
         isabella = self.config["alloggi"][0]
+        # una richiesta in attesa non occupa: le date restano prenotabili finché Ed non la conferma
+        self.assertEqual(pr.libero(g, isabella, dt.date(2027, 1, 2), dt.date(2027, 1, 5), TZ), [])
+        (richiesta,), _ = pr.elenca(g, self.config, OGGI, OGGI, TZ)
+        pr.conferma(g, richiesta)
         self.assertTrue(pr.libero(g, isabella, dt.date(2027, 1, 2), dt.date(2027, 1, 5), TZ))
         self.assertFalse(pr.libero(g, isabella, dt.date(2027, 1, 3), dt.date(2027, 1, 5), TZ))
         pr.nuova(g, isabella, dt.date(2027, 1, 2), dt.date(2027, 1, 5), "Anna Neri", email="a@example.com")
@@ -482,6 +568,108 @@ class TestCruscotto(unittest.TestCase):
         self.assertEqual((anna.stato, anna.origine_leggibile, anna.email), ("confermata", "Cruscotto", "a@example.com"))
         with self.assertRaises(ValueError):
             pr.nuova(g, isabella, dt.date(2027, 1, 5), dt.date(2027, 1, 5), "X")
+
+    def test_nuova_da_confermare_va_tra_le_richieste(self):
+        import prenotazioni as pr
+        g = GoogleCalendariMultipli([])
+        isabella = self.config["alloggi"][0]
+        attesa = pr.nuova(g, isabella, dt.date(2027, 2, 1), dt.date(2027, 2, 3), "Bea Riva", confermata=False,
+                          richieste="rich")
+        privato = attesa["extendedProperties"]["private"]
+        self.assertEqual((attesa["cal"], attesa["status"], attesa["transparency"], privato["sync_alloggio"]),
+                         ("rich", "tentative", "transparent", "Isabella"))
+        subito = pr.nuova(g, isabella, dt.date(2027, 2, 1), dt.date(2027, 2, 3), "Bea Riva", richieste="rich")
+        self.assertEqual((subito["cal"], subito["transparency"]), ("i", "opaque"))
+        self.assertNotIn("sync_alloggio", subito["extendedProperties"]["private"])
+
+
+class TestModificaEContatti(unittest.TestCase):
+    """Pulsanti Modifica, Scrivi e Chiama della scheda; scadenza dei 7 giorni."""
+
+    def setUp(self):
+        self.config = {"yesalps": {"calendario_richieste": "rich"},
+                       "alloggi": [{"nome": "Appartamento Isabella", "google_calendar_id": "i"},
+                                   {"nome": "Camera Anemone", "google_calendar_id": "a"}]}
+
+    def voci(self, g):
+        import prenotazioni as pr
+        return pr.elenca(g, self.config, OGGI, OGGI, TZ)[0]
+
+    def test_aggiorna_descrizione_cambia_solo_le_righe_giuste(self):
+        import prenotazioni as pr
+        descrizione = EVENTO_SITO["description"]
+        nuova = pr.aggiorna_descrizione(descrizione, {"Telefono": "+39 347 1112223", "Ospiti": "4",
+                                                      "Prezzo": "", "Email": "nuova@example.com",
+                                                      "Note": "Due cani\nArrivo tardi"})
+        self.assertIn("Riferimento: ALPESDOC-X", nuova)                 # il resto non si tocca
+        self.assertIn("Telefono: +39 347 1112223", nuova)
+        self.assertIn("Ospiti: 4", nuova)
+        self.assertIn("Email: nuova@example.com", nuova)
+        self.assertNotIn("Prezzo", nuova)                               # vuoto = riga tolta
+        self.assertTrue(nuova.endswith("\n\nNote: Due cani\nArrivo tardi"))
+        self.assertNotIn("Cagnolino", nuova)
+        aggiunta = pr.aggiorna_descrizione("Nome: Paolo Gallo", {"Telefono": "333 1", "Note": "Ciao"})
+        self.assertEqual(aggiunta, "Nome: Paolo Gallo\nTelefono: 333 1\n\nNote: Ciao")
+
+    def test_modifica_richiesta_resta_tra_le_richieste(self):
+        import prenotazioni as pr
+        richiesta = dict(EVENTO_SITO, cal="rich", extendedProperties={"private": {
+            "sync_alloggio": "Appartamento Isabella", "sync_stato": "in_attesa", "sync_origine_id": "booking7e"}})
+        g = GoogleCalendariMultipli([richiesta])
+        (v,) = self.voci(g)
+        pr.modifica(g, v, self.config, alloggio="Camera Anemone", inizio=dt.date(2027, 1, 2),
+                    fine=dt.date(2027, 1, 6), campi={"Nome": "Mario Bianchi", "Ospiti": "2"})
+        (e,) = g.eventi.values()
+        self.assertEqual((e["id"], e["cal"]), ("booking7e", "rich"))     # stesso evento: date ancora libere
+        self.assertEqual(e["extendedProperties"]["private"]["sync_alloggio"], "Camera Anemone")
+        self.assertEqual(e["summary"], "[RICHIESTA] Camera Anemone - Mario Bianchi")
+        self.assertEqual((e["start"], e["end"]), ({"date": "2027-01-02"}, {"date": "2027-01-06"}))
+        (v,) = self.voci(g)
+        self.assertEqual((v.alloggio, v.ospite, v.ospiti, v.notti), ("Camera Anemone", "Mario Bianchi", "2", 4))
+
+    def test_modifica_confermata_cambia_alloggio(self):
+        import prenotazioni as pr
+        confermata = dict(EVENTO_SITO, cal="i", status="confirmed", created="2026-11-30T18:05:00.000Z",
+                          summary="[CONFERMATA] Appartamento Isabella - Mario Rossi",
+                          extendedProperties={"private": {"sync_stato": "confermata"}})
+        g = GoogleCalendariMultipli([confermata])
+        (v,) = self.voci(g)
+        pr.modifica(g, v, self.config, alloggio="Camera Anemone")
+        (e,) = g.eventi.values()
+        privato = e["extendedProperties"]["private"]
+        self.assertEqual((e["cal"], e["status"], e["summary"]),
+                         ("a", "confirmed", "[CONFERMATA] Camera Anemone - Mario Rossi"))
+        self.assertEqual((privato["sync_stato"], privato["sync_origine_id"], privato["sync_ricevuta"]),
+                         ("confermata", "booking7e", "2026-11-30T18:05:00.000Z"))
+        with self.assertRaises(ValueError):
+            pr.modifica(g, self.voci(g)[0], self.config, inizio=dt.date(2027, 1, 5), fine=dt.date(2027, 1, 5))
+
+    def test_scrivi_e_chiama(self):
+        import prenotazioni as pr
+        (v,) = self.voci(GoogleCalendariMultipli([dict(EVENTO_SITO, cal="i")]))
+        scrivi = pr.link_scrivi(v)
+        self.assertTrue(scrivi.startswith("https://outlook.office.com/mail/deeplink/compose?to=mario%40example.com"))
+        self.assertIn("subject=Alpes%20d%27OC%20%E2%80%93%20Appartamento%20Isabella%2C%20dal%2030/12/2026", scrivi)
+        self.assertIn("body=Gentile%20Mario%2C", scrivi)
+        self.assertTrue(pr.link_scrivi(v, programma="mailto").startswith("mailto:mario%40example.com?subject="))
+        self.assertEqual(pr.link_chiama("+39 333 000 0000"), "tel:+393330000000")
+        self.assertEqual(pr.link_chiama("(0171) 99.88.77"), "tel:0171998877")
+        self.assertEqual((pr.link_chiama(""), pr.link_chiama("123")), ("", ""))
+        self.assertEqual(pr.MITTENTE_PREDEFINITO, "")    # la casella vera sta solo in config.toml (repo pubblico)
+
+    def test_scadenza_sette_giorni(self):
+        import prenotazioni as pr
+        (v,) = self.voci(GoogleCalendariMultipli([dict(EVENTO_SITO, cal="i", created="2026-11-30T18:05:00.000Z")]))
+        self.assertEqual(v.ricevuta, dt.datetime(2026, 11, 30, 19, 5, tzinfo=TZ))
+        self.assertEqual(v.scadenza, dt.datetime(2026, 12, 7, 19, 5, tzinfo=TZ))
+        self.assertFalse(v.scaduta(dt.datetime(2026, 12, 7, 19, 4, tzinfo=TZ)))
+        self.assertTrue(v.scaduta(dt.datetime(2026, 12, 7, 19, 5, tzinfo=TZ)))
+        v.stato = "confermata"
+        self.assertFalse(v.scaduta(dt.datetime(2027, 1, 1, tzinfo=TZ)))     # confermata: niente scadenza
+        senza_data = dict(EVENTO_SITO, cal="i")
+        (v,) = self.voci(GoogleCalendariMultipli([senza_data]))
+        self.assertEqual((v.ricevuta, v.scadenza, v.scaduta(dt.datetime(2030, 1, 1, tzinfo=TZ))), (None, None, False))
+        self.assertIsNone(pr.ricevuta_evento({"created": "non è una data"}, TZ))
 
 
 XML_GUEST_REQUESTS = """<OTA_ResRetrieveRS xmlns="http://www.opentravel.org/OTA/2003/05" Version="7.000">
@@ -552,6 +740,8 @@ class TestYesAlpsPrenotazioni(unittest.TestCase):
         self.assertEqual(creato["cal"], "c2")                         # Isotta occupata: va su Isabella
         self.assertEqual(creato["status"], "tentative")
         self.assertIn("Lisa Muller", creato["summary"])
+        self.assertEqual(creato["extendedProperties"]["private"]["sync_ricevuta"], "2026-12-01T10:00:00")
+        self.assertEqual(pr.ricevuta_evento(creato, TZ), dt.datetime(2026, 12, 1, 10, 0, tzinfo=TZ))
         client.conferma_ricezione(registrate)
         ack = server.richieste[-1][1]
         self.assertIn('ID="YA-100"', ack)
@@ -632,14 +822,15 @@ class TestYesAlpsPrenotazioni(unittest.TestCase):
 
         alloggi = config["alloggi"]
         creati = pr.assegna(g, da_fare[0], alloggi, confermata=False)
-        self.assertEqual([c["cal"] for c in creati], ["c1", "c2"])
-        for c in creati:
+        self.assertEqual([c["cal"] for c in creati], ["rich", "rich"])      # da confermare: date ancora libere
+        for c, alloggio in zip(creati, alloggi):
             privato = c["extendedProperties"]["private"]
-            self.assertEqual((c["status"], c["transparency"], privato["sync_stato"], privato["sync_res"]),
-                             ("tentative", "opaque", STATO_IN_ATTESA, "6518772"))
+            self.assertEqual((c["status"], c["transparency"], privato["sync_stato"], privato["sync_res"],
+                              privato["sync_alloggio"]),
+                             ("tentative", "transparent", STATO_IN_ATTESA, "6518772", alloggio["nome"]))
             self.assertEqual((c["start"]["date"], c["end"]["date"]), ("2026-12-24", "2026-12-27"))
         self.assertEqual(len({c["extendedProperties"]["private"]["sync_uid"] for c in creati}), 2)
-        # le prenotazioni create bloccano le date nel cruscotto (e quindi sui portali)
+        # il cruscotto le mostra come richieste da confermare dei due alloggi
         voci, _ = pr.elenca(g, config, dt.date(2026, 12, 1), dt.date(2027, 1, 31), TZ)
         self.assertEqual(sorted(v.alloggio for v in voci if v.stato == STATO_IN_ATTESA), ["Isabella", "Isotta"])
 
@@ -652,6 +843,10 @@ class TestYesAlpsPrenotazioni(unittest.TestCase):
                          STATO_RIFIUTATA)
         with self.assertRaises(ValueError):
             pr.assegna(g, da_fare[0], [], confermata=True)
+        (confermata,) = pr.assegna(g, da_fare[0], [alloggi[0]], confermata=True)   # confermata: chiude subito
+        self.assertEqual((confermata["cal"], confermata["status"], confermata["transparency"]),
+                         ("c1", "confirmed", "opaque"))
+        self.assertNotIn("sync_alloggio", confermata["extendedProperties"]["private"])
 
         # l'ospite ritira la richiesta non ancora assegnata: segnata come ritirata, non cancellata
         g2 = GoogleCalendari([])

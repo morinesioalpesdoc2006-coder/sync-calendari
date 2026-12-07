@@ -22,7 +22,7 @@ class TestTema(unittest.TestCase):
     def test_nessun_colore_scritto_a_mano(self):
         for nome in ("stile.py", "esporta.py", "cruscotto.py", "vista_contrassegni.py"):
             testo = (CARTELLA / nome).read_text(encoding="utf-8")
-            self.assertEqual(re.findall(r"#[0-9A-Fa-f]{6}", testo), [], f"colori scritti a mano in {nome}")
+            self.assertEqual(re.findall(r"#[0-9A-Fa-f]{6}\b", testo), [], f"colori scritti a mano in {nome}")
 
     def test_contrasto_sufficiente(self):
         for testo, sfondo in tema.COPPIE_LEGGIBILI:

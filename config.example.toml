@@ -7,9 +7,6 @@ mesi_avanti = 18                               # quanto avanti guardare nel cale
 cartella_feed = "docs"                         # cartella pubblicata da GitHub Pages
 file_stato = "stato/stato.json"                # memoria tra un'esecuzione e l'altra
 credenziali_google = "service_account.json"    # ignorato se c'è GOOGLE_SERVICE_ACCOUNT_JSON
-# Le richieste dal sito (eventi "provvisori" [RICHIESTA]) bloccano le date sui portali?
-# true = sì, evita doppie prenotazioni mentre decidi; false = solo le prenotazioni confermate.
-blocca_richieste = true
 # Calendario dove finiscono le richieste rifiutate e le prenotazioni annullate dal cruscotto.
 # Toglierle dal calendario dell'alloggio serve al sito alpesdoc.com, che conta come occupato
 # qualunque evento lì. Vuoto = restano nell'alloggio (il sito non libera le date).
@@ -34,9 +31,10 @@ client_id = "alpesdoc-sync"
 # Scarica da YesAlps richieste e prenotazioni (AlpineBits GuestRequests) e le mette "da confermare".
 # Da attivare solo se YesAlps conferma che il suo server lo supporta.
 importa_prenotazioni = false
-# Calendario Google dove finiscono le richieste YesAlps SENZA alloggio (es. preventivi per gruppi):
-# non blocca date; dal cruscotto scegli gli alloggi e le date vengono bloccate lì.
-# Vuoto = per queste richieste solo un avviso.
+# Calendario Google delle richieste DA CONFERMARE (sito, agriturismo.it, YesAlps, inserite da te):
+# stanno qui, con l'alloggio segnato, così le date restano libere ovunque (anche sul sito) finché
+# non le confermi dal cruscotto. Qui arrivano anche le richieste YesAlps senza alloggio.
+# Vuoto = le richieste restano nel calendario dell'alloggio e il sito le vede come occupate.
 calendario_richieste = ""
 
 # Cruscotto (cruscotto.py)
@@ -48,6 +46,10 @@ branch = "main"
 # Link mostrati come promemoria quando una prenotazione arriva da un portale
 link_agriturismo_it = ""         # pagina dell'area riservata di agriturismo.it
 link_yesalps = ""                # pagina di accesso a YesAlps
+# Pulsante "Scrivi" agli ospiti: "outlook" = Outlook sul web (Microsoft 365), l'email parte dalla
+# casella con cui sei entrato; "mailto" = programma di posta del dispositivo.
+email_programma = "outlook"
+email_mittente = ""              # casella da cui scrivi agli ospiti, mostrata come promemoria sul pulsante
 
 # Un blocco [[alloggi]] per ogni camera/appartamento con un calendario separato sui portali.
 [[alloggi]]

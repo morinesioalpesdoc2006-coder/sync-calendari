@@ -7,39 +7,52 @@ tiene allineati agriturismo.it e YesAlps.
 ## Come funziona una prenotazione
 
 ```
- Sito web ─┐
- agriturismo.it ─┼─►  🕓 IN ATTESA  ──►  ✅ Conferma  ──►  CONFERMATA (date chiuse ovunque)
- YesAlps ─┘        (date già bloccate)    ❌ Rifiuta   ──►  RIFIUTATA  (date di nuovo libere)
- Cruscotto ─────────────────────────────────────────────►  CONFERMATA (o in attesa, a scelta)
+ Sito web ───────┐
+ agriturismo.it ─┼─►  DA CONFERMARE  ──►  Conferma  ──►  CONFERMATA (date chiuse ovunque)
+ YesAlps ────────┘   (date libere)         Rifiuta   ──►  RIFIUTATA  (nell'archivio)
+ Cruscotto ──────────────────────────────────────────►  CONFERMATA (o da confermare, a scelta)
 ```
 
 1. **Arriva una richiesta**, dal sito, da agriturismo.it o da YesAlps. Compare nel cruscotto in
-   *Da confermare* e le sue date vengono **bloccate subito** su tutti i calendari, così nessun altro
-   prenota le stesse notti mentre decidi.
-2. **Conferma** dal cruscotto: la prenotazione diventa definitiva e i portali la registrano come date occupate.
-3. **Rifiuta**: le date tornano libere su tutti i portali alla sincronizzazione successiva.
+   *Prenotazioni → Da gestire* e sta nel calendario Google delle richieste (`[yesalps].calendario_richieste`,
+   "Richieste da confermare"): **non blocca nessuna data**. Le richieste che il sito scrive nel calendario
+   dell'alloggio vengono spostate lì alla sincronizzazione successiva (entro un quarto d'ora).
+2. **Conferma** dal cruscotto quando è arrivata la caparra: la prenotazione passa nel calendario
+   dell'alloggio e le date si chiudono ovunque (sul sito subito, sui portali alla sincronizzazione successiva).
+3. **Rifiuta**: la richiesta va nell'archivio; le sue date non sono mai state chiuse.
 4. Dopo ogni decisione il cruscotto prepara un **messaggio per l'ospite**, già scritto: un pulsante lo apre
    in WhatsApp (se c'è il telefono), un altro nel programma di posta (se c'è l'email).
 
+Finché una richiesta non è confermata, qualcun altro può prenotare le stesse date: il cruscotto lo segnala
+sulla scheda ("Date già occupate da una prenotazione confermata").
+
 ### Le pagine del cruscotto
-Menu in alto (sul telefono si apre con il pulsante **»** in alto a sinistra):
+In basso c'è la barra con **Home**, **Prenotazioni** e **Contrassegni**.
 
 | Pagina | A cosa serve |
 |---|---|
-| **Oggi** | Chi arriva e chi parte, alloggi liberi stanotte, richieste da decidere, prossimi arrivi |
-| **Richieste** | Conferma o rifiuta (con una finestra di conferma); assegna le richieste YesAlps senza alloggio |
-| **Calendario** | Il mese di tutti gli alloggi, con il nome dell'ospite su ogni prenotazione |
-| **Nuova prenotazione** | Quattro passi: date e notti, alloggio (🟢 libero / 🔴 occupato), ospite, stato |
-| **Prenotazioni** | Ricerca per nome, telefono o email; filtri; annullamento |
+| **Home** | Due grandi riquadri: Prenotazioni (quante da confermare, quante in ritardo) e Contrassegni |
+| **Prenotazioni → Da gestire** | Le richieste da confermare, in ordine di ricezione (più recenti o più vecchie) o di arrivo; le richieste YesAlps senza alloggio |
+| **Prenotazioni → Calendario** | Il mese di tutti gli alloggi, con il nome dell'ospite su ogni prenotazione |
+| **Prenotazioni → Tutte** | Ricerca per nome, telefono o email; filtri; modifica e annullamento |
+| **Nuova prenotazione** | Quattro passi: date e notti, alloggio (libero / occupato), ospite, stato |
 | **Contrassegni** | Registri di alcol, bottiglie e contrassegni |
+
+Ogni scheda mostra in alto **da dove arriva** (Sito alpesdoc.com, agriturismo.it, YesAlps, Google Calendar) e,
+a destra, lo stato, **quando è arrivata** e **entro quando gestirla** (7 giorni). Poi i pulsanti:
+- **Chiama** (apre il telefono) e **Scrivi**: apre un'email già impostata in Outlook sul web (Microsoft 365),
+  che parte dalla casella con cui sei entrato. In `[cruscotto]`: `email_mittente` è la casella da usare
+  (mostrata come promemoria), `email_programma = "mailto"` usa invece il programma di posta del dispositivo;
+- **Conferma** (verde) · **Modifica** (ocra: date, alloggio, dati dell'ospite, prezzo e note, per gli accordi
+  presi dopo, per esempio in chat) · **Rifiuta** (rosso). Le prenotazioni confermate hanno **Modifica** e **Annulla**.
+
+**Promemoria a 7 giorni.** Se una richiesta resta senza risposta per 7 giorni, sulla scheda compare
+"Scaduta" in rosso, in Home "N in ritardo" e sul telefono arriva una notifica (una sola volta per richiesta).
 
 Sotto ogni elenco (prenotazioni, calendario del mese, registri, movimenti, % alcolato) ci sono tre pulsanti:
 **Excel**, **PDF** (con logo, pronto da stampare; il calendario esce come griglia del mese) e
 **Invia su WhatsApp**: dal telefono apre il menu Condividi con il PDF allegato, dal computer apre WhatsApp
 con l'elenco in testo. L'aspetto riprende colori, logo e caratteri del sito (`stile.py`, `.streamlit/config.toml`).
-
-Preferisci che le richieste non blocchino nulla finché non confermi? Imposta `blocca_richieste = false`
-nella sezione `[generale]`.
 
 | Piattaforma | Cosa fa il programma | Automatico? |
 |---|---|---|
@@ -61,7 +74,10 @@ Le date invece si aggiornano da sole.
 
 - Usa il **cruscotto** per inserire, confermare, rifiutare e annullare. Evita di modificare a mano gli
   eventi in Google Calendar: funziona lo stesso, ma il cruscotto è più sicuro (controlla le sovrapposizioni).
-- Ogni alloggio ha il suo calendario Google dedicato.
+- Ogni alloggio ha il suo calendario Google dedicato: contiene solo le prenotazioni **confermate**.
+- Le richieste da confermare stanno nel calendario "Richieste da confermare" (`[yesalps].calendario_richieste`),
+  con il nome dell'alloggio scritto nell'evento: lì non bloccano nulla. Alla conferma il cruscotto le sposta
+  nel calendario dell'alloggio.
 - Un evento creato a mano in Google Calendar conta come prenotazione confermata. Se lo segni come "Disponibile"
   non blocca agriturismo.it e YesAlps, **ma il sito alpesdoc.com lo conta comunque come occupato**: per
   liberare le date sul sito l'evento va tolto dal calendario dell'alloggio.
@@ -176,8 +192,9 @@ e `github_repo` compilato in `[cruscotto]`, il cruscotto lancia la sincronizzazi
 ### 7. Prenotazioni da YesAlps nel cruscotto
 Se YesAlps conferma che il suo server permette di leggere le prenotazioni (AlpineBits *GuestRequests*),
 imposta `importa_prenotazioni = true` nella sezione `[yesalps]`. Le richieste arriveranno nel cruscotto
-"da confermare", con nome, contatti e note dell'ospite. L'alloggio viene scelto in base al codice della
-tipologia (`yesalps_codice_categoria`); se più alloggi hanno lo stesso codice, va nel primo libero.
+"da confermare" (nel calendario delle richieste: non bloccano date), con nome, contatti e note dell'ospite.
+L'alloggio viene scelto in base al codice della tipologia (`yesalps_codice_categoria`); se più alloggi hanno
+lo stesso codice, va nel primo libero. Le richieste senza alloggio compaiono in "Da assegnare a un alloggio".
 
 ---
 

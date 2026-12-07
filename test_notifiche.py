@@ -107,6 +107,48 @@ class TestNovita(unittest.TestCase):
         self.assertEqual(riassunto[0]["titolo"], "5 novità da gestire")
 
 
+class TestScadute(unittest.TestCase):
+    """Richieste senza risposta da 7 giorni: un promemoria sul telefono, una volta sola."""
+    ADESSO = dt.datetime(2026, 12, 7, 9, 0, tzinfo=dt.timezone.utc)
+
+    def in_attesa(self, id_evento, giorni_fa, **altro):
+        v = voce(id_evento, **altro)
+        v.ricevuta = self.ADESSO - dt.timedelta(days=giorni_fa)
+        return v
+
+    def test_promemoria_una_volta_sola(self):
+        stato = {}
+        voci = [self.in_attesa("vecchia", 9), self.in_attesa("nuova", 2), self.in_attesa("conf", 30, stato="confermata")]
+        richiesta = self.in_attesa("r1", 8, origine="yesalps", res="6518772")
+        (prima, seconda) = n.trova_scadute(voci, [richiesta], stato, self.ADESSO)
+        self.assertEqual((prima.chiave, prima.titolo), ("ev:vecchia", "Richiesta in attesa da 9 giorni"))
+        self.assertEqual(prima.testo, "Giulia Ferrero · Panorama · sab 12 → lun 14 dic. Confermala o rifiutala.")
+        self.assertIn("alloggio da scegliere", seconda.testo)
+        self.assertEqual(n.trova_scadute(voci, [richiesta], stato, self.ADESSO), [])      # già avvisato
+        # gestita (sparisce dall'elenco): dimenticata
+        n.trova_scadute(voci[1:], [], stato, self.ADESSO)
+        self.assertEqual(stato["_notifiche"]["scadute"], [])
+
+    def test_soggiorno_passato_o_senza_data_niente_promemoria(self):
+        passata = self.in_attesa("p", 20, inizio=dt.date(2026, 11, 20), fine=dt.date(2026, 11, 22))
+        senza = voce("s")
+        self.assertEqual(n.trova_scadute([passata, senza], [], {}, self.ADESSO), [])
+
+    def test_spostata_tra_le_richieste_resta_la_stessa(self):
+        """Quando la sincronizzazione sposta una richiesta del sito nel calendario delle richieste (nuovo id),
+        non deve tornare a essere una novità."""
+        stato = {"_notifiche": {"viste": ["ev:booking7e"], "salutati": []}}
+        spostata = voce("nuovo-id")
+        spostata.evento["extendedProperties"]["private"]["sync_origine_id"] = "booking7e"
+        self.assertEqual(n.chiave_voce(spostata), "ev:booking7e")
+        self.assertEqual(n.trova_novita([spostata], [], stato), [])
+
+    def test_promemoria_tanti_in_un_messaggio(self):
+        tante = [n.Novita(f"k{i}", "Richiesta in attesa da 8 giorni", f"testo {i}") for i in range(4)]
+        (messaggio,) = n.messaggi_da_inviare(tante, "richieste in attesa da tempo")
+        self.assertEqual((messaggio["titolo"], messaggio["tag"]), ("4 richieste in attesa da tempo", "riepilogo-richieste"))
+
+
 class TestInvio(unittest.TestCase):
     """Cifra davvero il messaggio come per Apple/Google e controlla che il telefono lo possa leggere."""
 
