@@ -126,6 +126,15 @@ h1 {{ font-size: 2.3rem !important; }}
 .st-key-azione-principale .stButton button {{ background: var(--prenotazioni) !important;
   border: 2px solid var(--prenotazioni) !important; border-radius: 0.8rem; }}
 .st-key-azione-principale .stButton button * {{ color: var(--bianco) !important; font-size: 1.1rem; }}
+/* Calendario: "Nuova prenotazione" larga e, accanto, l'assistente vocale con il solo microfono */
+.st-key-riga-cal-nuova {{ gap: 0.6rem; }}
+.st-key-riga-cal-nuova > .st-key-azione-principale {{ flex: 1 1 auto; min-width: 0; }}
+.st-key-cal-assistente {{ flex: 0 0 auto; }}
+.st-key-cal-assistente button {{ width: 3.6rem; min-width: 3.6rem; padding: 0 !important; border-radius: 0.8rem;
+  border-color: var(--prenotazioni) !important; }}
+.st-key-cal-assistente button p {{ display: none; }}
+.st-key-cal-assistente button [data-testid="stIconMaterial"] {{ font-size: 1.9rem; color: var(--prenotazioni);
+  margin: 0; }}
 [class*="st-key-blocco-"] .stPageLink a:hover {{ filter: brightness(1.08); }}
 /* Bollini in alto a destra, uno sotto l'altro (es. "4 da confermare" e, in rosso, "1 in ritardo") */
 .distintivi {{ position: absolute; top: 1.6rem; right: 1.6rem; z-index: 2; pointer-events: none;

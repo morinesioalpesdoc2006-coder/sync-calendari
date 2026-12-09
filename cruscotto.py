@@ -1049,15 +1049,6 @@ def elenco_mese_html(voci: list[pr.Voce]) -> str:
 
 def vista_calendario() -> None:
     anno, mese = st.session_state.setdefault("cal_mese", (CTX.oggi.year, CTX.oggi.month))
-    # Richiesta di Ed (9/12/2026): inserire dal Calendario le prenotazioni arrivate per telefono, di persona…
-    # Uno sotto l'altro, a tutta larghezza: sul telefono il testo non si taglia.
-    with st.container(key="azione-principale"):
-        if st.button("Nuova prenotazione", icon=":material/add:", key="cal-nuova", width="stretch"):
-            primo_mese = dt.date(anno, mese, 1)
-            dialogo_nuova(primo_mese if primo_mese > CTX.oggi else CTX.oggi)
-    if st.button("Assistente vocale", icon=":material/mic:", key="cal-assistente", help="Dimmi la prenotazione a voce o per iscritto",
-                 width="stretch"):
-        st.switch_page(PAGINE["assistente"])
     nome_mese = f"{stile.MESI[mese - 1]} {anno}"
     with st.container(horizontal=True, wrap=False, vertical_alignment="center", key="nav-mese"):
         st.button("Mese prima", key="mese-prima", icon=":material/chevron_left:", on_click=cambia_mese, args=(-1,),
@@ -1361,7 +1352,7 @@ def microfono() -> None:
 def pagina_assistente() -> None:
     """Chat per creare una prenotazione con una frase, scritta o detta a voce (richiesta di Ed, 9/12/2026).
     Capisce con regole fisse (assistente.py, gratis): mostra sempre cosa ha capito e chiede quello che manca."""
-    indietro(PAGINE["prenotazioni"], "Calendario")
+    indietro(PAGINE["prenotazioni"], "Prenotazioni")
     stile.fascia("Assistente", "prenotazioni")
     if not dati_pronti():
         return
@@ -1577,6 +1568,23 @@ def pagina_home() -> None:
 VISTE_PRENOTAZIONI = {"gestire": vista_da_gestire, "calendario": vista_calendario, "tutte": vista_tutte}
 
 
+def riga_nuova(vista: str) -> None:
+    """In cima a ogni vista delle Prenotazioni: "Nuova prenotazione" e, accanto, l'assistente vocale con il solo
+    simbolo del microfono (Ed, 9/12/2026; la scritta è nascosta dal CSS ma resta per i lettori di schermo).
+    Nel Calendario "Nuova prenotazione" apre la mascherina, nelle altre viste la pagina."""
+    with st.container(horizontal=True, wrap=False, vertical_alignment="center", key="riga-cal-nuova"):
+        with st.container(key="azione-principale"):
+            if vista != "calendario":
+                st.page_link(PAGINE["nuova"], label="Nuova prenotazione", icon=":material/add:", width="stretch")
+            elif st.button("Nuova prenotazione", icon=":material/add:", key="cal-nuova", width="stretch"):
+                anno, mese = st.session_state.get("cal_mese", (CTX.oggi.year, CTX.oggi.month))
+                primo_mese = dt.date(anno, mese, 1)
+                dialogo_nuova(primo_mese if primo_mese > CTX.oggi else CTX.oggi)
+        if st.button("Assistente vocale", icon=":material/mic:", key="cal-assistente",
+                     help="Assistente vocale: dimmi la prenotazione a voce o per iscritto"):
+            st.switch_page(PAGINE["assistente"])
+
+
 def indietro(pagina: st.Page, testo: str = "Indietro") -> None:
     """Freccia per tornare alla pagina precedente, in alto a sinistra in ogni pagina interna."""
     with st.container(key="indietro"):
@@ -1593,9 +1601,7 @@ def pagina_prenotazioni() -> None:
     st.session_state.setdefault("vista_prenotazioni", "gestire")
     vista = st.segmented_control("Cosa vuoi vedere", list(VISTE_PRENOTAZIONI), format_func=nomi.get,
                                  key="vista_prenotazioni", label_visibility="collapsed", width="stretch") or "gestire"
-    if vista != "calendario":         # nel Calendario "Nuova prenotazione" apre la mascherina (vista_calendario)
-        with st.container(key="azione-principale"):
-            st.page_link(PAGINE["nuova"], label="Nuova prenotazione", icon=":material/add:", width="stretch")
+    riga_nuova(vista)
     VISTE_PRENOTAZIONI[vista]()
     st.write("")
     if st.button("Aggiorna i dati", icon=":material/refresh:"):
