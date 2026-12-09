@@ -324,6 +324,25 @@ def testo_whatsapp_registri(r: c.Riepilogo, periodo: str) -> str:
     return "\n".join(righe)
 
 
+def campo_numero(dove, etichetta: str, chiave_campo: str, intero: bool = False, **altri) -> float:
+    """Campo numerico che parte VUOTO (Ed, 9/12/2026: scrivendo, lo 0 già presente non deve restare).
+    Vuoto vale 0."""
+    valore = dove.number_input(etichetta, min_value=0 if intero else 0.0, step=1 if intero else 1.0, value=None,
+                               placeholder="0", key=chiave_campo, **altri)
+    return valore or 0
+
+
+def campo_note(chiave_campo: str, esempio: str = "facoltative") -> str:
+    return st.text_area("Note", key=chiave(chiave_campo), height=80, placeholder=esempio).strip()
+
+
+def manca(messaggio: str) -> None:
+    st.error(messaggio, icon=":material/info:")
+
+
+# I pulsanti "Salva" restano SEMPRE attivi e i valori si controllano alla pressione. Prima erano spenti finché
+# la quantità era 0: un numero appena scritto entra però solo con Invio o uscendo dal campo, quindi il tocco
+# su "Salva" andava a vuoto (problema di Ed con gli acquisti di alcol, 9/12/2026).
 def vista_registra(dati: dict) -> None:
     formati = [c.kf(f) for f in dati["formati"]]
     gradazioni = [c.kg(g) for g in dati["gradazioni"]]
@@ -338,34 +357,47 @@ def vista_registra(dati: dict) -> None:
 
     if tipo == c.ACQUISTO_ALCOL:
         c1, c2 = st.columns(2)
-        litri = c1.number_input("Litri di alcol", min_value=0.0, step=1.0, key=chiave("al_l"))
-        documento = c2.text_input("Fattura / documento", key=chiave("al_d"))
+        litri = campo_numero(c1, "Litri di alcol", chiave("al_l"))
+        documento = c2.text_input("Fattura / documento", key=chiave("al_d"), placeholder="es. Ft. 123 del 15/07")
+        note = campo_note("al_n", "es. fornitore, gradazione dell'alcol (96°)")
         st.caption(f"Alcol in giacenza oggi: {c.numero(attuale.alcol['finale'])} L")
-        if st.button("Salva acquisto", type="primary", disabled=litri <= 0):
-            dati["movimenti"].append(c.nuovo_movimento(tipo, data, litri=litri, documento=documento.strip()))
+        if st.button("Salva acquisto", type="primary", key=chiave("al_salva")):
+            if litri <= 0:
+                manca("Scrivi i litri di alcol acquistati.")
+                return
+            dati["movimenti"].append(c.nuovo_movimento(tipo, data, litri=litri, documento=documento.strip(),
+                                                       note=note))
             salva(dati, f"Registrato acquisto di {c.numero(litri)} L di alcol.")
 
     elif tipo == c.CARICO_BOTTIGLIE:
         c1, c2, c3 = st.columns(3)
         formato = c1.selectbox("Formato", formati, format_func=c.etichetta_formato, key=chiave("bo_f"))
-        quantita = c2.number_input("Bottiglie", min_value=0, step=1, key=chiave("bo_q"))
+        quantita = campo_numero(c2, "Bottiglie", chiave("bo_q"), intero=True)
         causale = c3.selectbox("Causale", [c.CAUSALE_ACQUISTO, c.CAUSALE_RIUTILIZZO], key=chiave("bo_c"))
         documento = st.text_input("Fattura / documento", key=chiave("bo_d"))
-        if st.button("Salva carico", type="primary", disabled=quantita <= 0):
+        note = campo_note("bo_n")
+        if st.button("Salva carico", type="primary", key=chiave("bo_salva")):
+            if quantita <= 0:
+                manca("Scrivi quante bottiglie carichi.")
+                return
             dati["movimenti"].append(c.nuovo_movimento(tipo, data, formato=float(formato), quantita=int(quantita),
-                                                       causale=causale, documento=documento.strip()))
+                                                       causale=causale, documento=documento.strip(), note=note))
             salva(dati, f"Registrate {quantita} bottiglie {c.etichetta_formato(formato)} ({causale}).")
 
     elif tipo == c.CARICO_CONTRASSEGNI:
         c1, c2, c3 = st.columns(3)
         formato = c1.selectbox("Formato", formati, format_func=c.etichetta_formato, key=chiave("co_f"))
         gradazione = c2.selectbox("Gradazione", gradazioni, format_func=c.etichetta_gradazione, key=chiave("co_g"))
-        quantita = c3.number_input("Contrassegni", min_value=0, step=1, key=chiave("co_q"))
+        quantita = campo_numero(c3, "Contrassegni", chiave("co_q"), intero=True)
         documento = st.text_input("Documento", key=chiave("co_d"))
-        if st.button("Salva acquisto", type="primary", disabled=quantita <= 0):
+        note = campo_note("co_n")
+        if st.button("Salva acquisto", type="primary", key=chiave("co_salva")):
+            if quantita <= 0:
+                manca("Scrivi quanti contrassegni hai acquistato.")
+                return
             dati["movimenti"].append(c.nuovo_movimento(tipo, data, formato=float(formato),
                                                        gradazione=float(gradazione), quantita=int(quantita),
-                                                       documento=documento.strip()))
+                                                       documento=documento.strip(), note=note))
             salva(dati, f"Registrati {quantita} contrassegni {c.etichetta_formato(formato)} · "
                         f"{c.etichetta_gradazione(gradazione)}.")
 
@@ -374,48 +406,58 @@ def vista_registra(dati: dict) -> None:
         c1, c2, c3 = st.columns(3)
         alcol = c1.number_input("Alcol scaricato (litri)", min_value=0.0, step=1.0, value=disponibile,
                                 key=chiave("la_a"), help="Proposto: tutto l'alcol disponibile alla data scelta.")
-        manca = st.checkbox("Non conosco ancora l'alcolato ottenuto (lo completo dopo da «Movimenti»)",
-                            key=chiave("la_m"))
-        alcolato = c2.number_input("Alcolato ottenuto (litri)", min_value=0.0, step=1.0, key=chiave("la_l"),
-                                   disabled=manca)
+        senza_alcolato = st.checkbox("Non conosco ancora l'alcolato ottenuto (lo completo dopo da «Movimenti»)",
+                                     key=chiave("la_m"))
+        alcolato = campo_numero(c2, "Alcolato ottenuto (litri)", chiave("la_l"), disabled=senza_alcolato)
         perc = c3.number_input("% alcol dell'alcolato", min_value=0.0, max_value=100.0, step=0.01, format="%.2f",
-                               key=chiave("la_p"), disabled=manca)
-        note = st.text_input("Note", key=chiave("la_n"))
+                               value=None, placeholder="0", key=chiave("la_p"), disabled=senza_alcolato) or 0
+        note = campo_note("la_n")
         st.caption(f"Alcol disponibile al {data:%d/%m/%Y}: {c.numero(disponibile)} L")
         troppo = alcol > disponibile + c.TOLLERANZA
         if troppo:
             st.error(f"L'alcol usato ({c.numero(alcol)} L) supera quello disponibile al {data:%d/%m/%Y} "
                      f"({c.numero(disponibile)} L). Registra prima l'acquisto mancante o correggi i litri.")
-        if not manca and alcolato and perc:
+        if not senza_alcolato and alcolato and perc:
             st.caption(f"Alcol puro nell'alcolato: {c.numero(alcolato * perc / 100)} L")
-        if st.button("Salva lavorazione", type="primary",
-                     disabled=troppo or alcol <= 0 or (not manca and (alcolato <= 0 or perc <= 0))):
+        if st.button("Salva lavorazione", type="primary", key=chiave("la_salva")):
+            if troppo:
+                return
+            if alcol <= 0:
+                manca("Scrivi i litri di alcol scaricati.")
+                return
+            if not senza_alcolato and (alcolato <= 0 or perc <= 0):
+                manca("Scrivi i litri di alcolato e la sua % di alcol, oppure spunta «Non conosco ancora "
+                      "l'alcolato ottenuto».")
+                return
             dati["movimenti"].append(c.nuovo_movimento(
-                tipo, data, alcol_litri=alcol, alcolato_litri=None if manca else alcolato,
-                percentuale=None if manca else perc, note=note.strip()))
+                tipo, data, alcol_litri=alcol, alcolato_litri=None if senza_alcolato else alcolato,
+                percentuale=None if senza_alcolato else perc, note=note))
             salva(dati, f"Registrata la lavorazione di {c.numero(alcol)} L di alcol.")
 
     elif tipo == c.PRODUZIONE:
         st.caption("Litri di prodotto finito ottenuti dall'alcolato, per gradazione.")
         colonne = st.columns(len(gradazioni))
-        litri = {g: col.number_input(f"Litri al {c.etichetta_gradazione(g)}", min_value=0.0, step=1.0,
-                                     key=chiave(f"pr_{g}")) for g, col in zip(gradazioni, colonne)}
-        note = st.text_input("Note", key=chiave("pr_n"))
+        litri = {g: campo_numero(col, f"Litri al {c.etichetta_gradazione(g)}", chiave(f"pr_{g}"))
+                 for g, col in zip(gradazioni, colonne)}
+        note = campo_note("pr_n")
         puro = sum(l * float(g) / 100 for g, l in litri.items())
         if puro:
             st.caption(f"Alcol puro nel prodotto: {c.numero(puro)} L")
-        if st.button("Salva produzione", type="primary", disabled=not any(litri.values())):
+        if st.button("Salva produzione", type="primary", key=chiave("pr_salva")):
+            if not any(litri.values()):
+                manca("Scrivi i litri di prodotto finito di almeno una gradazione.")
+                return
             dati["movimenti"].append(c.nuovo_movimento(tipo, data, litri={g: l for g, l in litri.items() if l},
-                                                       note=note.strip()))
+                                                       note=note))
             salva(dati, "Registrata la produzione: " + ", ".join(
                 f"{c.numero(l)} L al {c.etichetta_gradazione(g)}" for g, l in litri.items() if l) + ".")
 
     elif tipo == c.SCARICO:
         gradazione = st.selectbox("Gradazione", gradazioni, format_func=c.etichetta_gradazione, key=chiave("sc_g"))
         colonne = st.columns(len(formati))
-        bottiglie = {f: col.number_input(f"Bottiglie {c.etichetta_formato(f)}", min_value=0, step=1,
-                                         key=chiave(f"sc_{f}")) for f, col in zip(formati, colonne)}
-        note = st.text_input("Note", key=chiave("sc_n"))
+        bottiglie = {f: campo_numero(col, f"Bottiglie {c.etichetta_formato(f)}", chiave(f"sc_{f}"), intero=True)
+                     for f, col in zip(formati, colonne)}
+        note = campo_note("sc_n")
         litri = sum(float(f) * n for f, n in bottiglie.items())
         disp_prodotto = attuale.prodotto.get(gradazione, {}).get("finale", 0.0)
         st.info(f"Scarico: **{c.numero(litri)} L** al {c.etichetta_gradazione(gradazione)} "
@@ -435,10 +477,16 @@ def vista_registra(dati: dict) -> None:
             st.warning("Con questo scarico i registri non quadrerebbero:\n" + "\n".join(f"- {p}" for p in problemi))
         forza = bool(problemi) and st.checkbox("Registra lo stesso (sistemerò i carichi mancanti)",
                                                key=chiave("sc_forza"))
-        if st.button("Salva scarico", type="primary", disabled=litri <= 0 or (bool(problemi) and not forza)):
+        if st.button("Salva scarico", type="primary", key=chiave("sc_salva")):
+            if litri <= 0:
+                manca("Scrivi quante bottiglie scarichi.")
+                return
+            if problemi and not forza:
+                manca("Sistema i registri o spunta «Registra lo stesso».")
+                return
             dati["movimenti"].append(c.nuovo_movimento(tipo, data, gradazione=float(gradazione),
                                                        bottiglie={f: int(n) for f, n in bottiglie.items() if n},
-                                                       note=note.strip()))
+                                                       note=note))
             salva(dati, f"Registrato lo scarico di {c.numero(litri)} L al {c.etichetta_gradazione(gradazione)}.")
 
     elif tipo == c.RETTIFICA:
@@ -471,10 +519,7 @@ def modulo_rettifica(dati: dict, data: dt.date, formati: list[str], gradazioni: 
                                  help="«Tolgo» per rotture, perdite e cali; «Aggiungo» se al conteggio ce ne sono "
                                       "di più di quanti dice il registro.") or "Tolgo"
     c1, c2 = st.columns(2)
-    if litri:
-        quanto = c1.number_input(f"Quantità ({unita})", min_value=0.0, step=0.5, key=chiave("re_q"))
-    else:
-        quanto = c1.number_input(f"Quantità ({unita})", min_value=0, step=1, key=chiave("re_q"))
+    quanto = campo_numero(c1, f"Quantità ({unita})", chiave("re_q"), intero=not litri)
     causali = c.CAUSALI_RETTIFICA[registro]
     causale = c2.selectbox("Causale", causali, key=chiave("re_c"),
                            index=causali.index("conteggio di inventario") if verso == "Aggiungo" else 0)
@@ -486,7 +531,12 @@ def modulo_rettifica(dati: dict, data: dt.date, formati: list[str], gradazioni: 
             f"**{c.numero(dopo, decimali)}** {unita}")
     if dopo < -c.TOLLERANZA:
         st.error("Non si può togliere più di quanto c'è in giacenza.")
-    if st.button("Salva rettifica", type="primary", disabled=quanto <= 0 or dopo < -c.TOLLERANZA):
+    if st.button("Salva rettifica", type="primary", key=chiave("re_salva")):
+        if quanto <= 0:
+            manca("Scrivi la quantità da correggere.")
+            return
+        if dopo < -c.TOLLERANZA:
+            return
         movimento = c.nuovo_movimento(c.RETTIFICA, data, registro=registro, quantita=delta, causale=causale,
                                       note=note.strip(), **campi)
         dati["movimenti"].append(movimento)
@@ -595,7 +645,10 @@ def modifica_movimento(dati: dict, scelti: list[dict]) -> None:
         senza = dict(dati, movimenti=[x for x in dati["movimenti"] if x["id"] != scelta])
         disponibile = c.alcol_disponibile(senza, dt.date.fromisoformat(m["data"]))
         st.caption(f"Alcol disponibile al {c.data_it(m['data'])}: {c.numero(disponibile)} L")
-        if st.button("Salva modifiche", type="primary", disabled=alcol <= 0 or alcolato <= 0 or perc <= 0):
+        if st.button("Salva modifiche", type="primary", key=f"ed_salva{scelta}"):
+            if alcol <= 0 or alcolato <= 0 or perc <= 0:
+                manca("Scrivi alcol scaricato, alcolato ottenuto e % di alcol.")
+                return
             m.update(alcol_litri=alcol, alcolato_litri=alcolato, percentuale=perc)
             salva(dati, "Lavorazione aggiornata.")
     else:

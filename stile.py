@@ -507,8 +507,31 @@ h1 {{ font-size: 2.3rem !important; }}
 """
 
 
+# Toccando un campo numerico se ne seleziona il contenuto: quello che si scrive sostituisce il numero
+# presente (es. 0,00 o le 2 notti proposte) invece di attaccarsi a esso (Ed, 9/12/2026).
+SELEZIONA_NUMERI = """<script>
+(() => {
+  if (window.alpesSelezionaNumeri) return;
+  window.alpesSelezionaNumeri = true;
+  let appena = null;          // campo appena toccato: il rilascio del dito/clic non deve togliere la selezione
+  const seleziona = (campo) => { try { campo.select(); } catch (e) {} };
+  document.addEventListener("focusin", (ev) => {
+    const campo = ev.target;
+    if (!(campo instanceof HTMLInputElement && campo.closest('[data-testid="stNumberInput"]'))) return;
+    appena = campo;
+    setTimeout(() => seleziona(campo), 0);
+    setTimeout(() => seleziona(campo), 120);    // iPhone: la selezione arriva dopo il tocco
+  });
+  for (const evento of ["mouseup", "touchend"]) document.addEventListener(evento, (ev) => {
+    if (ev.target === appena) { ev.preventDefault(); seleziona(appena); appena = null; }
+  }, true);
+})();
+</script>"""
+
+
 def applica() -> None:
     st.html(CSS)
+    st.html(SELEZIONA_NUMERI, unsafe_allow_javascript=True)
 
 
 def data_lunga(d: dt.date, anno: bool = True) -> str:
