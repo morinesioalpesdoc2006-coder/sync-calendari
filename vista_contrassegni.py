@@ -3,8 +3,12 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import hashlib
 import html
+import json
+import os
 import re
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -21,12 +25,14 @@ _SORGENTE: dict = {}   # id del file su Drive e credenziali, impostati da mostra
 
 
 @st.cache_resource
-def _apri(id_drive: str | None, credenziali: str | None):
+def _apri(id_drive: str | None, credenziali: str | None, versione: int = 0):
     return c.ArchivioDrive(id_drive, credenziali) if id_drive else c.Archivio()
 
 
 def archivio():
-    return _apri(_SORGENTE.get("id_drive"), _SORGENTE.get("credenziali"))
+    # `versione` cambia quando contrassegni.py viene ricaricato: senza, resterebbe in memoria l'archivio
+    # creato col codice vecchio (e le sue correzioni ai dati, es. 23% → 21%, non si vedrebbero)
+    return _apri(_SORGENTE.get("id_drive"), _SORGENTE.get("credenziali"), versione=id(c.completa))
 
 
 def salva(dati: dict, messaggio: str) -> None:
@@ -37,6 +43,7 @@ def salva(dati: dict, messaggio: str) -> None:
                  + "\n".join(f"- {e}" for e in nuovi))
         return
     archivio().salva(dati)
+    aggiorna_copia_excel(dati)
     if ritorno := st.session_state.get("contr_ritorno"):    # dopo una registrazione si torna da dove si era
         st.session_state["contr_vista_dopo"] = ritorno       # partiti (Situazione o Registri)
     lascia_vista()
@@ -44,6 +51,38 @@ def salva(dati: dict, messaggio: str) -> None:
     st.session_state["contr_avviso"] = messaggio
     st.session_state["contr_versione"] = st.session_state.get("contr_versione", 0) + 1   # svuota i campi
     st.rerun()
+
+
+_COPIA_SCRITTA: dict[str, str] = {}     # percorso → impronta dei dati già scritti nella copia
+
+
+def percorso_copia() -> Path | None:
+    valore = _SORGENTE.get("copia_excel")
+    if not valore:
+        return None
+    percorso = Path(valore)
+    return percorso if percorso.is_absolute() else Path(__file__).parent / percorso
+
+
+def aggiorna_copia_excel(dati: dict) -> None:
+    """Richiesta di Ed (9/12/2026): una copia Excel dei registri nella cartella, aggiornata man mano che si
+    compilano. Si riscrive solo se i dati sono cambiati. Se il file è aperto in Excel non si può: lo si dice."""
+    percorso = percorso_copia()
+    if percorso is None:
+        return
+    impronta = hashlib.sha256(json.dumps(dati, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    if _COPIA_SCRITTA.get(str(percorso)) == impronta and percorso.exists():
+        return
+    try:
+        percorso.parent.mkdir(parents=True, exist_ok=True)
+        provvisorio = percorso.with_name(f"~{percorso.stem}.tmp")
+        provvisorio.write_bytes(c.esporta_excel(dati, c.riepiloga(dati)))
+        os.replace(provvisorio, percorso)
+    except OSError:
+        st.toast(f"Non riesco ad aggiornare la copia «{percorso.name}»: se è aperta in Excel, chiudila. "
+                 "Ci riprovo alla prossima apertura.", icon=":material/warning:")
+        return
+    _COPIA_SCRITTA[str(percorso)] = impronta
 
 
 def chiave(nome: str) -> str:
@@ -250,7 +289,39 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
     st.write("")
     periodo = f"Periodo: dal {r.da:%d/%m/%Y} al {r.a:%d/%m/%Y}" if r.da and r.a else "Periodo: tutto il registro"
     esporta.barra("Registri contrassegni", tabelle, sottotitolo=periodo, chiave="registri",
-                  excel_pronto=c.esporta_excel(dati, r))
+                  excel_pronto=c.esporta_excel(dati, r), whatsapp_pronto=testo_whatsapp_registri(r, periodo))
+
+
+def testo_whatsapp_registri(r: c.Riepilogo, periodo: str) -> str:
+    """Messaggio WhatsApp dei registri: solo le rimanenze, in grassetto, e se i registri quadrano."""
+    def q(valore: float, decimali: int = 0, unita: str = "") -> str:
+        testo = f"*{c.numero(valore, decimali)}{unita}*"
+        return testo + (" ⚠️ esaurito" if valore == 0 else " ❗ sotto zero" if valore < 0 else "")
+
+    righe = ["📒 *Registri contrassegni*", f"_{periodo}_", "",
+             f"🧪 *Alcol disponibile:* {q(r.alcol['finale'], 2, ' L')}"]
+    if r.formati:
+        righe += ["", "🍾 *Bottiglie*"] + [f"• {c.numero(float(f), 3)} L: {q(r.bottiglie[f]['finale'])}"
+                                         for f in r.formati]
+    if r.formati and r.gradazioni:
+        righe += ["", "🏷️ *Contrassegni*"]
+        righe += [f"• {c.numero(float(f), 3)} L — " + " · ".join(
+            f"{c.etichetta_gradazione(g)}: {q(r.contrassegni[c.kc(f, g)]['finale'])}" for g in r.gradazioni)
+            for f in r.formati]
+    if r.gradazioni:
+        righe += ["", "💧 *Prodotto finito*"] + [f"• {c.etichetta_gradazione(g)}: {q(r.prodotto[g]['finale'], 2, ' L')}"
+                                               for g in r.gradazioni]
+    errori = [k.messaggio for k in r.controlli if k.livello == "errore"]
+    avvisi = [k.messaggio for k in r.controlli if k.livello == "avviso"]
+    righe.append("")
+    if errori:
+        righe += ["❌ *I registri non quadrano:*"] + [f"• {m}" for m in errori[:5]]
+    elif avvisi:
+        righe += ["⚠️ *Da verificare:*"] + [f"• {m}" for m in avvisi[:5]]
+    else:
+        righe.append("✅ *Registri in regola*")
+    righe.append("_Il dettaglio completo è nel PDF_ 📄")
+    return "\n".join(righe)
 
 
 def vista_registra(dati: dict) -> None:
@@ -699,8 +770,6 @@ def vuoto(dati: dict) -> bool:
 
 ICONA_BOTTIGLIA = "liquor"
 GOCCE = ("humidity_low", "humidity_mid", "humidity_high")       # goccia sempre più piena = più gradi
-SCALA_TINTE = ("pietra", "sabbia", "prenotazioni", "marrone")   # fasce della gradazione, dalla più chiara
-TINTE = {1: ("sabbia",), 2: ("sabbia", "marrone"), 3: ("pietra", "sabbia", "marrone")}
 
 
 def gradino(i: int, n: int, gradini: int) -> int:
@@ -708,37 +777,32 @@ def gradino(i: int, n: int, gradini: int) -> int:
     return 0 if n <= 1 else round(i * (gradini - 1) / (n - 1))
 
 
-def tinta_grado(i: int, n: int) -> str:
-    """Colore della fascia per la gradazione i di n: più è alta, più è scura (con 23% e 36%: sabbia e marrone)."""
-    return TINTE[n][i] if n in TINTE else SCALA_TINTE[gradino(i, n, len(SCALA_TINTE))]
-
-
-def banda_grado(g: str, gradazioni: list[str]) -> str:
-    """Fascia colorata in cima alla tessera: più scura e goccia più piena quanto più alta è la gradazione."""
+def goccia(g: str, gradazioni: list[str]) -> str:
+    """Gradazione con la sua goccia: mezza vuota per la più bassa, piena per la più alta (a tinta unica)."""
     i, n = gradazioni.index(g), len(gradazioni)
-    return (f'<div class="cs-banda t-{tinta_grado(i, n)}">{stile.icona(GOCCE[gradino(i, n, len(GOCCE))])}'
-            f'{html.escape(c.etichetta_gradazione(g))}</div>')
+    return f'{stile.icona(GOCCE[gradino(i, n, len(GOCCE))])}{html.escape(c.etichetta_gradazione(g))}'
 
 
-def riga_capienza(f: str, formati: list[str]) -> str:
-    """Bottiglia disegnata più grande quanto più è capiente, accanto ai litri."""
+def formato_html(f: str, formati: list[str]) -> str:
+    """Bottiglia disegnata più grande quanto più è capiente, sopra i litri."""
     i, n = formati.index(f), len(formati)
-    dimensione = 1.15 + (i / (n - 1) if n > 1 else 1) * 1.1
-    return (f'<div class="cs-cap"><span class="ico" aria-hidden="true" style="font-size:{dimensione:.2f}rem">'
+    dimensione = 1.2 + (i / (n - 1) if n > 1 else 1) * 0.9
+    return (f'<div class="cs-formato"><span class="ico" aria-hidden="true" style="font-size:{dimensione:.2f}rem">'
             f'{ICONA_BOTTIGLIA}</span>{html.escape(c.numero(float(f), 3))} L</div>')
 
 
-def tessera_html(testa: str, valore: float, unita: str, decimali: int = 0) -> str:
-    """Riquadro della griglia (come le schede prodotto): in testa gradazione e/o capienza con le loro icone,
-    poi il numero grande e sotto l'unità o lo stato."""
+def cella_html(valore: float, descrizione: str, unita: str = "", decimali: int = 0) -> str:
+    """Una rimanenza: il numero e sotto, piccolo, l'unità o lo stato (esaurito, sotto zero)."""
     if valore < 0:
-        stato, sotto = " neg", '<div class="cs-stato s-neg">Sotto zero</div>'
+        stato, sotto = " neg", "sotto zero"
     elif valore == 0:
-        stato, sotto = " zero", '<div class="cs-stato s-zero">Esaurito</div>'
+        stato, sotto = " zero", "esaurito"
     else:
-        stato, sotto = "", f'<div class="cs-unita">{html.escape(unita)}</div>'
-    return (f'<div class="cs-tessera{stato}">{testa}'
-            f'<div class="cs-num">{c.numero(valore, decimali)}</div>{sotto}</div>')
+        stato, sotto = "", unita
+    testo = f"{descrizione}: {c.numero(valore, decimali)} {unita or ''}".strip()
+    return (f'<div class="cs-cella{stato}" title="{html.escape(testo)}" aria-label="{html.escape(testo)}">'
+            f'<div class="cs-num">{c.numero(valore, decimali)}</div>'
+            f'<div class="cs-nota">{html.escape(sotto)}</div></div>')
 
 
 def alcol_html(dati: dict, r: c.Riepilogo) -> str:
@@ -757,19 +821,34 @@ def alcol_html(dati: dict, r: c.Riepilogo) -> str:
 
 
 def griglie_html(r: c.Riepilogo) -> str:
-    """Bottiglie, contrassegni e prodotto finito in griglia a due colonne (come le schede prodotto). Si
-    riconoscono a colpo d'occhio: la gradazione dalla fascia colorata, la capienza dalla bottiglia più o meno grande."""
+    """Bottiglie, contrassegni e prodotto finito in una tabella a fasce (richiesta di Ed, 9/12/2026): una fascia
+    per ogni formato di bottiglia con bottiglie e contrassegni di ogni gradazione, poi il prodotto finito. Le
+    gradazioni stanno sempre nella stessa colonna, con la goccia più o meno piena: niente fasce colorate."""
     F, G = r.formati, r.gradazioni
-
-    def contrassegno(k: str) -> str:
-        f, g = k.split("|")
-        return tessera_html(banda_grado(g, G) + riga_capienza(f, F), r.contrassegni[k]["finale"], "pezzi")
-
-    gruppi = [("Bottiglie", [tessera_html(riga_capienza(f, F), r.bottiglie[f]["finale"], "bottiglie") for f in F]),
-              ("Contrassegni", [contrassegno(k) for k in r.contrassegni_chiavi]),
-              ("Prodotto finito", [tessera_html(banda_grado(g, G), r.prodotto[g]["finale"], "litri", 2) for g in G])]
-    return "".join(f'<div class="cs-sezione">{nome}</div><div class="cs-griglia">{"".join(tessere)}</div>'
-                   for nome, tessere in gruppi if tessere)
+    if not F and not G:
+        return ""
+    colonne = f"grid-template-columns: minmax(4.4rem, 1fr) repeat({1 + len(G)}, minmax(0, 1.25fr))"
+    intestazione = (
+        f'<div class="cs-intest" style="{colonne}">'
+        '<span class="cs-int-bott" style="grid-column: 2; grid-row: 1 / span 2">Bottiglie</span>'
+        f'<span class="cs-int-gruppo" style="grid-column: 3 / span {len(G)}; grid-row: 1">Contrassegni</span>'
+        + "".join(f'<span class="cs-int-grado" style="grid-column: {3 + i}; grid-row: 2">{goccia(g, G)}</span>'
+                  for i, g in enumerate(G))
+        + "</div>")
+    fasce = []
+    for f in F:
+        nome = f"{c.numero(float(f), 3)} L"
+        celle = [cella_html(r.bottiglie[f]["finale"], f"Bottiglie {nome}", "pezzi")]
+        celle += [cella_html(r.contrassegni[c.kc(f, g)]["finale"],
+                             f"Contrassegni {nome} {c.etichetta_gradazione(g)}", "pezzi") for g in G]
+        fasce.append(f'<div class="cs-fascia" style="{colonne}">{formato_html(f, F)}{"".join(celle)}</div>')
+    if G:
+        prodotto = "".join(cella_html(r.prodotto[g]["finale"], f"Prodotto finito {c.etichetta_gradazione(g)}",
+                                      "litri", 2) for g in G)
+        fasce.append(f'<div class="cs-fascia cs-prodotto" style="{colonne}"><div class="cs-formato">'
+                     f'{stile.icona("water_drop")}Prodotto finito</div><div class="cs-vuota"></div>{prodotto}</div>')
+    return ('<div class="cs-sezione">Bottiglie, contrassegni e prodotto finito</div>'
+            f'<div class="cs-matrice">{intestazione}{"".join(fasce)}</div>')
 
 
 def vista_situazione(dati: dict) -> None:
@@ -777,8 +856,6 @@ def vista_situazione(dati: dict) -> None:
     r = c.riepiloga(dati)
     st.html('<div class="cs-titolo">Rimanenze a oggi</div>')
     st.html(alcol_html(dati, r))
-    st.button("Registra un movimento", key="registra-movimento", icon=":material/add:", type="primary",
-              on_click=apri_registra, width="stretch")
     if vuoto(dati):
         with st.container(key="card-inizia-contrassegni"):
             st.html('<div class="cs-card-tit">Per cominciare</div><div class="cs-card-testo">Scrivi a mano le '
@@ -786,6 +863,13 @@ def vista_situazione(dati: dict) -> None:
                     "acquisto, lavorazione e scarico: totali e rimanenze si calcolano da soli.</div>")
             st.button("Inserisci le rimanenze iniziali", key="contr-inizia", icon=":material/edit:",
                       on_click=apri_iniziali, width="stretch")
+    # Richiesta di Ed (9/12/2026): spiegato e con la stessa grafica di "Per cominciare", subito sotto
+    with st.container(key="card-registra-contrassegni"):
+        st.html('<div class="cs-card-tit">Registra un movimento</div><div class="cs-card-testo">Ogni volta che '
+                "compri alcol, bottiglie o contrassegni, fai una lavorazione, produci o imbottigli (scarico), "
+                "scrivilo qui con la data: registri e rimanenze si aggiornano da soli.</div>")
+        st.button("Registra un movimento", key="registra-movimento", icon=":material/add:",
+                  on_click=apri_registra, width="stretch")
     errori = [k for k in r.controlli if k.livello == "errore"]
     avvisi = [k for k in r.controlli if k.livello == "avviso"]
     if errori:
@@ -803,9 +887,10 @@ def vista_situazione(dati: dict) -> None:
     st.html(griglie_html(r))
 
 
-def mostra(id_drive: str | None = None, credenziali: str | None = None) -> None:
-    """id_drive: file dei dati su Google Drive (se manca, file locale dati/contrassegni.json)."""
-    _SORGENTE.update(id_drive=id_drive, credenziali=credenziali)
+def mostra(id_drive: str | None = None, credenziali: str | None = None, copia_excel: str | None = None) -> None:
+    """id_drive: file dei dati su Google Drive (se manca, file locale dati/contrassegni.json).
+    copia_excel: dove tenere la copia Excel dei registri (solo sul PC: [contrassegni] copia_excel in config.toml)."""
+    _SORGENTE.update(id_drive=id_drive, credenziali=credenziali, copia_excel=copia_excel)
     try:
         dati = archivio().carica()
     except Exception as errore:  # noqa: BLE001
@@ -813,6 +898,7 @@ def mostra(id_drive: str | None = None, credenziali: str | None = None) -> None:
                  "internet e riprova tra poco; se il problema resta, chiedi aiuto.")
         st.caption(f"Dettaglio tecnico: {type(errore).__name__}: {str(errore)[:200]}")
         return
+    aggiorna_copia_excel(dati)        # anche i movimenti registrati dal telefono finiscono nella copia
     torna_in_cima()
     if messaggio := st.session_state.pop("contr_avviso", None):
         st.success(messaggio)

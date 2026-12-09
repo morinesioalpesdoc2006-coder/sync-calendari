@@ -1080,7 +1080,8 @@ def vista_calendario() -> None:
         elenco)
     esporta.barra(f"Calendario {nome_mese}", [("Calendario", griglia_tabella(giorni, righe)), ("Prenotazioni", elenco)],
                   chiave="calendario", pdf_pronto=documento,
-                  tabelle_whatsapp=[("Prenotazioni", elenco[["Ospite", "Alloggio", "Arrivo", "Partenza", "Stato"]])])
+                  tabelle_whatsapp=[("Prenotazioni", elenco[["Ospite", "Alloggio", "Arrivo", "Partenza", "Notti",
+                                                              "Stato"]])])
 
 
 # --------------------------------------------------------------------------- #
@@ -1244,7 +1245,7 @@ def vista_tutte() -> None:
                                          f"ricerca: {cerca.strip()}" if testo else "") if x)
     tabella = tabella_prenotazioni(scelte)
     esporta.barra("Prenotazioni Alpes d'OC", [("Prenotazioni", tabella)], sottotitolo=sottotitolo, chiave="elenco",
-                  tabelle_whatsapp=[("Prenotazioni", tabella[["Ospite", "Alloggio", "Arrivo", "Partenza", "Ospiti",
+                  tabelle_whatsapp=[("Prenotazioni", tabella[["Ospite", "Alloggio", "Arrivo", "Partenza", "Notti", "Ospiti",
                                                               "Stato", "Telefono"]])])
     scarica_contatti()
 
@@ -1283,7 +1284,8 @@ def pagina_contrassegni() -> None:
         return
     config = CTX.config or {}
     vista_contrassegni.mostra(config.get("contrassegni", {}).get("drive_id") or None,
-                              config.get("generale", {}).get("credenziali_google"))
+                              config.get("generale", {}).get("credenziali_google"),
+                              config.get("contrassegni", {}).get("copia_excel") or None)
 
 
 # --------------------------------------------------------------------------- #

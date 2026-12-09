@@ -311,31 +311,36 @@ h1 {{ font-size: 2.3rem !important; }}
 .cs-chip.c-neg {{ background: var(--bianco); color: var(--rosso-scuro); }}
 .cs-sezione {{ font-family: var(--font-titoli); font-size: 1.35rem; font-weight: 700; color: var(--marrone);
   margin: 0.9rem 0 0.5rem 0; }}
-.cs-griglia {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }}
-@media (min-width: 900px) {{ .cs-griglia {{ grid-template-columns: repeat(4, minmax(0, 1fr)); }} }}
-.cs-tessera {{ background: var(--bianco); border-radius: 1.1rem; padding: 1rem 1.1rem; overflow: hidden;
+/* Rimanenze a fasce: una riga per formato di bottiglia, gradazioni sempre nella stessa colonna */
+.cs-matrice {{ display: flex; flex-direction: column; gap: 0.5rem; max-width: 46rem; }}
+.cs-intest, .cs-fascia {{ display: grid; column-gap: 0.4rem; align-items: center; padding: 0 0.7rem; }}
+.cs-intest {{ row-gap: 0.15rem; color: var(--terra); font-size: 0.95rem; font-weight: 600; text-align: center;
+  align-items: end; }}
+.cs-int-gruppo {{ border-bottom: 1px solid var(--sabbia); padding-bottom: 0.15rem; }}
+.cs-int-grado {{ display: flex; align-items: center; justify-content: center; gap: 0.15rem; color: var(--marrone);
+  font-weight: 700; font-size: 1.05rem; }}
+.cs-int-grado .ico {{ margin: 0; font-size: 1.25rem; color: var(--contrassegni); }}
+.cs-fascia {{ background: var(--bianco); border-radius: 1rem; padding: 0.7rem;
   box-shadow: 0 1px 3px rgba(58, 37, 22, 0.08); }}
-/* Gradazione: fascia in cima alla tessera, più scura (e goccia più piena) quanto più alti sono i gradi */
-.cs-banda {{ display: flex; align-items: center; gap: 0.3rem; margin: -1rem -1.1rem 0.6rem -1.1rem;
-  padding: 0.45rem 1.1rem; font-weight: 700; font-size: 1.12rem; }}
-.cs-banda .ico {{ color: inherit; margin: 0; font-size: 1.35rem; vertical-align: 0; }}
-.cs-banda.t-pietra {{ background: var(--pietra); color: var(--marrone); }}
-.cs-banda.t-sabbia {{ background: var(--sabbia); color: var(--marrone); }}
-.cs-banda.t-prenotazioni {{ background: var(--prenotazioni); color: var(--bianco); }}
-.cs-banda.t-marrone {{ background: var(--marrone); color: var(--crema); }}
-/* Capienza: la bottiglia è disegnata più grande quanto più è capiente */
-.cs-cap {{ display: flex; align-items: flex-end; gap: 0.3rem; height: 2.35rem; font-weight: 700;
-  font-size: 1.12rem; line-height: 1.25; color: var(--marrone); }}
-.cs-cap .ico {{ color: var(--contrassegni); margin: 0; vertical-align: 0; }}
-.cs-num {{ font-family: var(--font-titoli); font-size: 2.1rem; font-weight: 700; color: var(--contrassegni);
-  line-height: 1.15; margin-top: 0.15rem; }}
-.cs-unita {{ font-size: 0.95rem; color: var(--terra); }}
-.cs-stato {{ font-size: 0.95rem; font-weight: 600; }}
-.cs-stato.s-zero {{ color: var(--ambra-scuro); }}
-.cs-stato.s-neg {{ color: var(--rosso); }}
-.cs-tessera.zero .cs-num {{ color: var(--terra); }}
-.cs-tessera.neg {{ background: var(--rosso-chiaro); }}
-.cs-tessera.neg .cs-num {{ color: var(--rosso-scuro); }}
+.cs-fascia.cs-prodotto {{ margin-top: 0.4rem; }}
+.cs-formato {{ display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end;
+  font-weight: 700; font-size: 1.05rem; line-height: 1.2; color: var(--marrone); overflow-wrap: anywhere; }}
+.cs-formato .ico {{ color: var(--contrassegni); margin: 0 0 0.1rem 0; vertical-align: 0; font-size: 1.5rem; }}
+.cs-cella {{ text-align: center; min-width: 0; border-left: 1px solid var(--pietra); padding: 0.1rem 0; }}
+.cs-vuota {{ border-left: 1px solid var(--pietra); align-self: stretch; }}
+.cs-num {{ font-family: var(--font-titoli); font-size: 1.75rem; font-weight: 700; color: var(--contrassegni);
+  line-height: 1.15; overflow-wrap: anywhere; }}
+.cs-nota {{ font-size: 0.85rem; color: var(--terra); }}
+.cs-cella.zero .cs-num {{ color: var(--terra); opacity: 0.75; }}
+.cs-cella.neg {{ background: var(--rosso-chiaro); border-radius: 0.5rem; }}
+.cs-cella.neg .cs-num, .cs-cella.neg .cs-nota {{ color: var(--rosso-scuro); }}
+@media (max-width: 640px) {{
+  .cs-intest, .cs-fascia {{ column-gap: 0.25rem; padding-left: 0.55rem; padding-right: 0.55rem; }}
+  .cs-num {{ font-size: 1.4rem; }}
+  .cs-nota, .cs-intest {{ font-size: 0.8rem; }}
+  .cs-int-grado {{ font-size: 0.95rem; }}
+  .cs-formato {{ font-size: 0.95rem; }}
+}}
 .cs-card-tit {{ font-weight: 700; font-size: 1.15rem; }}
 .cs-card-tit.t-att {{ color: var(--ambra-scuro); }}
 .cs-card-tit.t-neg {{ color: var(--rosso); }}
@@ -378,9 +383,6 @@ h1 {{ font-size: 2.3rem !important; }}
   border-radius: 0.7rem; padding: 0.45rem; font-size: 1.45rem; width: auto; height: auto; line-height: 1;
   margin-right: 0.4rem; }}
 .st-key-schede-registri .cs-sezione {{ margin-bottom: 0; }}
-.st-key-registra-movimento button {{ background: var(--contrassegni) !important;
-  border-color: var(--contrassegni) !important; color: var(--bianco) !important; }}
-.st-key-registra-movimento button * {{ color: inherit !important; }}
 
 /* Modulo a passi (Nuova prenotazione) */
 .passo {{ display: flex; align-items: center; gap: 0.6rem; font-family: var(--font-titoli); font-size: 1.35rem;

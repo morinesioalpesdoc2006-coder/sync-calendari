@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 FORMATI_PREDEFINITI = [0.03, 0.5, 1.0]      # capacità delle bottiglie in litri
-GRADAZIONI_PREDEFINITE = [23.0, 36.0]       # % vol del prodotto finito
+GRADAZIONI_PREDEFINITE = [21.0, 36.0]       # % vol del prodotto finito (Ed: sempre 21%, mai 23%)
 TOLLERANZA = 1e-6
 
 ACQUISTO_ALCOL = "acquisto_alcol"
@@ -93,7 +93,7 @@ def kf(formato) -> str:
 
 
 def kg(gradazione) -> str:
-    """Chiave di una gradazione (% vol): 23.0 → "23"."""
+    """Chiave di una gradazione (% vol): 21.0 → "21"."""
     return f"{float(gradazione):g}"
 
 
@@ -152,7 +152,53 @@ def completa(dati: dict) -> dict:
         dati.setdefault(chiave, valore)
     for chiave, valore in base["iniziali"].items():
         dati["iniziali"].setdefault(chiave, valore)
+    return correggi_gradazioni(dati)
+
+
+GRADAZIONI_SBAGLIATE = {"23": "21"}   # Ed (9/12/2026): la gradazione è sempre 21%, mai 23%
+
+
+def _giusta(g) -> str:
+    return GRADAZIONI_SBAGLIATE.get(kg(g), kg(g))
+
+
+def correggi_gradazioni(dati: dict) -> dict:
+    """Porta a 21% ogni 23% (impostazioni, rimanenze iniziali, movimenti)."""
+    if not any(_giusta(g) != kg(g) for g in dati["gradazioni"]) and not any(
+            g in GRADAZIONI_SBAGLIATE for g in gradazioni_usate(dati)):
+        return dati
+    dati["gradazioni"] = sorted({float(_giusta(g)) for g in dati["gradazioni"]})
+    ini = dati["iniziali"]
+    ini["prodotto"]["litri"] = _rinomina(ini["prodotto"].get("litri", {}), _giusta)
+    ini["contrassegni"]["quantita"] = _rinomina(ini["contrassegni"].get("quantita", {}),
+                                                lambda k: f"{k.split('|')[0]}|{_giusta(k.split('|')[1])}")
+    for m in dati["movimenti"]:
+        if "gradazione" in m:
+            m["gradazione"] = float(_giusta(m["gradazione"]))
+        if m.get("tipo") == PRODUZIONE and m.get("litri"):
+            m["litri"] = _rinomina(m["litri"], _giusta)
     return dati
+
+
+def _rinomina(valori: dict, chiave) -> dict:
+    """Cambia le chiavi sommando i valori che finiscono sulla stessa chiave."""
+    nuovi: dict = {}
+    for k, v in valori.items():
+        nuovi[chiave(k)] = nuovi.get(chiave(k), 0) + v
+    return nuovi
+
+
+def gradazioni_usate(dati: dict) -> set[str]:
+    """Gradazioni che compaiono in rimanenze iniziali e movimenti."""
+    ini = dati["iniziali"]
+    usate = {kg(g) for g in ini["prodotto"].get("litri", {})}
+    usate |= {kg(k.split("|")[1]) for k in ini["contrassegni"].get("quantita", {})}
+    for m in dati["movimenti"]:
+        if "gradazione" in m:
+            usate.add(kg(m["gradazione"]))
+        if m.get("tipo") == PRODUZIONE:
+            usate |= {kg(g) for g in m.get("litri", {})}
+    return usate
 
 
 class Archivio:
@@ -260,7 +306,7 @@ def descrivi(mov: dict) -> str:
 
 
 def voce_rettifica(mov: dict) -> str:
-    """Cosa corregge una rettifica: "Alcol", "Bottiglie L 0,5", "Contrassegni L 1 · 36%", "Prodotto finito 23%"."""
+    """Cosa corregge una rettifica: "Alcol", "Bottiglie L 0,5", "Contrassegni L 1 · 36%", "Prodotto finito 21%"."""
     registro, chiave = mov["registro"], chiave_rettifica(mov)
     if registro == "alcol":
         return "Alcol"

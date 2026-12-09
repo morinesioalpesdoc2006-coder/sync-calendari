@@ -1,4 +1,5 @@
 """Test dei registri contrassegni con i dati del foglio Cartel2.xlsx (dicembre 2023)."""
+# Il foglio del 2023 scriveva 23%, ma la gradazione giusta è sempre 21% (Ed, 9/12/2026).
 import datetime as dt
 import tempfile
 import unittest
@@ -22,13 +23,13 @@ def dati_foglio() -> dict:
         c.nuovo_movimento(c.CARICO_BOTTIGLIE, D(2023, 10, 24), formato=0.03, quantita=350, causale=c.CAUSALE_ACQUISTO),
         c.nuovo_movimento(c.CARICO_BOTTIGLIE, D(2023, 11, 1), formato=1, quantita=5, causale=c.CAUSALE_RIUTILIZZO),
         c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2023, 6, 27), formato=0.03, gradazione=36, quantita=500),
-        c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2023, 6, 27), formato=0.5, gradazione=23, quantita=50),
+        c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2023, 6, 27), formato=0.5, gradazione=21, quantita=50),
         c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2023, 6, 27), formato=0.5, gradazione=36, quantita=970),
         c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2023, 6, 27), formato=1, gradazione=36, quantita=30),
         c.nuovo_movimento(c.LAVORAZIONE, D(2023, 7, 25), alcol_litri=559, alcolato_litri=846, percentuale=51.22),
         c.nuovo_movimento(c.LAVORAZIONE, D(2023, 7, 25), alcol_litri=198, alcolato_litri=None, percentuale=None),
-        c.nuovo_movimento(c.PRODUZIONE, D(2023, 9, 1), litri={"23": 1235, "36": 301}),
-        c.nuovo_movimento(c.SCARICO, D(2023, 12, 1), gradazione=23, bottiglie={"0.03": 0, "0.5": 50, "1": 0}),
+        c.nuovo_movimento(c.PRODUZIONE, D(2023, 9, 1), litri={"21": 1235, "36": 301}),
+        c.nuovo_movimento(c.SCARICO, D(2023, 12, 1), gradazione=21, bottiglie={"0.03": 0, "0.5": 50, "1": 0}),
         c.nuovo_movimento(c.SCARICO, D(2023, 12, 1), gradazione=36, bottiglie={"0.03": 400, "0.5": 500, "1": 10}),
     ]
     return dati
@@ -53,17 +54,17 @@ class TestFoglio(unittest.TestCase):
     def test_contrassegni(self):
         r = self.r.contrassegni
         self.assertEqual(r["0.03|36"]["finale"], 100)
-        self.assertEqual(r["0.5|23"]["finale"], 0)
+        self.assertEqual(r["0.5|21"]["finale"], 0)
         self.assertEqual(r["0.5|36"]["finale"], 470)
         self.assertEqual(r["1|36"]["finale"], 20)
-        self.assertEqual(r["0.03|23"]["finale"], 0)
+        self.assertEqual(r["0.03|21"]["finale"], 0)
 
     def test_scarico_e_prodotto(self):
         s = self.r.scarico
-        self.assertEqual(s["23"]["totale_litri"], 25)
+        self.assertEqual(s["21"]["totale_litri"], 25)
         self.assertEqual(s["36"]["litri"], {"0.03": 12, "0.5": 250, "1": 10})
         self.assertEqual(s["36"]["totale_litri"], 272)
-        self.assertEqual(self.r.prodotto["23"]["finale"], 1210)
+        self.assertEqual(self.r.prodotto["21"]["finale"], 1210)
         self.assertEqual(self.r.prodotto["36"]["finale"], 29)
 
     def test_semilavorato(self):
@@ -134,7 +135,7 @@ class TestControlli(unittest.TestCase):
         self.assertEqual(r.prodotto["36"]["finale"], 29)
         prima = c.riepiloga(dati, a=D(2023, 7, 31))
         self.assertEqual(prima.alcol["finale"], 0)
-        self.assertEqual(prima.prodotto["23"]["finale"], 0)
+        self.assertEqual(prima.prodotto["21"]["finale"], 0)
 
     def test_archivio(self):
         with tempfile.TemporaryDirectory() as cartella:
@@ -174,7 +175,7 @@ class TestRettifiche(unittest.TestCase):
                               causale="rottura"),
             c.nuovo_movimento(c.RETTIFICA, D(2023, 12, 5), registro="contrassegni", formato=0.5, gradazione=36,
                               quantita=-10, causale="deterioramento"),
-            c.nuovo_movimento(c.RETTIFICA, D(2023, 12, 6), registro="prodotto", gradazione=23, quantita=-2.5,
+            c.nuovo_movimento(c.RETTIFICA, D(2023, 12, 6), registro="prodotto", gradazione=21, quantita=-2.5,
                               causale="calo"),
             c.nuovo_movimento(c.RETTIFICA, D(2023, 12, 6), registro="bottiglie", formato=1, quantita=3,
                               causale="conteggio di inventario"),
@@ -186,7 +187,7 @@ class TestRettifiche(unittest.TestCase):
         self.assertEqual(self.r.bottiglie["0.5"]["rettifiche"], -7)
         self.assertEqual(self.r.bottiglie["1"]["finale"], 23)
         self.assertEqual(self.r.contrassegni["0.5|36"]["finale"], 460)
-        self.assertEqual(self.r.prodotto["23"]["finale"], 1207.5)
+        self.assertEqual(self.r.prodotto["21"]["finale"], 1207.5)
         self.assertEqual(len(self.r.rettifiche), 4)
         self.assertTrue(self.r.quadra)
 
@@ -202,13 +203,98 @@ class TestRettifiche(unittest.TestCase):
     def test_descrizione_e_excel(self):
         testi = [c.descrivi(m) for m in self.r.rettifiche]
         self.assertIn("Bottiglie L 0,5: −7 (rottura)", testi)
-        self.assertIn("Prodotto finito 23%: −2,5 L (calo)", testi)
+        self.assertIn("Prodotto finito 21%: −2,5 L (calo)", testi)
         self.assertTrue(c.esporta_excel(self.dati, self.r).startswith(b"PK"))
 
     def test_rettifica_oltre_la_giacenza_e_segnalata(self):
         self.dati["movimenti"].append(c.nuovo_movimento(c.RETTIFICA, D(2023, 12, 7), registro="alcol",
                                                         quantita=-5, causale="calo"))
         self.assertTrue(c.errori_alcol(self.dati))       # l'alcol era già a zero: non si salva
+
+
+class TestSempre21(unittest.TestCase):
+    """Ed (9/12/2026): la gradazione è sempre 21%, mai 23%."""
+
+    def test_file_nuovo_e_21(self):
+        self.assertEqual(c.dati_vuoti()["gradazioni"], [21.0, 36.0])
+
+    def test_ogni_23_diventa_21(self):
+        dati = c.dati_vuoti()
+        dati["gradazioni"] = [23.0, 36.0]
+        dati["iniziali"]["prodotto"]["litri"] = {"23": 10, "36": 5}
+        dati["iniziali"]["contrassegni"]["quantita"] = {"0.5|23": 7, "0.5|36": 3}
+        dati["movimenti"] = [
+            c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2026, 12, 1), formato=0.5, gradazione=23, quantita=10),
+            c.nuovo_movimento(c.PRODUZIONE, D(2026, 12, 2), litri={"23": 4, "21": 1})]
+        c.completa(dati)
+        self.assertEqual(dati["gradazioni"], [21.0, 36.0])
+        self.assertEqual(dati["iniziali"]["prodotto"]["litri"], {"21": 10, "36": 5})
+        self.assertEqual(dati["iniziali"]["contrassegni"]["quantita"], {"0.5|21": 7, "0.5|36": 3})
+        self.assertEqual(dati["movimenti"][0]["gradazione"], 21.0)
+        self.assertEqual(dati["movimenti"][1]["litri"], {"21": 5})
+        self.assertNotIn("23", c.riepiloga(dati).gradazioni)
+
+    def test_tabella_a_fasce(self):
+        import vista_contrassegni as v
+        dati = c.dati_vuoti()
+        dati["movimenti"] = [c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2026, 12, 1), formato=0.5, gradazione=21,
+                                               quantita=40)]
+        pagina = v.griglie_html(c.riepiloga(dati))
+        self.assertEqual(pagina.count('class="cs-fascia'), 4)          # 3 formati + prodotto finito
+        self.assertIn('aria-label="Contrassegni 0,5 L 21%: 40 pezzi"', pagina)
+        self.assertNotIn("23%", pagina)
+
+
+class TestCopiaExcel(unittest.TestCase):
+    """Ed (9/12/2026): copia Excel dei registri nella cartella, aggiornata man mano."""
+
+    def test_scrive_solo_se_cambia(self):
+        import vista_contrassegni as v
+        from openpyxl import load_workbook
+        with tempfile.TemporaryDirectory() as cartella:
+            percorso = Path(cartella) / "Registri contrassegni.xlsx"
+            v._SORGENTE["copia_excel"] = str(percorso)
+            try:
+                dati = c.dati_vuoti()
+                dati["movimenti"] = [c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2026, 12, 1), litri=50)]
+                v.aggiorna_copia_excel(dati)
+                self.assertTrue(load_workbook(percorso).sheetnames)
+                percorso.write_bytes(b"segno")                 # se i dati non cambiano non la riscrive
+                v.aggiorna_copia_excel(dati)
+                self.assertEqual(percorso.read_bytes(), b"segno")
+                dati["movimenti"].append(c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2026, 12, 2), litri=5))
+                v.aggiorna_copia_excel(dati)
+                self.assertNotEqual(percorso.read_bytes(), b"segno")
+                self.assertEqual([p.name for p in Path(cartella).iterdir()], [percorso.name])
+            finally:
+                v._SORGENTE.pop("copia_excel", None)
+
+
+class TestWhatsApp(unittest.TestCase):
+    """Ed (9/12/2026): messaggio sintetico, info principali in grassetto, emoji ed elenchi puntati."""
+
+    def test_prenotazioni_a_blocchi(self):
+        import pandas as pd
+        import esporta
+        df = pd.DataFrame([{"Ospite": "Mario Rossi", "Alloggio": "Panorama", "Arrivo": "24/12/2026",
+                            "Partenza": "27/12/2026", "Notti": 3, "Ospiti": 4, "Stato": "Confermata",
+                            "Telefono": ""}] * 40)
+        testo = esporta.testo_whatsapp("Prenotazioni Alpes d'OC", [("Prenotazioni", df)], "Attive")
+        self.assertTrue(testo.startswith("🏡 *Prenotazioni Alpes d'OC*\n_Attive_"))
+        self.assertIn("*40 prenotazioni*: ✅ 40 confermata", testo)
+        self.assertIn("✅ *Mario Rossi*", testo)
+        self.assertIn("📅 *24/12 → 27/12* · 3 notti · 👥 4", testo)
+        self.assertLessEqual(len(testo), 1800)
+        self.assertTrue(testo.endswith("l'elenco completo è nel PDF_ 📄"))
+
+    def test_registri_solo_rimanenze(self):
+        import vista_contrassegni as v
+        dati = c.dati_vuoti()
+        dati["movimenti"] = [c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2026, 12, 1), litri=50)]
+        testo = v.testo_whatsapp_registri(c.riepiloga(dati), "Periodo: tutto il registro")
+        self.assertIn("🧪 *Alcol disponibile:* *50 L*", testo)
+        self.assertIn("• 0,5 L — 21%: *0* ⚠️ esaurito", testo)
+        self.assertIn("✅ *Registri in regola*", testo)
 
 
 if __name__ == "__main__":

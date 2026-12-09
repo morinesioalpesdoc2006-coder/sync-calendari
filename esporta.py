@@ -4,7 +4,7 @@ Esportazione delle tabelle del cruscotto: Excel, PDF e WhatsApp.
 Ogni esportazione riceve una lista di tabelle `[(titolo, DataFrame), ...]`:
   • excel()  → un foglio per tabella;
   • pdf()    → A4 orizzontale con logo, colori del sito e numero di pagina;
-  • testo_whatsapp() → riassunto in testo semplice;
+  • testo_whatsapp() → messaggio sintetico con grassetto, emoji ed elenchi puntati;
   • pdf_calendario() → il mese da stampare, una riga per alloggio;
   • barra()  → i tre pulsanti nel cruscotto. "Invia su WhatsApp" sul telefono allega direttamente il PDF
                (menu Condividi del telefono); dove non si può, apre WhatsApp con il riassunto in testo.
@@ -221,20 +221,92 @@ def pdf_calendario(titolo: str, giorni: list[dt.date], righe: list[RigaCalendari
 # --------------------------------------------------------------------------- #
 # WhatsApp
 # --------------------------------------------------------------------------- #
+# Richiesta di Ed (9/12/2026): messaggio sintetico ma chiaro, informazioni principali in risalto con
+# grassetto (*…*), corsivo (_…_), emoji ed elenchi puntati. Le emoji sono solo nel messaggio WhatsApp,
+# non nel cruscotto (lì solo icone a tinta unica).
+EMOJI_TITOLO = (("calendario", "📅"), ("registri", "📒"), ("movimenti", "🧾"), ("alcol", "🧪"),
+                ("contatti", "👥"), ("prenotazion", "🏡"))
+EMOJI_STATO = (("conferm", "✅"), ("attesa", "⏳"), ("da confermare", "⏳"), ("annull", "❌"), ("rifiut", "❌"),
+               ("assegn", "📥"))
+
+
+def _emoji(testo: str, tabella: tuple, predefinita: str = "") -> str:
+    basso = testo.lower()
+    if basso.startswith("da confermare"):
+        return "⏳"
+    return next((e for parola, e in tabella if parola in basso), predefinita)
+
+
+def _blocco_prenotazione(r: dict) -> str:
+    """Una prenotazione: stato e nome in grassetto, poi alloggio, date, persone e telefono."""
+    stato = r.get("Stato", "")
+    righe = [f"{_emoji(stato, EMOJI_STATO, '•')} *{r.get('Ospite') or 'Senza nome'}*" + (f" _({stato.lower()})_"
+                                                                                       if stato else "")]
+    if r.get("Alloggio"):
+        righe.append(f"🏠 {r['Alloggio']}")
+    date = " → ".join(x[:5] for x in (r.get("Arrivo", ""), r.get("Partenza", "")) if x)
+    notti = r.get("Notti", "")
+    persone = r.get("Ospiti", "")
+    dettagli = [f"📅 *{date}*" if date else "", f"{notti} nott{'e' if str(notti) == '1' else 'i'}" if notti else "",
+                f"👥 {persone}" if persone else ""]
+    if any(dettagli):
+        righe.append(" · ".join(x for x in dettagli if x))
+    if r.get("Telefono"):
+        righe.append(f"📞 {r['Telefono']}")
+    return "\n".join(righe)
+
+
+def _riepilogo_stati(df: pd.DataFrame) -> str:
+    if "Stato" not in df.columns or df.empty:
+        return ""
+    conteggi: dict[str, int] = {}
+    for s in df["Stato"]:
+        conteggi[_cella(s)] = conteggi.get(_cella(s), 0) + 1
+    return " · ".join(f"{_emoji(s, EMOJI_STATO, '•')} {n} {s.lower()}" for s, n in conteggi.items())
+
+
+def _blocco_generico(r: dict) -> str:
+    """Una riga qualsiasi: il primo valore in grassetto, gli altri dopo, con l'etichetta solo se serve."""
+    valori = [(k, v) for k, v in r.items() if v]
+    if not valori:
+        return ""
+    (_, primo), *resto = valori
+    altri = [v if k in ("Tipo", "Descrizione") else f"{k}: {v}" for k, v in resto]
+    return f"• *{primo}*" + (" — " + " · ".join(altri) if altri else "")
+
+
 def testo_whatsapp(titolo: str, tabelle: Tabelle, sottotitolo: str = "", massimo: int = 1800) -> str:
-    """Riassunto leggibile su WhatsApp (grassetto con *asterischi*), tagliato se troppo lungo."""
-    righe = [f"*{titolo}*"] + ([sottotitolo] if sottotitolo else [])
+    """Messaggio WhatsApp: titolo con emoji, sottotitolo in corsivo, poi per ogni tabella un elenco puntato
+    (le prenotazioni a blocchi: stato, nome, alloggio, date). Se è troppo lungo si ferma a un elemento intero
+    e rimanda al PDF."""
+    testa = [f"{_emoji(titolo, EMOJI_TITOLO, '📋')} *{titolo}*"] + ([f"_{sottotitolo}_"] if sottotitolo else [])
+    blocchi: list[str] = []
     for nome, df in tabelle:
-        righe += ["", f"*{nome}*"]
+        n = len(df)
+        if len(tabelle) > 1 or nome.lower() not in titolo.lower():
+            blocchi.append(f"*{nome}* ({n})")
         if df.empty:
-            righe.append("Nessun dato.")
-        for riga in df.itertuples(index=False):
-            valori = [f"{c}: {_cella(v)}" if i else _cella(v)
-                      for i, (c, v) in enumerate(zip(df.columns, riga)) if _cella(v)]
-            righe.append("• " + " · ".join(valori))
-    testo = "\n".join(righe)
+            blocchi.append("_Nessun dato._")
+            continue
+        prenotazioni = "Ospite" in df.columns
+        if prenotazioni:
+            blocchi.append(f"*{n} prenotazion{'e' if n == 1 else 'i'}*"
+                           + (f": {riepilogo}" if (riepilogo := _riepilogo_stati(df)) else ""))
+        for r in df.to_dict("records"):
+            r = {k: _cella(v) for k, v in r.items()}
+            blocchi.append(_blocco_prenotazione(r) if prenotazioni else _blocco_generico(r))
+    separatore = "\n\n" if any("Ospite" in df.columns for _, df in tabelle) else "\n"
+    testo = "\n".join(testa) + "\n\n" + separatore.join(b for b in blocchi if b)
     if len(testo) > massimo:
-        testo = testo[:massimo].rsplit("\n", 1)[0] + "\n… (l'elenco completo è nel PDF)"
+        corto = "\n".join(testa) + "\n"
+        messi = 0
+        for b in (b for b in blocchi if b):
+            if len(corto) + len(b) + 80 > massimo:
+                break
+            corto += separatore + b
+            messi += 1
+        altri = len([b for b in blocchi if b]) - messi
+        testo = corto + f"\n\n… _e altri {altri}: l'elenco completo è nel PDF_ 📄"
     return testo
 
 
@@ -251,11 +323,12 @@ def _nome_file(testo: str) -> str:
 
 def barra(titolo: str, tabelle: Tabelle, sottotitolo: str = "", chiave: str = "esporta",
           excel_pronto: bytes | None = None, pdf_pronto: bytes | None = None,
-          tabelle_whatsapp: Tabelle | None = None) -> None:
+          tabelle_whatsapp: Tabelle | None = None, whatsapp_pronto: str | None = None) -> None:
     """Tre pulsanti: Excel, PDF, WhatsApp.
 
     `excel_pronto` / `pdf_pronto` sostituiscono i file generici (es. registri, calendario del mese);
-    `tabelle_whatsapp` è la versione corta per il messaggio di testo (di solito poche colonne).
+    `tabelle_whatsapp` è la versione corta per il messaggio di testo (di solito poche colonne);
+    `whatsapp_pronto` sostituisce del tutto il messaggio (es. le rimanenze dei registri).
     """
     import streamlit as st
 
@@ -271,7 +344,8 @@ def barra(titolo: str, tabelle: Tabelle, sottotitolo: str = "", chiave: str = "e
                            width="stretch", key=f"pdf-{chiave}", on_click="ignore")
         with c3:
             pulsante_whatsapp(documento, f"{nome}.pdf", titolo,
-                              testo_whatsapp(titolo, tabelle_whatsapp or tabelle, sottotitolo), chiave)
+                              whatsapp_pronto or testo_whatsapp(titolo, tabelle_whatsapp or tabelle, sottotitolo),
+                              chiave)
 
 
 def pulsante_whatsapp(documento: bytes, nome_file: str, titolo: str, testo: str, chiave: str) -> None:
