@@ -234,7 +234,14 @@ class ArchivioDrive:
 
     def __init__(self, id_file: str, credenziali_file: str | None = None, api=None):
         self.id_file = id_file
+        self._credenziali_file = credenziali_file
+        self._api_fissa = api                      # nei test: un finto Drive, da non sostituire
         self._api = api or self._collega(credenziali_file)
+
+    def ricollega(self) -> None:
+        """Collegamento nuovo con Drive quando la linea è caduta (vedi rete_google)."""
+        if self._api_fissa is None:
+            self._api = self._collega(self._credenziali_file)
 
     def _collega(self, credenziali_file: str | None):
         from google.oauth2 import service_account
@@ -250,7 +257,8 @@ class ArchivioDrive:
         return build("drive", "v3", credentials=cred, cache_discovery=False)
 
     def carica(self) -> dict:
-        testo = self._api.files().get_media(fileId=self.id_file).execute()
+        import rete_google
+        testo = rete_google.esegui(self, lambda api: api.files().get_media(fileId=self.id_file))
         testo = testo.decode("utf-8") if isinstance(testo, bytes) else (testo or "")
         dati = json.loads(testo) if testo.strip() else {}
         return completa(dati) if dati else dati_vuoti()
@@ -259,8 +267,12 @@ class ArchivioDrive:
         from googleapiclient.http import MediaIoBaseUpload
 
         corpo = json.dumps(dati, ensure_ascii=False, indent=2).encode("utf-8")
-        media = MediaIoBaseUpload(io.BytesIO(corpo), mimetype="application/json", resumable=False)
-        self._api.files().update(fileId=self.id_file, media_body=media).execute()
+        import rete_google
+
+        def richiesta(api):   # il contenuto si riprepara a ogni tentativo
+            media = MediaIoBaseUpload(io.BytesIO(corpo), mimetype="application/json", resumable=False)
+            return api.files().update(fileId=self.id_file, media_body=media)
+        rete_google.esegui(self, richiesta)
 
 
 def nuovo_movimento(tipo: str, data: dt.date, **campi) -> dict:

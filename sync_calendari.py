@@ -41,6 +41,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+import rete_google
+
 log = logging.getLogger("sync")
 
 ORIGINE_GOOGLE = "google"
@@ -262,7 +264,6 @@ class CalendarioGoogle:
 
     def __init__(self, percorso_credenziali: str | None):
         from google.oauth2 import service_account
-        from googleapiclient.discovery import build
 
         info = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
         if info:
@@ -272,20 +273,30 @@ class CalendarioGoogle:
         else:
             raise SystemExit("Credenziali Google mancanti: imposta GOOGLE_SERVICE_ACCOUNT_JSON "
                              "oppure 'credenziali_google' nel file di configurazione.")
-        self._api = build("calendar", "v3", credentials=credenziali, cache_discovery=False)
+        self._credenziali = credenziali
+        self.ricollega()
+
+    def ricollega(self) -> None:
+        """Collegamento nuovo con Google (usato anche quando la linea è caduta: vedi rete_google)."""
+        from googleapiclient.discovery import build
+
+        self._api = build("calendar", "v3", credentials=self._credenziali, cache_discovery=False)
+
+    def _esegui(self, richiesta):
+        return rete_google.esegui(self, richiesta)
 
     def elenca(self, calendario: str, da: dt.date, a: dt.date) -> list[dict]:
         eventi: list[dict] = []
         token = None
         while True:
-            risposta = self._api.events().list(
+            risposta = self._esegui(lambda api, token=token: api.events().list(
                 calendarId=calendario,
                 timeMin=f"{da.isoformat()}T00:00:00Z",
                 timeMax=f"{a.isoformat()}T00:00:00Z",
                 singleEvents=True,
                 maxResults=2500,
                 pageToken=token,
-            ).execute()
+            ))
             eventi += risposta.get("items", [])
             token = risposta.get("nextPageToken")
             if not token:
@@ -296,21 +307,22 @@ class CalendarioGoogle:
         eventi: list[dict] = []
         token = None
         while True:
-            risposta = self._api.events().list(calendarId=calendario, privateExtendedProperty=f"{chiave}={valore}",
-                                               maxResults=250, pageToken=token).execute()
+            risposta = self._esegui(lambda api, token=token: api.events().list(
+                calendarId=calendario, privateExtendedProperty=f"{chiave}={valore}", maxResults=250,
+                pageToken=token))
             eventi += [e for e in risposta.get("items", []) if e.get("status") != "cancelled"]
             token = risposta.get("nextPageToken")
             if not token:
                 return eventi
 
     def crea(self, calendario: str, corpo: dict) -> dict:
-        return self._api.events().insert(calendarId=calendario, body=corpo).execute()
+        return self._esegui(lambda api: api.events().insert(calendarId=calendario, body=corpo))
 
     def aggiorna(self, calendario: str, evento_id: str, corpo: dict) -> dict:
-        return self._api.events().patch(calendarId=calendario, eventId=evento_id, body=corpo).execute()
+        return self._esegui(lambda api: api.events().patch(calendarId=calendario, eventId=evento_id, body=corpo))
 
     def elimina(self, calendario: str, evento_id: str) -> None:
-        self._api.events().delete(calendarId=calendario, eventId=evento_id).execute()
+        self._esegui(lambda api: api.events().delete(calendarId=calendario, eventId=evento_id))
 
 
 def _data_google(campo: dict, tz: ZoneInfo) -> dt.date | None:

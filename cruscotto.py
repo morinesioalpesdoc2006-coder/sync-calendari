@@ -43,7 +43,7 @@ import streamlit as st
 # Per questo, prima di usarli, ricarico ogni modulo del progetto il cui file è cambiato da quando l'ho visto
 # l'ultima volta (la prima volta lo ricarico comunque: non so se quello in memoria è aggiornato).
 MODULI_PROGETTO = ("tema", "stile", "esporta", "sync_calendari", "prenotazioni", "contrassegni", "vista_contrassegni",
-                   "notifiche", "accesso", "assistente")
+                   "notifiche", "accesso", "assistente", "rete_google")
 
 
 def ricarica_moduli_cambiati() -> None:

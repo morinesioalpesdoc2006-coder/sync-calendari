@@ -147,7 +147,7 @@ class TestControlli(unittest.TestCase):
     def test_archivio_drive(self):
         class Richiesta:
             def __init__(self, fare): self.fare = fare
-            def execute(self): return self.fare()
+            def execute(self, num_retries=0): return self.fare()
 
         class DriveFinto:
             contenuto = b"{}"
