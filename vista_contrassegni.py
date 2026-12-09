@@ -210,7 +210,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
     n = lambda x, d=2: c.numero(x, d)  # noqa: E731
     tabelle: list[tuple[str, pd.DataFrame]] = []
 
-    with st.expander(f"**Alcol** · rimanenza {n(r.alcol['finale'])} L", icon=":material/shopping_cart:"):
+    with st.expander(f"**Alcol** · rimanenza {n(r.alcol['finale'])} L", icon=":material/science:"):
         righe = {"Rimanenza iniziale": [r.alcol["iniziale"], ""]}
         for m in r.alcol["acquisti"]:
             base = f"Acquisto {c.data_it(m['data'])}" + (f" · {m['documento']}" if m.get("documento") else "")
@@ -643,16 +643,27 @@ def vista_percentuale(dati: dict) -> None:
                   sottotitolo=f"Media ponderata: {c.numero(media)}%")
 
 
+def sezione_iniziali(chiave_sezione: str, icona: str, titolo: str, spiegazione: str):
+    """Riquadro di una sezione delle rimanenze iniziali (richiesta di Ed, 9/12/2026: sezioni riconoscibili):
+    bianco, con icona e titolo grandi come nei registri e una riga che dice cosa scrivere."""
+    riquadro = st.container(key=f"ini-sez-{chiave_sezione}")
+    riquadro.html(f'<div class="ini-tit">{stile.icona(icona)}{html.escape(titolo)}</div>'
+                  f'<div class="ini-sotto">{html.escape(spiegazione)}</div>')
+    return riquadro
+
+
 def vista_impostazioni(dati: dict) -> None:
     ini = dati["iniziali"]
     st.caption("Rimanenze da cui partono i registri. Gli acquisti, le lavorazioni e gli scarichi successivi si "
                "registrano come movimenti.")
     with st.form("contr_impostazioni"):
-        c1, c2 = st.columns(2)
-        formati_txt = c1.text_input("Formati bottiglie (litri, separati da ;)",
-                                    "; ".join(c.numero(f, 3) for f in dati["formati"]))
-        grad_txt = c2.text_input("Gradazioni del prodotto finito (%, separate da ;)",
-                                 "; ".join(c.numero(g) for g in dati["gradazioni"]))
+        with sezione_iniziali("impostazioni", "tune", "Formati e gradazioni",
+                              "Le capienze delle bottiglie e le gradazioni che usi."):
+            c1, c2 = st.columns(2)
+            formati_txt = c1.text_input("Formati bottiglie (litri, separati da ;)",
+                                        "; ".join(c.numero(f, 3) for f in dati["formati"]))
+            grad_txt = c2.text_input("Gradazioni del prodotto finito (%, separate da ;)",
+                                     "; ".join(c.numero(g) for g in dati["gradazioni"]))
         formati = [c.kf(f) for f in dati["formati"]]
         gradazioni = [c.kg(g) for g in dati["gradazioni"]]
 
@@ -660,35 +671,39 @@ def vista_impostazioni(dati: dict) -> None:
             valore = dt.date.fromisoformat(ini[gruppo]["data"]) if ini[gruppo].get("data") else None
             return st.date_input(f"Data rimanenza {nome}", valore, format="DD/MM/YYYY", key=f"ini_d_{gruppo}")
 
-        st.markdown("**Alcol**")
-        c1, c2 = st.columns(2)
-        with c1:
-            d_alcol = data_iniziale("alcol", "alcol")
-        alcol = c2.number_input("Litri", min_value=0.0, step=1.0, value=float(ini["alcol"].get("litri") or 0))
+        with sezione_iniziali("alcol", "science", "Alcol", "Litri di alcol in magazzino alla data."):
+            c1, c2 = st.columns(2)
+            with c1:
+                d_alcol = data_iniziale("alcol", "alcol")
+            alcol = c2.number_input("Litri", min_value=0.0, step=1.0, value=float(ini["alcol"].get("litri") or 0))
 
-        st.markdown("**Bottiglie**")
-        d_bott = data_iniziale("bottiglie", "bottiglie")
-        colonne = st.columns(len(formati))
-        bott = {f: col.number_input(c.etichetta_formato(f), min_value=0, step=1,
-                                    value=int(ini["bottiglie"]["quantita"].get(f, 0)), key=f"ini_b{f}")
-                for f, col in zip(formati, colonne)}
-
-        st.markdown("**Contrassegni**")
-        d_contr = data_iniziale("contrassegni", "contrassegni")
-        contr = {}
-        for g in gradazioni:
+        with sezione_iniziali("bottiglie", "wine_bar", "Bottiglie", "Bottiglie vuote, per formato."):
+            d_bott = data_iniziale("bottiglie", "bottiglie")
             colonne = st.columns(len(formati))
-            for f, col in zip(formati, colonne):
-                k = c.kc(f, g)
-                contr[k] = col.number_input(c.etichetta_contrassegno(k), min_value=0, step=1,
-                                            value=int(ini["contrassegni"]["quantita"].get(k, 0)), key=f"ini_c{k}")
+            bott = {f: col.number_input(c.etichetta_formato(f), min_value=0, step=1,
+                                        value=int(ini["bottiglie"]["quantita"].get(f, 0)), key=f"ini_b{f}")
+                    for f, col in zip(formati, colonne)}
 
-        st.markdown("**Prodotto finito**")
-        d_prod = data_iniziale("prodotto finito", "prodotto")
-        colonne = st.columns(len(gradazioni))
-        prod = {g: col.number_input(f"Litri al {c.etichetta_gradazione(g)}", min_value=0.0, step=1.0,
-                                    value=float(ini["prodotto"]["litri"].get(g, 0)), key=f"ini_p{g}")
-                for g, col in zip(gradazioni, colonne)}
+        with sezione_iniziali("contrassegni", "sell", "Contrassegni", "Contrassegni non ancora usati, per "
+                              "gradazione e formato."):
+            d_contr = data_iniziale("contrassegni", "contrassegni")
+            contr = {}
+            for g in gradazioni:
+                st.html(f'<div class="ini-grado">{goccia(g, gradazioni)}</div>')
+                colonne = st.columns(len(formati))
+                for f, col in zip(formati, colonne):
+                    k = c.kc(f, g)
+                    contr[k] = col.number_input(c.etichetta_contrassegno(k), min_value=0, step=1,
+                                                value=int(ini["contrassegni"]["quantita"].get(k, 0)),
+                                                key=f"ini_c{k}")
+
+        with sezione_iniziali("prodotto", "water_drop", "Prodotto finito", "Litri pronti da imbottigliare, per "
+                              "gradazione."):
+            d_prod = data_iniziale("prodotto finito", "prodotto")
+            colonne = st.columns(len(gradazioni))
+            prod = {g: col.number_input(f"Litri al {c.etichetta_gradazione(g)}", min_value=0.0, step=1.0,
+                                        value=float(ini["prodotto"]["litri"].get(g, 0)), key=f"ini_p{g}")
+                    for g, col in zip(gradazioni, colonne)}
 
         if st.form_submit_button("Salva", type="primary"):
             try:

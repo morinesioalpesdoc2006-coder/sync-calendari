@@ -341,6 +341,16 @@ h1 {{ font-size: 2.3rem !important; }}
   .cs-int-grado {{ font-size: 0.95rem; }}
   .cs-formato {{ font-size: 0.95rem; }}
 }}
+/* Rimanenze iniziali: ogni sezione (alcol, bottiglie, ...) in un riquadro con icona e titolo */
+[class*="st-key-ini-sez-"] {{ background: var(--bianco); border: 1px solid var(--pietra); border-radius: 1rem;
+  padding: 1rem 1.1rem 1.1rem 1.1rem; margin-bottom: 0.4rem; }}
+.ini-tit {{ display: flex; align-items: center; gap: 0.5rem; font-family: var(--font-titoli); font-size: 1.35rem;
+  font-weight: 700; color: var(--marrone); }}
+.ini-tit .ico {{ font-size: 1.6rem; color: var(--contrassegni); margin: 0; }}
+.ini-sotto {{ font-size: 0.98rem; color: var(--terra); margin: 0.1rem 0 0.2rem 0; }}
+.ini-grado {{ display: flex; align-items: center; gap: 0.25rem; font-weight: 700; font-size: 1.05rem;
+  color: var(--marrone); border-top: 1px solid var(--pietra); padding-top: 0.5rem; margin-top: 0.3rem; }}
+.ini-grado .ico {{ font-size: 1.3rem; color: var(--contrassegni); margin: 0; }}
 .cs-card-tit {{ font-weight: 700; font-size: 1.15rem; }}
 .cs-card-tit.t-att {{ color: var(--ambra-scuro); }}
 .cs-card-tit.t-neg {{ color: var(--rosso); }}
