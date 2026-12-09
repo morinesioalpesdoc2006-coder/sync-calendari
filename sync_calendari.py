@@ -90,6 +90,9 @@ class Esito:
     messaggi: list[str] = field(default_factory=list)
     errori: list[str] = field(default_factory=list)
     notti: set[dt.date] = field(default_factory=set)   # notti occupate da oggi in poi
+    # agriturismo.it non scaricato per un intoppo che di solito passa da solo (403, portale giù):
+    # diventa un errore solo se dura a lungo (controlla_agriturismo)
+    intoppi: list[str] = field(default_factory=list)
 
 
 def periodo(inizio: dt.date, fine: dt.date) -> str:
@@ -205,6 +208,28 @@ def scrivi_feed_se_cambiato(percorso: Path, contenuto: str) -> bool:
 ATTESE_NUOVO_TENTATIVO = (5, 20)        # secondi prima del 2° e del 3° tentativo di scaricare un calendario
 
 
+def descrivi_errore_rete(errore: Exception) -> str:
+    """L'errore di uno scaricamento, senza l'indirizzo: il registro di GitHub Actions è pubblico."""
+    risposta = getattr(errore, "response", None)
+    if risposta is not None and getattr(risposta, "status_code", None):
+        return f"{risposta.status_code} {risposta.reason or ''}".strip()
+    if isinstance(errore, requests.Timeout):
+        return "nessuna risposta in 30 secondi"
+    if isinstance(errore, requests.ConnectionError):
+        return "portale non raggiungibile"
+    return type(errore).__name__ if isinstance(errore, requests.RequestException) else str(errore)
+
+
+def errore_passeggero(errore: Exception) -> bool:
+    """Rifiuto (403, 429), guasto del portale (5xx) o rete: di solito al giro dopo passa da solo.
+    Un link sbagliato (404) o una risposta che non è un calendario invece no."""
+    risposta = getattr(errore, "response", None)
+    codice = getattr(risposta, "status_code", None) if risposta is not None else None
+    if codice:
+        return codice in (403, 429) or codice >= 500
+    return isinstance(errore, (requests.ConnectionError, requests.Timeout))
+
+
 def scarica_ics(url: str, attendi: Callable[[float], None] = time.sleep) -> str:
     """Scarica un calendario iCal. agriturismo.it ogni tanto rifiuta per qualche secondo (403) o non risponde:
     si riprova due volte prima di segnalare l'errore (così una sincronizzazione non fallisce per un intoppo)."""
@@ -217,7 +242,8 @@ def scarica_ics(url: str, attendi: Callable[[float], None] = time.sleep) -> str:
         except requests.RequestException as errore:
             if attesa is None:
                 raise
-            log.info("Calendario non scaricato (%s): nuovo tentativo tra %s secondi.", errore, attesa)
+            log.info("Calendario non scaricato (%s): nuovo tentativo tra %s secondi.",
+                     descrivi_errore_rete(errore), attesa)
             attendi(attesa)
     risposta.raise_for_status()
     testo = risposta.text
@@ -417,7 +443,11 @@ def importa_da_agriturismo(
     try:
         testo = scarica(url)
     except Exception as errore:  # noqa: BLE001
-        esito.errori.append(f"⚠️ {nome}: calendario agriturismo.it non scaricato ({errore}). Import saltato.")
+        if errore_passeggero(errore):       # si riprova al giro dopo; errore solo se dura (controlla_agriturismo)
+            esito.intoppi.append(f"{nome}: {descrivi_errore_rete(errore)}")
+        else:
+            esito.errori.append(f"⚠️ {nome}: calendario agriturismo.it non scaricato "
+                                f"({descrivi_errore_rete(errore)}). Import saltato.")
         return
 
     tutte = leggi_ics(testo, ORIGINE_AGRI, tz)
@@ -786,6 +816,30 @@ def uid_rifiutate_agriturismo(google, generale: dict) -> set[str] | None:
         return None
 
 
+ORE_TOLLERANZA_AGRITURISMO = 6
+
+
+def controlla_agriturismo(stato: dict, intoppi: list[str], adesso: dt.datetime) -> list[str]:
+    """agriturismo.it ogni tanto rifiuta lo scaricamento (403) ad alcuni server di GitHub: al giro dopo di
+    solito funziona. Un intoppo così non è un errore (niente email di GitHub a ogni giro); lo diventa solo se
+    il portale non si legge da più di ORE_TOLLERANZA_AGRITURISMO ore, e allora al massimo una volta al giorno."""
+    registro = stato.setdefault("_agriturismo", {})
+    if not intoppi:
+        registro["ultima_lettura"] = adesso.isoformat(timespec="seconds")
+        registro.pop("avvisato", None)
+        return []
+    for riga in intoppi:
+        log.warning("agriturismo.it non scaricato (%s): si riprova al prossimo giro.", riga)
+    ultima = registro.setdefault("ultima_lettura", adesso.isoformat(timespec="seconds"))  # si conta da ora
+    ore = (adesso - dt.datetime.fromisoformat(ultima)).total_seconds() / 3600
+    oggi = adesso.date().isoformat()
+    if ore < ORE_TOLLERANZA_AGRITURISMO or registro.get("avvisato") == oggi:
+        return []
+    registro["avvisato"] = oggi
+    return [f"⚠️ agriturismo.it non si lascia leggere da {int(ore)} ore ({'; '.join(intoppi)}): le nuove "
+            "prenotazioni del portale non arrivano in Google. Se continua, controlla i link di esportazione."]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Sincronizza i calendari delle prenotazioni.")
     parser.add_argument("--config", default="config.toml", type=Path)
@@ -810,11 +864,14 @@ def main(argv: list[str] | None = None) -> int:
 
     percorso_stato = Path(generale.get("file_stato", "stato/stato.json"))
     stato = carica_stato(percorso_stato)
-    oggi = dt.datetime.now(ZoneInfo(generale.get("fuso_orario", "Europe/Rome"))).date()
+    tz = ZoneInfo(generale.get("fuso_orario", "Europe/Rome"))
+    adesso = dt.datetime.now(tz)
+    oggi = adesso.date()
     google = CalendarioGoogle(generale.get("credenziali_google"))
 
     messaggi: list[str] = []
     errori: list[str] = []
+    intoppi: list[str] = []
     client = None
 
     # YesAlps -> Google: nuove richieste e prenotazioni, registrate come "da confermare".
@@ -845,7 +902,9 @@ def main(argv: list[str] | None = None) -> int:
             continue
         messaggi += esito.messaggi
         errori += esito.errori
+        intoppi += esito.intoppi
         notti_per_alloggio[alloggio["nome"]] = esito.notti
+    errori += controlla_agriturismo(stato, intoppi, adesso)
 
     if yesalps_auto:
         if client is None:
@@ -864,8 +923,7 @@ def main(argv: list[str] | None = None) -> int:
     # Notifiche sul telefono (app web): novità arrivate dal sito o dai portali.
     try:
         import notifiche
-        messaggi += notifiche.controlla_e_invia(google, config, stato, oggi,
-                                                ZoneInfo(generale.get("fuso_orario", "Europe/Rome")), args.dry_run)
+        messaggi += notifiche.controlla_e_invia(google, config, stato, oggi, tz, args.dry_run)
     except Exception as errore:  # noqa: BLE001  (le notifiche non devono mai fermare la sincronizzazione)
         log.warning("Notifiche non controllate: %s", type(errore).__name__)
 

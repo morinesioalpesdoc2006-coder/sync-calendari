@@ -16,7 +16,12 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
+      # Sempre l'ultima versione di main, non quella del momento in cui il giro è stato messo in coda:
+      # se due giri partono insieme (avvio ogni 15 minuti + orario di GitHub) il secondo aspetta il primo
+      # (concurrency) e poi riparte dal suo stato/stato.json, senza conflitti al salvataggio.
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - uses: actions/setup-python@v5
         with:
@@ -49,6 +54,7 @@ jobs:
           # recupera e si riprova: i file docs/ e stato/ li scrive solo questo workflow.
           for tentativo in 1 2 3; do
             git pull --rebase origin main && git push && exit 0
+            git rebase --abort 2>/dev/null || true
             sleep 5
           done
           exit 1

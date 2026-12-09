@@ -1033,6 +1033,66 @@ class TestScaricaIcs(unittest.TestCase):
                 s.scarica_ics("https://esempio/cal.ics", attendi=attese.append)
         self.assertEqual(attese, [])            # un link errato non si sistema riprovando
 
+    def test_registro_senza_indirizzo(self):
+        # il registro di GitHub Actions è pubblico: niente link di esportazione, solo il codice dell'errore
+        with mock.patch.object(s.requests, "get", side_effect=[self.risposta(403), self.risposta(200)]):
+            with self.assertLogs(s.log, level="INFO") as registro:
+                s.scarica_ics("https://esempio/cal.ics", attendi=lambda _: None)
+        self.assertNotIn("esempio", "\n".join(registro.output))
+        self.assertIn("(403)", "\n".join(registro.output))
+
+
+class TestIntoppiAgriturismo(unittest.TestCase):
+    """agriturismo.it a volte rifiuta lo scaricamento (403) ad alcuni server di GitHub: il giro non deve
+    fallire (con l'email di GitHub a Ed) a meno che il portale resti illeggibile per più di 6 ore."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.generale = {"cartella_feed": self.tmp.name, "fuso_orario": "Europe/Rome"}
+        self.alloggio = {"nome": "Camera", "google_calendar_id": "cal", "feed_file": "f.ics",
+                         "agriturismo_it_export_url": "https://my-api.example/export/CODICE.ics", "yesalps": True}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def esito(self, codice: int, motivo: str):
+        def scarica(url):
+            r = s.requests.Response()
+            r.status_code, r.reason, r.url = codice, motivo, url
+            raise s.requests.HTTPError(f"{codice} Client Error: {motivo} for url: {url}", response=r)
+        return s.sincronizza_alloggio(self.alloggio, GoogleFinto([]), {}, self.generale, OGGI, scarica=scarica)
+
+    def test_403_e_un_intoppo_non_un_errore(self):
+        esito = self.esito(403, "Forbidden")
+        self.assertEqual((esito.errori, esito.intoppi), ([], ["Camera: 403 Forbidden"]))
+        self.assertTrue((Path(self.tmp.name) / "f.ics").exists())        # il feed si aggiorna lo stesso
+
+    def test_link_sbagliato_resta_un_errore_senza_indirizzo(self):
+        esito = self.esito(404, "Not Found")
+        self.assertIn("(404 Not Found)", esito.errori[0])
+        self.assertNotIn("CODICE", esito.errori[0])
+        self.assertEqual(esito.intoppi, [])
+
+    def test_errore_solo_dopo_6_ore_e_una_volta_al_giorno(self):
+        stato, ora, intoppo = {}, dt.datetime(2026, 12, 9, 8, 0, tzinfo=TZ), ["Camera: 403 Forbidden"]
+        dopo = lambda **kw: ora + dt.timedelta(**kw)  # noqa: E731
+        self.assertEqual(s.controlla_agriturismo(stato, [], ora), [])                   # letto: tutto bene
+        self.assertEqual(s.controlla_agriturismo(stato, intoppo, dopo(hours=1)), [])
+        self.assertEqual(s.controlla_agriturismo(stato, intoppo, dopo(hours=5, minutes=59)), [])
+        (errore,) = s.controlla_agriturismo(stato, intoppo, dopo(hours=6, minutes=15))
+        self.assertIn("da 6 ore", errore)
+        self.assertEqual(s.controlla_agriturismo(stato, intoppo, dopo(hours=7)), [])     # già avvisato oggi
+        self.assertEqual(len(s.controlla_agriturismo(stato, intoppo, dopo(days=1))), 1)  # il giorno dopo di nuovo
+        self.assertEqual(s.controlla_agriturismo(stato, [], dopo(days=1, minutes=15)), [])
+        self.assertNotIn("avvisato", stato["_agriturismo"])
+        # dopo una lettura riuscita si riparte da zero
+        self.assertEqual(s.controlla_agriturismo(stato, intoppo, dopo(days=1, hours=3)), [])
+
+    def test_primo_intoppo_senza_storia_comincia_a_contare(self):
+        stato, ora = {}, dt.datetime(2026, 12, 9, 8, 0, tzinfo=TZ)
+        self.assertEqual(s.controlla_agriturismo(stato, ["Camera: 403"], ora), [])
+        self.assertEqual(stato["_agriturismo"]["ultima_lettura"], "2026-12-09T08:00:00+01:00")
+
 
 if __name__ == "__main__":
     unittest.main()
