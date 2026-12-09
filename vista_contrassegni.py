@@ -910,7 +910,7 @@ def griglie_html(r: c.Riepilogo) -> str:
     colonne = f"grid-template-columns: minmax(4.4rem, 1fr) repeat({1 + len(G)}, minmax(0, 1.25fr))"
     intestazione = (
         f'<div class="cs-intest" style="{colonne}">'
-        '<span class="cs-int-bott" style="grid-column: 2; grid-row: 1 / span 2">Bottiglie</span>'
+        '<span class="cs-int-bott" style="grid-column: 2; grid-row: 1">Bottiglie</span>'
         f'<span class="cs-int-gruppo" style="grid-column: 3 / span {len(G)}; grid-row: 1">Contrassegni</span>'
         + "".join(f'<span class="cs-int-grado" style="grid-column: {3 + i}; grid-row: 2">{goccia(g, G)}</span>'
                   for i, g in enumerate(G))

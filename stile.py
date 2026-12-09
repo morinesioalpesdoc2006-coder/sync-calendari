@@ -329,6 +329,8 @@ h1 {{ font-size: 2.3rem !important; }}
 .cs-intest {{ row-gap: 0.15rem; color: var(--terra); font-size: 0.95rem; font-weight: 600; text-align: center;
   align-items: end; }}
 .cs-int-gruppo {{ border-bottom: 1px solid var(--sabbia); padding-bottom: 0.15rem; }}
+/* Ed (9/12/2026): "Bottiglie" sulla stessa riga di "Contrassegni", alla stessa altezza (bordo invisibile) */
+.cs-int-bott {{ border-bottom: 1px solid transparent; padding-bottom: 0.15rem; }}
 .cs-int-grado {{ display: flex; align-items: center; justify-content: center; gap: 0.15rem; color: var(--marrone);
   font-weight: 700; font-size: 1.05rem; }}
 .cs-int-grado .ico {{ margin: 0; font-size: 1.25rem; color: var(--contrassegni); }}
