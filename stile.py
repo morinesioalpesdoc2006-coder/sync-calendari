@@ -376,11 +376,14 @@ h1 {{ font-size: 2.3rem !important; }}
 .cs-riga-val {{ flex-shrink: 0; font-family: var(--font-titoli); font-weight: 700; font-size: 1.25rem;
   color: var(--marrone); text-align: right; }}
 .cs-riga-val.att {{ font-family: var(--font-testo); font-size: 0.95rem; color: var(--ambra-scuro); }}
-/* Filtri a pillole su una riga che scorre (come Tutti / Da ritirare / Da pagare) */
-.st-key-contr_tipo [data-testid="stButtonGroup"] > div {{ flex-wrap: nowrap !important; overflow-x: auto;
-  scrollbar-width: none; padding-bottom: 0.2rem; }}
-.st-key-contr_tipo button {{ flex-shrink: 0; border-radius: 999px !important; padding: 0.35rem 1rem !important;
-  background: var(--bianco) !important; border: 1px solid var(--pietra) !important; }}
+/* Pillole dei tipi di movimento: vanno a capo, così si leggono tutte per intero (Ed, 9/12/2026: prima
+   stavano su una riga che scorreva e l'ultima restava tagliata) */
+.st-key-contr_tipo [data-testid="stButtonGroup"] > div {{ flex-wrap: wrap !important; overflow: visible !important;
+  gap: 0.5rem !important; }}
+.st-key-contr_tipo button {{ flex-shrink: 1; max-width: 100%; border-radius: 999px !important;
+  padding: 0.35rem 1rem !important; background: var(--bianco) !important; border: 1px solid var(--pietra) !important; }}
+.st-key-contr_tipo button p {{ white-space: normal !important; overflow: visible !important; text-overflow: clip !important;
+  text-align: left; }}
 .st-key-contr_tipo button[kind="pillsActive"], .st-key-contr_tipo button[aria-checked="true"] {{
   background: var(--marrone) !important; border-color: var(--marrone) !important; color: var(--bianco) !important; }}
 .st-key-contr_tipo button[kind="pillsActive"] *, .st-key-contr_tipo button[aria-checked="true"] * {{ color: inherit !important; }}
