@@ -34,6 +34,8 @@ In basso c'è la barra con **Home**, **Prenotazioni** e **Contrassegni**.
 | **Home** | Due grandi riquadri: Prenotazioni (quante da confermare, quante in ritardo) e Contrassegni |
 | **Prenotazioni → Da gestire** | Le richieste da confermare, in ordine di ricezione (più recenti o più vecchie) o di arrivo; le richieste YesAlps senza alloggio |
 | **Prenotazioni → Calendario** | Il mese di tutti gli alloggi, con il nome dell'ospite su ogni prenotazione |
+| **Calendario → Nuova prenotazione** | Mascherina per le prenotazioni arrivate fuori dalle piattaforme (telefono, WhatsApp, di persona): confermata = date chiuse su tutti i calendari |
+| **Calendario → Assistente vocale** | Chat: la prenotazione in una frase, scritta o detta a voce («Mario Rossi, Panorama dal 24 al 27 dicembre, 4 persone»). Capisce con regole fisse (gratis), chiede quello che manca e mostra cosa ha capito prima di salvare |
 | **Prenotazioni → Tutte** | Ricerca per nome, telefono o email; filtri; modifica e annullamento |
 | **Nuova prenotazione** | Quattro passi: date e notti, alloggio (libero / occupato), ospite, stato |
 | **Contrassegni** | Registri di alcol, bottiglie e contrassegni |
@@ -204,7 +206,7 @@ python3 -m pip install -r requirements.txt     # Python 3.11 o superiore
 cp config.example.toml config.toml              # e compilalo
 python3 sync_calendari.py --dry-run -v          # mostra cosa farebbe, senza modificare nulla
 streamlit run cruscotto.py                      # apre il cruscotto nel browser
-python3 -m unittest test_sync.py                # test offline
+python3 -m unittest test_sync.py test_contrassegni.py test_assistente.py   # test offline
 ```
 Consiglio: al primo collegamento con agriturismo.it lancia `--dry-run` e controlla che le prenotazioni "importate" siano davvero del portale.
 

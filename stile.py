@@ -123,6 +123,9 @@ h1 {{ font-size: 2.3rem !important; }}
   justify-content: center; }}
 .st-key-azione-principale .stPageLink a p, .st-key-azione-principale .stPageLink a span {{ color: var(--bianco) !important;
   font-size: 1.1rem; }}
+.st-key-azione-principale .stButton button {{ background: var(--prenotazioni) !important;
+  border: 2px solid var(--prenotazioni) !important; border-radius: 0.8rem; }}
+.st-key-azione-principale .stButton button * {{ color: var(--bianco) !important; font-size: 1.1rem; }}
 [class*="st-key-blocco-"] .stPageLink a:hover {{ filter: brightness(1.08); }}
 /* Bollini in alto a destra, uno sotto l'altro (es. "4 da confermare" e, in rosso, "1 in ritardo") */
 .distintivi {{ position: absolute; top: 1.6rem; right: 1.6rem; z-index: 2; pointer-events: none;
@@ -351,6 +354,14 @@ h1 {{ font-size: 2.3rem !important; }}
 .ini-grado {{ display: flex; align-items: center; gap: 0.25rem; font-weight: 700; font-size: 1.05rem;
   color: var(--marrone); border-top: 1px solid var(--pietra); padding-top: 0.5rem; margin-top: 0.3rem; }}
 .ini-grado .ico {{ font-size: 1.3rem; color: var(--contrassegni); margin: 0; }}
+/* Assistente: pulsante grande per dettare a voce */
+.parla {{ display: flex; align-items: center; justify-content: center; gap: 0.6rem; width: 100%; min-height: 3.6rem;
+  border-radius: 0.9rem; border: 2px solid var(--prenotazioni); background: var(--bianco); color: var(--prenotazioni);
+  font-family: var(--font-testo); font-size: 1.15rem; font-weight: 700; cursor: pointer; }}
+.parla .ico {{ font-size: 1.7rem; margin: 0; }}
+.parla.ascolta {{ background: var(--prenotazioni); color: var(--bianco); }}
+.parla:disabled {{ opacity: 0.5; cursor: default; }}
+.parla-nota {{ font-size: 0.95rem; color: var(--terra); margin-top: 0.3rem; }}
 .cs-card-tit {{ font-weight: 700; font-size: 1.15rem; }}
 .cs-card-tit.t-att {{ color: var(--ambra-scuro); }}
 .cs-card-tit.t-neg {{ color: var(--rosso); }}

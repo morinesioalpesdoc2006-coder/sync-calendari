@@ -43,7 +43,7 @@ import streamlit as st
 # Per questo, prima di usarli, ricarico ogni modulo del progetto il cui file è cambiato da quando l'ho visto
 # l'ultima volta (la prima volta lo ricarico comunque: non so se quello in memoria è aggiornato).
 MODULI_PROGETTO = ("tema", "stile", "esporta", "sync_calendari", "prenotazioni", "contrassegni", "vista_contrassegni",
-                   "notifiche", "accesso")
+                   "notifiche", "accesso", "assistente")
 
 
 def ricarica_moduli_cambiati() -> None:
@@ -63,6 +63,7 @@ def ricarica_moduli_cambiati() -> None:
 ricarica_moduli_cambiati()
 
 import accesso
+import assistente
 import esporta
 import prenotazioni as pr
 import stile
@@ -1048,6 +1049,15 @@ def elenco_mese_html(voci: list[pr.Voce]) -> str:
 
 def vista_calendario() -> None:
     anno, mese = st.session_state.setdefault("cal_mese", (CTX.oggi.year, CTX.oggi.month))
+    # Richiesta di Ed (9/12/2026): inserire dal Calendario le prenotazioni arrivate per telefono, di persona…
+    # Uno sotto l'altro, a tutta larghezza: sul telefono il testo non si taglia.
+    with st.container(key="azione-principale"):
+        if st.button("Nuova prenotazione", icon=":material/add:", key="cal-nuova", width="stretch"):
+            primo_mese = dt.date(anno, mese, 1)
+            dialogo_nuova(primo_mese if primo_mese > CTX.oggi else CTX.oggi)
+    if st.button("Assistente vocale", icon=":material/mic:", key="cal-assistente", help="Dimmi la prenotazione a voce o per iscritto",
+                 width="stretch"):
+        st.switch_page(PAGINE["assistente"])
     nome_mese = f"{stile.MESI[mese - 1]} {anno}"
     with st.container(horizontal=True, wrap=False, vertical_alignment="center", key="nav-mese"):
         st.button("Mese prima", key="mese-prima", icon=":material/chevron_left:", on_click=cambia_mese, args=(-1,),
@@ -1092,20 +1102,36 @@ def passo(numero: int, titolo: str) -> None:
     st.html(f'<div class="passo"><span class="passo-num">{numero}</span>{e(titolo)}</div>')
 
 
+CONTATTI = ["Telefono", "WhatsApp", "Email", "Di persona", "Altro"]
+
+
 def pagina_nuova() -> None:
     indietro(PAGINE["prenotazioni"], "Prenotazioni")
     stile.fascia("Nuova prenotazione", "prenotazioni")
     if not dati_pronti():
         return
-    versione = st.session_state.get("nuova_versione", 0)      # cambia dopo il salvataggio: campi vuoti
+    modulo_nuova("nuova", CTX.oggi)
+
+
+@st.dialog("Nuova prenotazione", width="large")
+def dialogo_nuova(arrivo: dt.date) -> None:
+    """La mascherina del Calendario (richiesta di Ed, 9/12/2026): per le prenotazioni arrivate fuori dalle
+    piattaforme (telefono, di persona…). Stesso modulo e stesso salvataggio della pagina Nuova prenotazione."""
+    modulo_nuova("cal", arrivo)
+
+
+def modulo_nuova(prefisso: str, arrivo_iniziale: dt.date) -> None:
+    """Modulo a 4 passi per inserire una prenotazione a mano. `prefisso` tiene separati i campi della pagina
+    Nuova prenotazione da quelli della mascherina del Calendario."""
+    versione = st.session_state.get(f"{prefisso}_versione", 0)      # cambia dopo il salvataggio: campi vuoti
 
     def k(nome: str) -> str:
-        return f"nuova-{nome}-{versione}"
+        return f"{prefisso}-{nome}-{versione}"
 
     with st.container(key="card-passo-quando"):
         passo(1, "Quando arriva?")
         with st.container(horizontal=True, wrap=False, key="azioni-quando", vertical_alignment="bottom"):
-            arrivo = st.date_input("Arrivo", CTX.oggi, format="DD/MM/YYYY", key=k("arrivo"))
+            arrivo = st.date_input("Arrivo", arrivo_iniziale, format="DD/MM/YYYY", key=k("arrivo"))
             quante = st.number_input("Notti", min_value=1, max_value=120, value=2, step=1, key=k("notti"))
         partenza = arrivo + dt.timedelta(days=int(quante))
         st.markdown(f'<div class="sc-quando">Riparte {stile.data_lunga(partenza)}</div>'
@@ -1132,6 +1158,7 @@ def pagina_nuova() -> None:
             telefono = st.text_input("Telefono", key=k("telefono"), placeholder="facoltativo")
             persone = st.number_input("Persone", min_value=1, max_value=40, value=2, step=1, key=k("persone"))
         email = st.text_input("Email", key=k("email"), placeholder="facoltativa")
+        contatto = st.pills("Come ti ha contattato?", CONTATTI, default="Telefono", key=k("contatto"))
         with st.expander("Altri dettagli (facoltativi)", icon=":material/edit_note:"):
             prezzo = st.text_input("Prezzo", key=k("prezzo"), placeholder="es. 450 €")
             note = st.text_area("Note", key=k("note"), height=90)
@@ -1141,24 +1168,15 @@ def pagina_nuova() -> None:
         stato = st.segmented_control("Stato", ["Confermata", "Da confermare"], default="Confermata",
                                      key=k("stato"), label_visibility="collapsed", width="stretch")
         confermata = stato != "Da confermare"
-        st.caption("Confermata: le date si chiudono subito ovunque. Da confermare: le date restano libere "
-                   "finché non la confermi (la trovi in «Da gestire»).")
+        st.caption("Confermata: le date si chiudono subito ovunque (Google, sito, agriturismo.it, YesAlps). "
+                   "Da confermare: le date restano libere finché non la confermi (la trovi in «Da gestire»).")
 
     mancano = [x for x, ok in (("l'alloggio (punto 2)", scelto), ("il nome dell'ospite (punto 3)", nome.strip()))
                if not ok]
     if mancano:
         st.caption(":material/info: Per salvare manca " + " e ".join(mancano) + ".")
     else:
-        with st.container(key="card-riepilogo-nuova"):
-            st.markdown(
-                f'<div class="sc-testa"><div><div class="nome-ospite">{e(nome.strip())}</div>'
-                f'<div class="sc-alloggio">{e(scelto)}</div></div><div class="sc-stato">'
-                + stile.etichetta("Confermata" if confermata else "Da confermare",
-                                  "confermata" if confermata else "attesa")
-                + f'</div></div><div class="sc-quando">{stile.periodo(arrivo, partenza, partenza.year != CTX.oggi.year)}'
-                f' · {stile.notti(int(quante))}</div>'
-                f'<div class="sc-dettaglio">{persone} person{"a" if persone == 1 else "e"}</div>',
-                unsafe_allow_html=True)
+        riepilogo_nuova(nome.strip(), scelto, arrivo, partenza, int(persone), confermata)
     if not st.button("Salva la prenotazione", icon=":material/save:", type="primary", width="stretch", key=k("salva")):
         return
     if not scelto:
@@ -1167,28 +1185,222 @@ def pagina_nuova() -> None:
     if not nome.strip():
         st.error("Scrivi il nome dell'ospite (punto 3).")
         return
-    alloggio = next(a for a in CTX.alloggi if a["nome"] == scelto)
+
+    def svuota() -> None:
+        st.session_state[f"{prefisso}_versione"] = versione + 1
+
+    salva_nuova(scelto, arrivo, partenza, nome.strip(), email.strip(), telefono.strip(), int(persone),
+                prezzo.strip(), note.strip(), confermata, forza, contatto or "", dopo=svuota)
+
+
+def riepilogo_nuova(nome: str, alloggio: str, arrivo: dt.date, partenza: dt.date, persone: int | None,
+                    confermata: bool) -> None:
+    with st.container(key="card-riepilogo-nuova"):
+        st.markdown(
+            f'<div class="sc-testa"><div><div class="nome-ospite">{e(nome)}</div>'
+            f'<div class="sc-alloggio">{e(alloggio)}</div></div><div class="sc-stato">'
+            + stile.etichetta("Confermata" if confermata else "Da confermare", "confermata" if confermata else "attesa")
+            + f'</div></div><div class="sc-quando">{stile.periodo(arrivo, partenza, partenza.year != CTX.oggi.year)}'
+            f' · {stile.notti((partenza - arrivo).days)}</div>'
+            + (f'<div class="sc-dettaglio">{persone} person{"a" if persone == 1 else "e"}</div>' if persone else ""),
+            unsafe_allow_html=True)
+
+
+def salva_nuova(nome_alloggio: str, arrivo: dt.date, partenza: dt.date, nome: str, email: str = "",
+                telefono: str = "", persone: int | str = "", prezzo: str = "", note: str = "",
+                confermata: bool = True, forza: bool = False, contatto: str = "", dopo=None) -> bool:
+    """Salva una prenotazione inserita a mano (pagina, mascherina del Calendario, assistente). Controlla di
+    nuovo che l'alloggio sia libero; se è confermata le date si chiudono su tutti i calendari al prossimo giro
+    della sincronizzazione (lanciata subito, se possibile). `dopo` si chiama solo se il salvataggio riesce."""
+    alloggio = next(a for a in CTX.alloggi if a["nome"] == nome_alloggio)
     try:
         occupanti = pr.libero(CTX.google, alloggio, arrivo, partenza, CTX.tz)   # controllo aggiornato al secondo
     except Exception as errore:  # noqa: BLE001
         st.error(f"Non riesco a controllare il calendario ({errore}). Riprova tra poco.")
-        return
+        return False
     if occupanti and not forza:
-        st.error(f"{nome_breve(scelto)} è già occupato in quelle date: " + "; ".join(
+        st.error(f"{nome_breve(nome_alloggio)} è già occupato in quelle date: " + "; ".join(
             f"{o.ospite} ({stile.data_breve(o.inizio)} → {stile.data_breve(o.fine)})" for o in occupanti)
             + ". Scegli un altro alloggio o altre date.")
-        return
-    creato = prova(pr.nuova, CTX.google, alloggio, arrivo, partenza, nome.strip(), email.strip(), telefono.strip(),
-                   int(persone), prezzo.strip(), note.strip(), confermata=confermata,
-                   richieste=pr.calendario_richieste(CTX.config))
+        return False
+    creato = prova(pr.nuova, CTX.google, alloggio, arrivo, partenza, nome, email, telefono, persone, prezzo, note,
+                   confermata=confermata, richieste=pr.calendario_richieste(CTX.config), contatto=contatto)
     if not creato:
-        return
-    st.session_state["nuova_versione"] = versione + 1
+        return False
+    if dopo:
+        dopo()
     voce = pr.voce_da_evento(alloggio, creato, CTX.tz) if isinstance(creato, dict) else None
-    fatto(f"Prenotazione salvata: {nome.strip()} – {nome_breve(scelto)}, {stile.data_breve(arrivo)} → "
+    fatto(f"Prenotazione salvata: {nome} – {nome_breve(nome_alloggio)}, {stile.data_breve(arrivo)} → "
           f"{stile.data_breve(partenza)} "
           f"({'confermata: date chiuse' if confermata else 'da confermare: date libere finché non la confermi'}).",
           voce, True if confermata and voce else None)
+    return True
+
+
+# --------------------------------------------------------------------------- #
+# Pagina: Assistente (chat, anche a voce)
+# --------------------------------------------------------------------------- #
+def alloggi_liberi(arrivo: dt.date, partenza: dt.date) -> list[str]:
+    return [a["nome"] for a in CTX.alloggi if not occupato(a["nome"], arrivo, partenza)]
+
+
+def capito_md(b: dict) -> str:
+    """Cosa ha capito l'assistente, in un elenco puntato."""
+    righe = []
+    if b.get("nome"):
+        righe.append(f"- **Ospite:** {b['nome']}")
+    if b.get("alloggio"):
+        righe.append(f"- **Alloggio:** {nome_breve(b['alloggio'])}")
+    if b.get("arrivo"):
+        fine = (f" al {stile.data_breve(b['partenza'])} ({stile.notti(b['notti'])})" if b.get("partenza") else "")
+        righe.append(f"- **Date:** dal {stile.data_breve(b['arrivo'])}{fine}")
+    if b.get("persone"):
+        righe.append(f"- **Persone:** {b['persone']}"
+                     + (f" ({b['dettaglio_persone']})" if b.get("dettaglio_persone") else ""))
+    for campo, nome in (("telefono", "Telefono"), ("email", "Email"), ("prezzo", "Prezzo"), ("contatto", "Contatto"),
+                        ("note", "Note")):
+        if b.get(campo):
+            righe.append(f"- **{nome}:** {b[campo]}")
+    if "confermata" in b:
+        righe.append(f"- **Stato:** {'confermata' if b['confermata'] else 'da confermare'}")
+    return "\n".join(righe)
+
+
+def risposta_assistente(testo: str) -> str:
+    """Aggiorna la bozza con il messaggio e prepara la risposta (in Markdown)."""
+    stato = st.session_state["assistente"]
+    if assistente.risposta_ricomincia(testo):
+        stato.update(bozza={}, attesa="")
+        return "Va bene, ricominciamo. Dimmi la prenotazione: nome, alloggio, date e persone."
+    if not assistente.mancanti(stato["bozza"]) and assistente.risposta_si(testo):
+        stato["salva"] = True
+        return "Salvo la prenotazione…"
+    nuovi = assistente.interpreta(testo, [a["nome"] for a in CTX.alloggi], CTX.oggi, stato.get("attesa", ""))
+    if not nuovi:
+        attesa, domanda = assistente.prossima_domanda(stato["bozza"])
+        return ("Non ho capito. " + (domanda if domanda else "Puoi ripetere con altre parole?")
+                + "\n\nPuoi dire tutto in una frase, per esempio: *«Mario Rossi, Panorama dal 24 al 27 dicembre, "
+                "4 persone, telefono 333 1234567»*.")
+    stato["bozza"] = assistente.unisci(stato["bozza"], nuovi)
+    b = stato["bozza"]
+    attesa, domanda = assistente.prossima_domanda(b)
+    stato["attesa"] = attesa
+    risposta = "Ho capito:\n\n" + capito_md(b)
+    if attesa == "alloggio" and b.get("arrivo") and b.get("partenza"):
+        liberi = alloggi_liberi(b["arrivo"], b["partenza"])
+        domanda += (" Liberi in quelle date: " + ", ".join(f"**{nome_breve(n)}**" for n in liberi) + "."
+                    if liberi else " In quelle date sono tutti occupati.")
+    if domanda:
+        return risposta + "\n\n" + domanda
+    occupanti = occupato(b["alloggio"], b["arrivo"], b["partenza"])
+    if occupanti:
+        liberi = alloggi_liberi(b["arrivo"], b["partenza"])
+        return (risposta + f"\n\n**Attenzione:** {nome_breve(b['alloggio'])} è già occupato in quelle date ("
+                + "; ".join(f"{o.ospite}, {stile.data_breve(o.inizio)} → {stile.data_breve(o.fine)}" for o in occupanti)
+                + "). " + ("Liberi: " + ", ".join(f"**{nome_breve(n)}**" for n in liberi) + ". Dimmi quale scelgo."
+                           if liberi else "Gli altri alloggi sono occupati: cambia le date."))
+    return (risposta + f"\n\n{nome_breve(b['alloggio'])} è libero. Controlla e premi **Salva e blocca le date** "
+            "qui sotto (o rispondi «sì»). Per cambiare qualcosa, scrivilo (es. «4 notti», «Isotta»).")
+
+
+def microfono() -> None:
+    """Pulsante "Parla": dettatura con il riconoscimento vocale del browser (gratis, in italiano). Il testo
+    finisce nella casella della chat e viene inviato. Dove il browser non lo permette resta il microfono
+    della tastiera del telefono."""
+    st.html("""
+<button id="assistente-parla" class="parla" type="button">
+  <span class="ico" aria-hidden="true">mic</span><span class="parla-testo">Tocca e parla</span></button>
+<div id="assistente-parla-nota" class="parla-nota"></div>
+<script>
+(() => {
+  const b = document.getElementById("assistente-parla");
+  if (!b || b.dataset.pronto) return;
+  b.dataset.pronto = "1";
+  const nota = document.getElementById("assistente-parla-nota");
+  const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!R) {
+    b.disabled = true;
+    nota.textContent = "Questo browser non ascolta: usa il microfono della tastiera del telefono.";
+    return;
+  }
+  const scrivi = (testo) => {
+    const area = document.querySelector('[data-testid="stChatInputTextArea"]');
+    if (!area) return;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(area, testo);
+    area.dispatchEvent(new Event("input", {bubbles: true}));
+  };
+  b.addEventListener("click", () => {
+    const r = new R();
+    r.lang = "it-IT"; r.interimResults = true; r.continuous = false;
+    let finale = "";
+    b.classList.add("ascolta"); b.querySelector(".parla-testo").textContent = "Ti ascolto…";
+    nota.textContent = "";
+    r.onresult = (ev) => {
+      let testo = "";
+      for (const ris of ev.results) testo += ris[0].transcript;
+      finale = testo; scrivi(testo);
+    };
+    r.onerror = (ev) => {
+      nota.textContent = ev.error === "not-allowed"
+        ? "Il microfono non è permesso: consentilo nelle impostazioni del browser, o usa quello della tastiera."
+        : "Non ho sentito bene: riprova.";
+    };
+    r.onend = () => {
+      b.classList.remove("ascolta"); b.querySelector(".parla-testo").textContent = "Tocca e parla";
+      if (finale.trim()) setTimeout(() => {
+        const invia = document.querySelector('[data-testid="stChatInputSubmitButton"]');
+        if (invia) invia.click();
+      }, 300);
+    };
+    r.start();
+  });
+})();
+</script>""", unsafe_allow_javascript=True)
+
+
+def pagina_assistente() -> None:
+    """Chat per creare una prenotazione con una frase, scritta o detta a voce (richiesta di Ed, 9/12/2026).
+    Capisce con regole fisse (assistente.py, gratis): mostra sempre cosa ha capito e chiede quello che manca."""
+    indietro(PAGINE["prenotazioni"], "Calendario")
+    stile.fascia("Assistente", "prenotazioni")
+    if not dati_pronti():
+        return
+    stato = st.session_state.setdefault("assistente", {"bozza": {}, "attesa": "", "messaggi": []})
+    if not stato["messaggi"]:
+        stato["messaggi"].append(("assistant", (
+            "Ciao! Dimmi la prenotazione in una frase, scrivendo o toccando **Tocca e parla**. Per esempio:\n\n"
+            "*«Mario Rossi, Panorama dal 24 al 27 dicembre, 4 persone, telefono 333 1234567»*\n\n"
+            "Ti chiedo io quello che manca, e prima di salvare ti mostro cosa ho capito.")))
+    for ruolo, testo in stato["messaggi"]:
+        with st.chat_message(ruolo, avatar=":material/support_agent:" if ruolo == "assistant" else ":material/person:"):
+            st.markdown(testo)
+
+    b = stato["bozza"]
+    completa = not assistente.mancanti(b)
+    if completa:
+        confermata = b.get("confermata", True)
+        riepilogo_nuova(b["nome"], b["alloggio"], b["arrivo"], b["partenza"], b.get("persone"), confermata)
+        salva = st.button("Salva e blocca le date" if confermata else "Salva da confermare",   # uno sotto l'altro:
+                          icon=":material/check:", key="conferma-assistente", width="stretch")  # testo mai tagliato
+        if st.button("Ricomincia", icon=":material/restart_alt:", key="assistente-ricomincia", width="stretch"):
+            st.session_state.pop("assistente", None)
+            st.rerun()
+        if salva or stato.pop("salva", False):
+            note = "; ".join(x for x in (b.get("dettaglio_persone", ""), b.get("note", "")) if x)
+            salva_nuova(b["alloggio"], b["arrivo"], b["partenza"], b["nome"], b.get("email", ""),
+                        b.get("telefono", ""), b.get("persone") or "", b.get("prezzo", ""), note, confermata,
+                        contatto=b.get("contatto") or "Telefono",
+                        dopo=lambda: st.session_state.pop("assistente", None))
+
+    microfono()
+    with st.container(key="assistente-scrivi"):      # dentro un contenitore: resta qui, non sotto la barra in basso
+        testo = st.chat_input("Oppure scrivi qui la prenotazione…", key="assistente-chat")
+    if testo:
+        stato["messaggi"].append(("user", testo))
+        stato["messaggi"].append(("assistant", risposta_assistente(testo)))
+        st.rerun()
+    st.caption("Esempi: «Isotta dal 30 dicembre al 2 gennaio per la signora Bianchi, 2 adulti e 1 bambino» · "
+               "«domani per 3 notti al Bucaneve a nome di Luca Verdi, da confermare» · «ricomincia».")
 
 
 # --------------------------------------------------------------------------- #
@@ -1381,8 +1593,9 @@ def pagina_prenotazioni() -> None:
     st.session_state.setdefault("vista_prenotazioni", "gestire")
     vista = st.segmented_control("Cosa vuoi vedere", list(VISTE_PRENOTAZIONI), format_func=nomi.get,
                                  key="vista_prenotazioni", label_visibility="collapsed", width="stretch") or "gestire"
-    with st.container(key="azione-principale"):
-        st.page_link(PAGINE["nuova"], label="Nuova prenotazione", icon=":material/add:", width="stretch")
+    if vista != "calendario":         # nel Calendario "Nuova prenotazione" apre la mascherina (vista_calendario)
+        with st.container(key="azione-principale"):
+            st.page_link(PAGINE["nuova"], label="Nuova prenotazione", icon=":material/add:", width="stretch")
     VISTE_PRENOTAZIONI[vista]()
     st.write("")
     if st.button("Aggiorna i dati", icon=":material/refresh:"):
@@ -1456,6 +1669,7 @@ def main() -> None:
         prenotazioni=st.Page(pagina_prenotazioni, title="Prenotazioni", icon=":material/calendar_month:",
                              url_path="prenotazioni"),
         nuova=st.Page(pagina_nuova, title="Nuova prenotazione", icon=":material/add:", url_path="nuova"),
+        assistente=st.Page(pagina_assistente, title="Assistente", icon=":material/mic:", url_path="assistente"),
         contrassegni=st.Page(pagina_contrassegni, title="Contrassegni", icon=":material/liquor:",
                              url_path="contrassegni"),
     )

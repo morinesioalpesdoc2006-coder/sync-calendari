@@ -318,9 +318,10 @@ def descrizione_prenotazione(nome: str, email: str = "", telefono: str = "", osp
 
 def nuova(google, alloggio: dict, inizio: dt.date, fine: dt.date, nome: str, email: str = "",
           telefono: str = "", ospiti: int | str = "", prezzo: str = "", note: str = "",
-          confermata: bool = True, richieste: str = "") -> dict:
+          confermata: bool = True, richieste: str = "", contatto: str = "") -> dict:
     """Prenotazione inserita da Ed. Se è ancora da confermare e c'è il calendario delle richieste
-    (`richieste`), va lì: le date restano libere finché non la conferma."""
+    (`richieste`), va lì: le date restano libere finché non la conferma. `contatto` = come è arrivata
+    (Telefono, WhatsApp, Email, Di persona…), scritto nella descrizione."""
     if fine <= inizio:
         raise ValueError("La partenza deve essere dopo l'arrivo.")
     stato = STATO_CONFERMATA if confermata else STATO_IN_ATTESA
@@ -331,7 +332,8 @@ def nuova(google, alloggio: dict, inizio: dt.date, fine: dt.date, nome: str, ema
     corpo = {
         "summary": f"{'[CONFERMATA]' if confermata else '[DA CONFERMARE]'} {alloggio['nome']} - {nome}",
         "description": descrizione_prenotazione(nome, email, telefono, ospiti, prezzo, note,
-                                                "Prenotazione inserita dal cruscotto"),
+                                                "Prenotazione inserita dal cruscotto"
+                                                + (f" (contatto: {contatto})" if contatto else "")),
         "start": {"date": inizio.isoformat()},
         "end": {"date": fine.isoformat()},
         "status": "confirmed" if confermata else "tentative",
