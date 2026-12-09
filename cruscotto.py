@@ -1222,6 +1222,7 @@ def vista_tutte() -> None:
                 unsafe_allow_html=True)
     if not scelte:
         st.caption("Nessuna prenotazione con questi filtri: prova a cambiarli o a svuotare la ricerca.")
+        scarica_contatti()
         return
     mostra_tutte = st.session_state.get("el_tutte", False)
     mese_prima = None
@@ -1245,6 +1246,29 @@ def vista_tutte() -> None:
     esporta.barra("Prenotazioni Alpes d'OC", [("Prenotazioni", tabella)], sottotitolo=sottotitolo, chiave="elenco",
                   tabelle_whatsapp=[("Prenotazioni", tabella[["Ospite", "Alloggio", "Arrivo", "Partenza", "Ospiti",
                                                               "Stato", "Telefono"]])])
+    scarica_contatti()
+
+
+def scarica_contatti() -> None:
+    """Rubrica in Excel di tutti quelli che hanno scritto per prenotare (anche rifiutate e da assegnare),
+    indipendente dai filtri: nome, cognome, città, cellulare, email e la loro ultima richiesta."""
+    righe = pr.contatti(CTX.voci, CTX.richieste)
+    with st.container(key="card-contatti"):
+        st.markdown("**Contatti degli ospiti**")
+        st.caption(f"{len(righe)} person{'a' if len(righe) == 1 else 'e'} che hanno chiesto di prenotare "
+                   "nell'ultimo anno: nome, cognome, città, cellulare ed email in un file Excel. "
+                   "La città non la indicano né il sito né YesAlps.")
+        if not righe:
+            return
+        tabella = pd.DataFrame(righe)
+        tabella["Ultima richiesta ricevuta"] = [f"{x:%d/%m/%Y %H:%M}" if x else "" for x in
+                                                tabella["Ultima richiesta ricevuta"]]
+        for colonna in ("Arrivo", "Partenza"):
+            tabella[colonna] = [f"{x:%d/%m/%Y}" for x in tabella[colonna]]
+        st.download_button("Scarica contatti (Excel)", esporta.excel([("Contatti", tabella)]),
+                           file_name=f"contatti-ospiti-{CTX.oggi:%Y%m%d}.xlsx", key="xls-contatti",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           on_click="ignore", icon=":material/contacts:", width="stretch")
 
 
 # --------------------------------------------------------------------------- #

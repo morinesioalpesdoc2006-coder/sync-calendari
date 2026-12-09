@@ -462,6 +462,57 @@ def link_chiama(telefono: str) -> str:
     return f"tel:{numero}" if len(re.sub(r"\D", "", numero)) >= 6 else ""
 
 
+NOMI_STATO = {STATO_IN_ATTESA: "Da confermare", STATO_CONFERMATA: "Confermata", STATO_RIFIUTATA: "Rifiutata / annullata"}
+
+
+def _nome_leggibile(testo: str) -> str:
+    testo = " ".join((testo or "").split())
+    return testo.title() if testo.isupper() or testo.islower() else testo
+
+
+def contatti(voci: list[Voce], da_assegnare: list[Voce] = ()) -> list[dict]:
+    """Rubrica di chi ha scritto per prenotare (pulsante "Scarica contatti"): una riga per persona,
+    riconosciuta dall'email o dal telefono, con i dati della sua ultima richiesta. Dalla più recente.
+    La città resta vuota: né il sito né YesAlps la comunicano."""
+    da_assegnare_id = {id(v) for v in da_assegnare}
+    persone: dict[str, list[Voce]] = {}
+    for v in list(voci) + list(da_assegnare):
+        if not (v.ospite.strip() or v.email.strip() or v.telefono.strip()):
+            continue                                        # blocchi senza ospite
+        cifre = re.sub(r"\D", "", v.telefono or "")
+        chiave = ("e:" + v.email.strip().lower() if v.email.strip()
+                  else "t:" + cifre[-9:] if len(cifre) >= 6 else "n:" + v.ospite.strip().lower())
+        persone.setdefault(chiave, []).append(v)
+
+    def quando(v: Voce) -> tuple:
+        return (v.ricevuta.timestamp() if v.ricevuta else 0, v.inizio.toordinal())
+
+    righe = []
+    for elenco in persone.values():
+        elenco.sort(key=quando)
+        ultima = elenco[-1]
+        ultimo = lambda campo: next((getattr(v, campo).strip() for v in reversed(elenco)  # noqa: E731
+                                     if getattr(v, campo).strip()), "")
+        nome = _nome_leggibile(ultimo("ospite"))
+        if nome.lower() in ("ospite", "non disponibile"):
+            nome = ""
+        parti = nome.split(" ", 1)
+        senza_alloggio = id(ultima) in da_assegnare_id
+        righe.append({
+            "Nome": parti[0], "Cognome": parti[1] if len(parti) > 1 else "", "Città": "",
+            "Cellulare": ultimo("telefono"), "Email": ultimo("email").lower(),
+            "Provenienza": ", ".join(sorted({v.origine_leggibile for v in elenco})),
+            "Richieste": len(elenco),
+            "Ultima richiesta ricevuta": ultima.ricevuta,
+            "Alloggio": "Da assegnare" if senza_alloggio else ultima.alloggio,
+            "Arrivo": ultima.inizio, "Partenza": ultima.fine,
+            "Stato": "Da assegnare" if senza_alloggio else NOMI_STATO.get(ultima.stato, ultima.stato),
+            "_ordine": quando(ultima),
+        })
+    righe.sort(key=lambda r: r.pop("_ordine"), reverse=True)
+    return righe
+
+
 def numero_whatsapp(telefono: str) -> str:
     """Numero nel formato di wa.me (solo cifre, con prefisso internazionale; italiano se manca)."""
     cifre = re.sub(r"\D", "", telefono or "")

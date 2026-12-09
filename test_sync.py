@@ -657,6 +657,28 @@ class TestModificaEContatti(unittest.TestCase):
         self.assertEqual((pr.link_chiama(""), pr.link_chiama("123")), ("", ""))
         self.assertEqual(pr.MITTENTE_PREDEFINITO, "")    # la casella vera sta solo in config.toml (repo pubblico)
 
+    def test_contatti_una_riga_per_persona(self):
+        import dataclasses
+        import prenotazioni as pr
+        (v,) = self.voci(GoogleCalendariMultipli([dict(EVENTO_SITO, cal="i")]))
+        ora = dt.datetime(2026, 12, 9, 10, 0, tzinfo=TZ)
+        ultima = dataclasses.replace(v, ricevuta=ora - dt.timedelta(days=1))
+        prima = dataclasses.replace(v, ricevuta=ora - dt.timedelta(days=30), stato="rifiutata", telefono="")
+        anna = dataclasses.replace(v, ospite="ANNA NERI", email="", telefono="+39 347 111 2223",
+                                   alloggio="Isotta", ricevuta=ora - dt.timedelta(days=5))
+        blocco = dataclasses.replace(v, ospite="", email="", telefono="")
+        luca = dataclasses.replace(v, ospite="Luca Bianchi", email="Luca@Example.com", telefono="", ricevuta=ora)
+        righe = pr.contatti([prima, ultima, anna, blocco], [luca])
+        self.assertEqual([(r["Nome"], r["Cognome"]) for r in righe], [("Luca", "Bianchi"), ("Mario", "Rossi"),
+                                                                      ("Anna", "Neri")])
+        luca_r, mario, anna_r = righe
+        self.assertEqual((luca_r["Email"], luca_r["Alloggio"], luca_r["Stato"]),
+                         ("luca@example.com", "Da assegnare", "Da assegnare"))
+        self.assertEqual((mario["Richieste"], mario["Stato"], mario["Cellulare"], mario["Città"]),
+                         (2, "Da confermare", "+39 333 0000000", ""))
+        self.assertEqual((anna_r["Cellulare"], anna_r["Email"], anna_r["Alloggio"]), ("+39 347 111 2223", "", "Isotta"))
+        self.assertNotIn("_ordine", mario)
+
     def test_scadenza_sette_giorni(self):
         import prenotazioni as pr
         (v,) = self.voci(GoogleCalendariMultipli([dict(EVENTO_SITO, cal="i", created="2026-11-30T18:05:00.000Z")]))
