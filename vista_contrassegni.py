@@ -8,6 +8,7 @@ import html
 import json
 import os
 import re
+import threading
 from pathlib import Path
 
 import pandas as pd
@@ -36,14 +37,21 @@ def archivio():
 
 
 def salva(dati: dict, messaggio: str) -> None:
-    """Salva solo se l'alcol usato non supera mai quello disponibile; altrimenti mostra l'errore e non salva."""
-    nuovi = [e for e in c.errori_alcol(dati) if e not in set(c.errori_alcol(archivio().carica()))]
-    if nuovi:
+    """Salva solo se l'alcol usato non supera mai quello disponibile; altrimenti mostra l'errore e non salva.
+    Più persone insieme (9/12/2026): `c.salva_unendo` rilegge i dati appena prima di scrivere e tiene anche ciò che
+    altri hanno salvato nel frattempo (prima veniva sovrascritto)."""
+    nuovi_errori: list[str] = []
+
+    def controlla(ora: dict, nuovi: dict) -> bool:
+        nuovi_errori.extend(e for e in c.errori_alcol(nuovi) if e not in set(c.errori_alcol(ora)))
+        return not nuovi_errori
+
+    salvati = c.salva_unendo(archivio(), st.session_state.get("contr_base"), dati, controlla)
+    if salvati is None:
         st.error("**Non salvato.** L'alcol usato non può superare quello disponibile.\n\n"
-                 + "\n".join(f"- {e}" for e in nuovi))
+                 + "\n".join(f"- {e}" for e in nuovi_errori))
         return
-    archivio().salva(dati)
-    aggiorna_copia_excel(dati)
+    aggiorna_copia_excel(salvati)
     if ritorno := st.session_state.get("contr_ritorno"):    # dopo una registrazione si torna da dove si era
         st.session_state["contr_vista_dopo"] = ritorno       # partiti (Situazione o Registri)
     lascia_vista()
@@ -54,6 +62,9 @@ def salva(dati: dict, messaggio: str) -> None:
 
 
 _COPIA_SCRITTA: dict[str, str] = {}     # percorso → impronta dei dati già scritti nella copia
+
+
+_COPIA_IN_SCRITTURA = threading.Lock()   # una scrittura della copia alla volta (più persone insieme)
 
 
 def percorso_copia() -> Path | None:
@@ -71,18 +82,19 @@ def aggiorna_copia_excel(dati: dict) -> None:
     if percorso is None:
         return
     impronta = hashlib.sha256(json.dumps(dati, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
-    if _COPIA_SCRITTA.get(str(percorso)) == impronta and percorso.exists():
-        return
-    try:
-        percorso.parent.mkdir(parents=True, exist_ok=True)
-        provvisorio = percorso.with_name(f"~{percorso.stem}.tmp")
-        provvisorio.write_bytes(c.esporta_excel(dati, c.riepiloga(dati)))
-        os.replace(provvisorio, percorso)
-    except OSError:
-        st.toast(f"Non riesco ad aggiornare la copia «{percorso.name}»: se è aperta in Excel, chiudila. "
-                 "Ci riprovo alla prossima apertura.", icon=":material/warning:")
-        return
-    _COPIA_SCRITTA[str(percorso)] = impronta
+    with _COPIA_IN_SCRITTURA:
+        if _COPIA_SCRITTA.get(str(percorso)) == impronta and percorso.exists():
+            return
+        try:
+            percorso.parent.mkdir(parents=True, exist_ok=True)
+            provvisorio = percorso.with_name(f"~{percorso.stem}.tmp")
+            provvisorio.write_bytes(c.esporta_excel(dati, c.riepiloga(dati)))
+            os.replace(provvisorio, percorso)
+        except OSError:
+            st.toast(f"Non riesco ad aggiornare la copia «{percorso.name}»: se è aperta in Excel, chiudila. "
+                     "Ci riprovo alla prossima apertura.", icon=":material/warning:")
+            return
+        _COPIA_SCRITTA[str(percorso)] = impronta
 
 
 def chiave(nome: str) -> str:
@@ -966,6 +978,7 @@ def mostra(id_drive: str | None = None, credenziali: str | None = None, copia_ex
                  "internet e riprova tra poco; se il problema resta, chiedi aiuto.")
         st.caption(f"Dettaglio tecnico: {type(errore).__name__}: {str(errore)[:200]}")
         return
+    st.session_state["contr_base"] = copy.deepcopy(dati)   # com'erano all'apertura: serve a salva()
     aggiorna_copia_excel(dati)        # anche i movimenti registrati dal telefono finiscono nella copia
     torna_in_cima()
     if messaggio := st.session_state.pop("contr_avviso", None):

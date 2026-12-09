@@ -21,6 +21,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import re
+import threading
 from dataclasses import dataclass
 from urllib.parse import quote
 
@@ -91,6 +92,19 @@ def titolo_pulito(titolo: str) -> str:
             if titolo.upper().startswith(prefisso):
                 titolo, cambiato = titolo[len(prefisso):].strip(), True
     return titolo
+
+
+# Le modifiche ai calendari fatte dal cruscotto passano una alla volta su questo server: più persone possono usarlo
+# insieme (9/12/2026). `globals().get`: resta lo stesso lucchetto anche quando il cruscotto ricarica questo file.
+SCRITTURE = globals().get("SCRITTURE") or threading.RLock()
+
+
+def firma(evento: dict) -> tuple:
+    """Ciò che conta di un evento per capire se nel frattempo qualcun altro l'ha cambiato: stato, titolo, testo,
+    date, stato della sincronizzazione e alloggio."""
+    p = privato(evento)
+    return (evento.get("status"), evento.get("summary"), evento.get("description"), evento.get("start"),
+            evento.get("end"), p.get("sync_stato"), p.get("sync_alloggio"))
 
 
 def privato(evento: dict) -> dict:

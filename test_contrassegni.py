@@ -1,7 +1,10 @@
 """Test dei registri contrassegni con i dati del foglio Cartel2.xlsx (dicembre 2023)."""
 # Il foglio del 2023 scriveva 23%, ma la gradazione giusta è sempre 21% (Ed, 9/12/2026).
+import copy
 import datetime as dt
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -295,6 +298,81 @@ class TestWhatsApp(unittest.TestCase):
         self.assertIn("🧪 *Alcol disponibile:* *50 L*", testo)
         self.assertIn("• 0,5 L — 21%: *0* ⚠️ esaurito", testo)
         self.assertIn("✅ *Registri in regola*", testo)
+
+
+class ArchivioLento:
+    """Finto Drive condiviso: leggere e scrivere richiede un po' di tempo, come quello vero."""
+
+    def __init__(self, dati):
+        self._dati = copy.deepcopy(dati)
+
+    def carica(self):
+        time.sleep(0.003)
+        return copy.deepcopy(self._dati)
+
+    def salva(self, dati):
+        time.sleep(0.003)
+        self._dati = copy.deepcopy(dati)
+
+
+def acquisto(litri):
+    return c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2026, 12, 9), litri=litri)
+
+
+class TestPiuPersoneInsieme(unittest.TestCase):
+    """9/12/2026: il cruscotto online è usato da più persone; un salvataggio non deve cancellare quello di un altro."""
+
+    def test_dieci_persone_registrano_insieme_e_non_si_perde_nessun_movimento(self):
+        archivio = ArchivioLento(c.dati_vuoti())
+
+        def persona(n):
+            base = archivio.carica()             # apre la pagina
+            time.sleep(0.01)                     # compila il modulo
+            mio = copy.deepcopy(base)
+            mio["movimenti"].append(acquisto(n + 1))
+            c.salva_unendo(archivio, base, mio)
+
+        fili = [threading.Thread(target=persona, args=(n,)) for n in range(10)]
+        for f in fili:
+            f.start()
+        for f in fili:
+            f.join()
+        litri = sorted(m["litri"] for m in archivio.carica()["movimenti"])
+        self.assertEqual(litri, list(range(1, 11)))
+
+    def test_unione_tiene_le_modifiche_di_tutti(self):
+        base = c.dati_vuoti()
+        a, b, d = acquisto(10), acquisto(20), acquisto(30)
+        base["movimenti"] = [a, b, d]
+        # io: tolgo `a`, cambio `b`, aggiungo un movimento e cambio l'alcol iniziale
+        mio = copy.deepcopy(base)
+        mio["movimenti"] = [dict(b, litri=25), d, acquisto(40)]
+        mio["iniziali"]["alcol"] = {"data": "2026-01-01", "litri": 100}
+        # un'altra persona, nel frattempo: aggiunge un movimento, cambia `d`, le bottiglie iniziali e si iscrive
+        ora = copy.deepcopy(base)
+        ora["movimenti"] = [a, b, dict(d, litri=35), acquisto(50)]
+        ora["iniziali"]["bottiglie"] = {"data": "2026-01-01", "quantita": {"0.5": 12}}
+        ora["notifiche"] = [{"endpoint": "telefono"}]
+        unito = c.unisci(base, mio, ora)
+        self.assertEqual([m["litri"] for m in unito["movimenti"]], [25, 35, 50, 40])
+        self.assertEqual(unito["iniziali"]["alcol"]["litri"], 100)
+        self.assertEqual(unito["iniziali"]["bottiglie"]["quantita"], {"0.5": 12})
+        self.assertEqual(unito["notifiche"], [{"endpoint": "telefono"}])
+
+    def test_senza_altri_salvataggi_si_salva_quello_che_si_vede(self):
+        archivio = ArchivioLento(c.dati_vuoti())
+        base = archivio.carica()
+        mio = copy.deepcopy(base)
+        mio["movimenti"].append(acquisto(7))
+        self.assertEqual(c.salva_unendo(archivio, base, mio), mio)
+
+    def test_il_controllo_puo_fermare_il_salvataggio(self):
+        archivio = ArchivioLento(c.dati_vuoti())
+        base = archivio.carica()
+        mio = copy.deepcopy(base)
+        mio["movimenti"].append(acquisto(7))
+        self.assertIsNone(c.salva_unendo(archivio, base, mio, controlla=lambda ora, nuovi: False))
+        self.assertEqual(archivio.carica()["movimenti"], [])
 
 
 if __name__ == "__main__":

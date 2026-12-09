@@ -267,23 +267,41 @@ class CalendarioGoogle:
 
         info = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
         if info:
-            credenziali = service_account.Credentials.from_service_account_info(json.loads(info), scopes=self.SCOPES)
+            chiave = json.loads(info)
+            self._nuove_credenziali = lambda: service_account.Credentials.from_service_account_info(
+                chiave, scopes=self.SCOPES)
         elif percorso_credenziali and Path(percorso_credenziali).exists():
-            credenziali = service_account.Credentials.from_service_account_file(percorso_credenziali, scopes=self.SCOPES)
+            self._nuove_credenziali = lambda: service_account.Credentials.from_service_account_file(
+                percorso_credenziali, scopes=self.SCOPES)
         else:
             raise SystemExit("Credenziali Google mancanti: imposta GOOGLE_SERVICE_ACCOUNT_JSON "
                              "oppure 'credenziali_google' nel file di configurazione.")
-        self._credenziali = credenziali
-        self.ricollega()
+        # Una scorta di collegamenti, ognuno usato da una sola richiesta alla volta: il cruscotto online è
+        # condiviso da più persone e un collegamento usato da due richieste insieme fa crollare il programma.
+        self._collegamenti = rete_google.Collegamenti(self._nuovo_collegamento)
+        self._collegamenti.rendi(self._collegamenti.prendi())     # il primo subito: credenziali sbagliate = errore qui
 
-    def ricollega(self) -> None:
-        """Collegamento nuovo con Google (usato anche quando la linea è caduta: vedi rete_google)."""
+    def _nuovo_collegamento(self):
+        """Collegamento nuovo con credenziali tutte sue (anche il rinnovo dell'accesso non si condivide)."""
         from googleapiclient.discovery import build
 
-        self._api = build("calendar", "v3", credentials=self._credenziali, cache_discovery=False)
+        return build("calendar", "v3", http=rete_google.http_autorizzato(self._nuove_credenziali()),
+                     cache_discovery=False)
 
     def _esegui(self, richiesta):
-        return rete_google.esegui(self, richiesta)
+        return rete_google.esegui(self._collegamenti, richiesta)
+
+    def evento(self, calendario: str, evento_id: str) -> dict | None:
+        """L'evento com'è adesso su Google; None se non c'è più."""
+        from googleapiclient.errors import HttpError
+
+        try:
+            evento = self._esegui(lambda api: api.events().get(calendarId=calendario, eventId=evento_id))
+        except HttpError as errore:
+            if getattr(errore, "status_code", None) in (404, 410) or getattr(errore.resp, "status", None) in (404, 410):
+                return None
+            raise
+        return None if evento.get("status") == "cancelled" else evento
 
     def elenca(self, calendario: str, da: dt.date, a: dt.date) -> list[dict]:
         eventi: list[dict] = []

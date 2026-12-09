@@ -30,6 +30,7 @@ import importlib
 import os
 import sys
 import re
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -42,11 +43,23 @@ import streamlit as st
 # vecchia degli altri file del progetto (4/12/2026: "module 'stile' has no attribute 'periodo'" e CSS vecchio).
 # Per questo, prima di usarli, ricarico ogni modulo del progetto il cui file è cambiato da quando l'ho visto
 # l'ultima volta (la prima volta lo ricarico comunque: non so se quello in memoria è aggiornato).
-MODULI_PROGETTO = ("tema", "stile", "esporta", "sync_calendari", "prenotazioni", "contrassegni", "vista_contrassegni",
-                   "notifiche", "accesso", "assistente", "rete_google")
+MODULI_PROGETTO = ("tema", "stile", "esporta", "rete_google", "sync_calendari", "prenotazioni", "contrassegni",
+                   "vista_contrassegni", "notifiche", "accesso", "assistente")
+
+
+@st.cache_resource
+def _un_ricaricamento_alla_volta() -> threading.Lock:
+    """Lo stesso lucchetto per tutte le sessioni: con più persone collegate, dopo un aggiornamento due sessioni
+    non ricaricano insieme lo stesso modulo (una lo vedrebbe a metà)."""
+    return threading.Lock()
 
 
 def ricarica_moduli_cambiati() -> None:
+    with _un_ricaricamento_alla_volta():
+        _ricarica_moduli_cambiati()
+
+
+def _ricarica_moduli_cambiati() -> None:
     for nome in MODULI_PROGETTO:            # in quest'ordine: ognuno dopo i moduli che importa
         modulo = sys.modules.get(nome)
         if modulo is None or not getattr(modulo, "__file__", None):
@@ -231,12 +244,20 @@ class GoogleDemo:
     def elimina(self, cal, eid):
         self.eventi.pop(eid, None)
 
+    def evento(self, cal, eid):
+        e = self.eventi.get(eid)
+        return dict(e) if e and e["cal"] == cal else None
+
     def cerca(self, cal, chiave, valore):
         return [e for e in self.eventi.values() if e.get("extendedProperties", {}).get("private", {}).get(chiave) == valore]
 
 
 @st.cache_resource
-def collegamento():
+def collegamento(versione: int = 0):
+    """Configurazione e collegamento con Google: uno solo per tutto il server, condiviso da tutte le persone
+    collegate (per questo le richieste a Google passano da rete_google, che le tiene separate). `versione` cambia
+    quando sync_calendari viene ricaricato dopo un aggiornamento: così non resta in memoria il collegamento creato
+    dal codice vecchio."""
     if DEMO:
         return CONFIG_DEMO, GoogleDemo()
     config = carica_config(Path(os.environ.get("CRUSCOTTO_CONFIG", "config.toml")))
@@ -351,7 +372,7 @@ PAGINE: dict[str, st.Page] = {}
 
 def prepara() -> Contesto:
     try:
-        config, google = collegamento()
+        config, google = collegamento(id(CalendarioGoogle))
     except Exception as errore:  # noqa: BLE001
         return Contesto(errore=f"Non riesco a collegarmi a Google Calendar ({errore}).")
     fuso = config.get("generale", {}).get("fuso_orario", "Europe/Rome")
@@ -539,16 +560,62 @@ def fatto(testo: str, voce: pr.Voce | None = None, confermata: bool | None = Non
     st.rerun()
 
 
-def prova(azione, *argomenti, **opzioni):
-    """Esegue un'azione su Google; se non riesce lo dice con parole semplici. None = non riuscita."""
+def prova(azione, *argomenti, prima=None, **opzioni):
+    """Esegue un'azione su Google; se non riesce lo dice con parole semplici. None = non riuscita.
+    Più persone insieme (9/12/2026): le modifiche ai calendari passano una alla volta (pr.SCRITTURE) e i controlli
+    di `prima` (la prenotazione è ancora com'era? le date sono ancora libere?) si fanno dal vivo nello stesso turno:
+    nessuno conferma due volte la stessa richiesta né prenota date appena prese da un altro."""
+    with pr.SCRITTURE:
+        if prima is not None and not prima():
+            return None
+        try:
+            return azione(*argomenti, **opzioni) or True
+        except Exception as errore:  # noqa: BLE001
+            st.error(f"Non sono riuscito a salvare la modifica ({errore}). Controlla la connessione e riprova.")
+            return None
+
+
+def invariata(v: pr.Voce) -> bool:
+    """La prenotazione è ancora come la vede questa pagina? La rileggo da Google appena prima di cambiarla: se nel
+    frattempo un'altra persona l'ha confermata, rifiutata o modificata non tocco nulla e ricarico la pagina con la
+    situazione aggiornata."""
     try:
-        return azione(*argomenti, **opzioni) or True
-    except Exception as errore:  # noqa: BLE001
-        st.error(f"Non sono riuscito a salvare la modifica ({errore}). Controlla la connessione e riprova.")
-        return None
+        adesso = CTX.google.evento(v.calendario, v.evento["id"])
+    except Exception:  # noqa: BLE001  (Google non risponde: ci prova l'azione, che spiegherà l'errore)
+        return True
+    if adesso is not None and pr.firma(adesso) == pr.firma(v.evento):
+        return True
+    st.session_state["avviso_altri"] = (f"{v.ospite or v.titolo}: nel frattempo un'altra persona ha già gestito o "
+                                        "cambiato questa prenotazione, quindi non ho toccato nulla. Qui sotto vedi "
+                                        "la situazione aggiornata.")
+    leggi_calendari.clear()
+    st.rerun()
+
+
+def ancora_libero(nomi: list[str], inizio: dt.date, fine: dt.date, escludi: pr.Voce | None = None) -> bool:
+    """Controllo dal vivo appena prima di salvare: nel frattempo un'altra persona può aver prenotato le stesse date
+    (l'elenco sullo schermo può essere di qualche minuto fa)."""
+    for nome in nomi:
+        alloggio = pr.alloggio_per_nome(CTX.config, nome)
+        if alloggio is None:
+            continue
+        try:
+            presi = pr.libero(CTX.google, alloggio, inizio, fine, CTX.tz,
+                              escludi_id=escludi.evento["id"] if escludi else None)
+        except Exception:  # noqa: BLE001  (Google non risponde: ci prova l'azione, che spiegherà l'errore)
+            continue
+        if presi:
+            leggi_calendari.clear()
+            st.error(f"Nel frattempo {nome_breve(nome)} è stato prenotato in queste date: " + "; ".join(
+                f"{o.ospite} ({stile.data_breve(o.inizio)} → {stile.data_breve(o.fine)})" for o in presi)
+                + ". Non ho salvato: scegli altre date o un altro alloggio.")
+            return False
+    return True
 
 
 def mostra_avviso() -> None:
+    if altri := st.session_state.pop("avviso_altri", None):
+        st.warning(altri, icon=":material/group:")
     avviso = st.session_state.pop("avviso", None)
     if not avviso:
         return
@@ -647,10 +714,15 @@ def occupanti_confermati(v: pr.Voce) -> list[pr.Voce]:
 
 
 def conferma_richiesta(v: pr.Voce, forza: bool = False) -> None:
-    if not forza and (occupanti := occupanti_confermati(v)):
-        dialogo_conferma(v, occupanti)
-        return
-    if prova(pr.conferma, CTX.google, v, CTX.config):
+    def controlli() -> bool:
+        if not invariata(v):
+            return False
+        if not forza and (occupanti := occupanti_confermati(v)):
+            dialogo_conferma(v, occupanti)
+            return False
+        return True
+
+    if prova(pr.conferma, CTX.google, v, CTX.config, prima=controlli):
         fatto(f"Prenotazione confermata: {riassunto(v)}. Da adesso le date sono chiuse sul sito e sui portali.",
               v, True)
 
@@ -732,12 +804,13 @@ def dialogo_modifica(v: pr.Voce) -> None:
     if persone != persone_prima:
         campi["Ospiti"] = str(persone) if persone else ""
     cambia_date = (alloggio, arrivo, partenza) != (v.alloggio, v.inizio, v.fine)
+    blocca = cambia_date and v.stato == STATO_CONFERMATA          # solo le confermate chiudono le date
+    prese = occupato(alloggio, arrivo, partenza, escludi=v) if blocca else []
     forza = True
-    if cambia_date and v.stato == STATO_CONFERMATA:
-        if prese := occupato(alloggio, arrivo, partenza, escludi=v):
-            st.warning(f"{nome_breve(alloggio)} è già occupato in queste date: " + "; ".join(
-                f"{o.ospite} ({stile.data_breve(o.inizio)} → {stile.data_breve(o.fine)})" for o in prese))
-            forza = st.checkbox("Lo so, salva lo stesso", key=f"mod-forza-{k}")
+    if prese:
+        st.warning(f"{nome_breve(alloggio)} è già occupato in queste date: " + "; ".join(
+            f"{o.ospite} ({stile.data_breve(o.inizio)} → {stile.data_breve(o.fine)})" for o in prese))
+        forza = st.checkbox("Lo so, salva lo stesso", key=f"mod-forza-{k}")
     if not nome.strip():
         st.caption(":material/info: Scrivi il nome dell'ospite.")
     with st.container(horizontal=True, wrap=False, key=f"scelta-modifica-{k}"):
@@ -746,7 +819,8 @@ def dialogo_modifica(v: pr.Voce) -> None:
         if st.button("Esci senza salvare", key=f"mod-esci-{k}", width="stretch"):
             st.rerun()
     if salva and prova(pr.modifica, CTX.google, v, CTX.config, alloggio=alloggio, inizio=arrivo, fine=partenza,
-                       campi=campi):
+                       campi=campi, prima=lambda: invariata(v) and (
+                           not blocca or bool(prese) or ancora_libero([alloggio], arrivo, partenza, escludi=v))):
         cambiato = dataclasses.replace(v, alloggio=alloggio, inizio=arrivo, fine=partenza, ospite=nome.strip())
         fatto(f"Modifiche salvate: {riassunto(cambiato)}.")
 
@@ -773,7 +847,8 @@ def dialogo_rifiuta(v: pr.Voce) -> None:
     st.markdown("La richiesta esce dall'elenco e resta nell'archivio. Le date sono già **libere** "
                 "(una richiesta non le blocca finché non la confermi).")
     if pulsanti_dialogo("Sì, rifiuta", "No, indietro"):
-        if prova(pr.rifiuta, CTX.google, v, archivio=pr.calendario_archivio(CTX.config)):
+        if prova(pr.rifiuta, CTX.google, v, archivio=pr.calendario_archivio(CTX.config),
+                 prima=lambda: invariata(v)):
             fatto(f"Richiesta rifiutata: {riassunto(v)}.", v, False)
 
 
@@ -782,7 +857,8 @@ def dialogo_annulla(v: pr.Voce) -> None:
     riepilogo_dialogo(v)
     st.markdown("La prenotazione verrà annullata e le date torneranno **libere** sul sito e sui portali.")
     if pulsanti_dialogo("Sì, annulla", "No, tienila"):
-        if prova(pr.rifiuta, CTX.google, v, annullata=True, archivio=pr.calendario_archivio(CTX.config)):
+        if prova(pr.rifiuta, CTX.google, v, annullata=True, archivio=pr.calendario_archivio(CTX.config),
+                 prima=lambda: invariata(v)):
             fatto(f"Prenotazione annullata: {riassunto(v)}. Le date sono di nuovo libere.", v)
 
 
@@ -791,7 +867,7 @@ def dialogo_scarta(r: pr.Voce) -> None:
     riepilogo_dialogo(r, "Richiesta YesAlps senza alloggio")
     st.markdown("La richiesta esce dall'elenco e non blocca nessuna data.")
     if pulsanti_dialogo("Sì, scarta", "No, indietro"):
-        if prova(pr.scarta, CTX.google, r):
+        if prova(pr.scarta, CTX.google, r, prima=lambda: invariata(r)):
             per_messaggio = dataclasses.replace(r, alloggio="Alpes d'OC", origine=ORIGINE_YESALPS)
             fatto(f"Richiesta scartata: {r.ospite}, {stile.data_breve(r.inizio)} → {stile.data_breve(r.fine)}.",
                   per_messaggio, False)
@@ -834,7 +910,8 @@ def dialogo_assegna(r: pr.Voce) -> None:
                  disabled=not scelti or (bool(presi) and not forza)):
         confermata = stato == "Confermata"
         alloggi = [a for a in CTX.alloggi if a["nome"] in scelti]
-        if prova(pr.assegna, CTX.google, r, alloggi, confermata):
+        if prova(pr.assegna, CTX.google, r, alloggi, confermata, prima=lambda: invariata(r) and (
+                not confermata or bool(presi) or ancora_libero(scelti, r.inizio, r.fine))):
             per_messaggio = dataclasses.replace(r, alloggio=", ".join(scelti), origine=ORIGINE_YESALPS)
             fatto(f"Richiesta di {r.ospite} assegnata: {', '.join(nome_breve(n) for n in scelti)}, "
                   f"{stile.data_breve(r.inizio)} → {stile.data_breve(r.fine)} "
@@ -1204,18 +1281,23 @@ def salva_nuova(nome_alloggio: str, arrivo: dt.date, partenza: dt.date, nome: st
     nuovo che l'alloggio sia libero; se è confermata le date si chiudono su tutti i calendari al prossimo giro
     della sincronizzazione (lanciata subito, se possibile). `dopo` si chiama solo se il salvataggio riesce."""
     alloggio = next(a for a in CTX.alloggi if a["nome"] == nome_alloggio)
-    try:
-        occupanti = pr.libero(CTX.google, alloggio, arrivo, partenza, CTX.tz)   # controllo aggiornato al secondo
-    except Exception as errore:  # noqa: BLE001
-        st.error(f"Non riesco a controllare il calendario ({errore}). Riprova tra poco.")
-        return False
-    if occupanti and not forza:
-        st.error(f"{nome_breve(nome_alloggio)} è già occupato in quelle date: " + "; ".join(
-            f"{o.ospite} ({stile.data_breve(o.inizio)} → {stile.data_breve(o.fine)})" for o in occupanti)
-            + ". Scegli un altro alloggio o altre date.")
-        return False
+
+    def controlli() -> bool:      # dentro il turno di scrittura: due persone non prendono le stesse date
+        try:
+            occupanti = pr.libero(CTX.google, alloggio, arrivo, partenza, CTX.tz)   # aggiornato al secondo
+        except Exception as errore:  # noqa: BLE001
+            st.error(f"Non riesco a controllare il calendario ({errore}). Riprova tra poco.")
+            return False
+        if occupanti and not forza:
+            st.error(f"{nome_breve(nome_alloggio)} è già occupato in quelle date: " + "; ".join(
+                f"{o.ospite} ({stile.data_breve(o.inizio)} → {stile.data_breve(o.fine)})" for o in occupanti)
+                + ". Scegli un altro alloggio o altre date.")
+            return False
+        return True
+
     creato = prova(pr.nuova, CTX.google, alloggio, arrivo, partenza, nome, email, telefono, persone, prezzo, note,
-                   confermata=confermata, richieste=pr.calendario_richieste(CTX.config), contatto=contatto)
+                   confermata=confermata, richieste=pr.calendario_richieste(CTX.config), contatto=contatto,
+                   prima=controlli)
     if not creato:
         return False
     if dopo:
@@ -1635,9 +1717,12 @@ def registra_iscrizione() -> None:
         iscrizione = notifiche.leggi_iscrizione(testo)
         archivio = (contrassegni.ArchivioDrive(id_drive, config.get("generale", {}).get("credenziali_google"))
                     if id_drive else contrassegni.Archivio())
-        dati = archivio.carica()
-        if notifiche.aggiungi_iscrizione(dati, iscrizione, dt.datetime.now().isoformat(timespec="minutes")):
-            archivio.salva(dati)
+        with contrassegni.SCRITTURA:      # un salvataggio alla volta sul file dei dati (più persone insieme)
+            dati = archivio.carica()
+            nuova = notifiche.aggiungi_iscrizione(dati, iscrizione, dt.datetime.now().isoformat(timespec="minutes"))
+            if nuova:
+                archivio.salva(dati)
+        if nuova:
             st.toast(f"Notifiche attivate su {questo_dispositivo()}. Il primo avviso arriva entro una ventina "
                      "di minuti.", icon=":material/notifications_active:")
     except Exception as errore:  # noqa: BLE001

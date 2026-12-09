@@ -24,14 +24,17 @@ predefinito dati/contrassegni.json o la variabile CONTRASSEGNI_FILE).
 """
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import io
 import json
 import os
 import tempfile
+import threading
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 FORMATI_PREDEFINITI = [0.03, 0.5, 1.0]      # capacità delle bottiglie in litri
 GRADAZIONI_PREDEFINITE = [21.0, 36.0]       # % vol del prodotto finito (Ed: sempre 21%, mai 23%)
@@ -201,6 +204,86 @@ def gradazioni_usate(dati: dict) -> set[str]:
     return usate
 
 
+# --------------------------------------------------------------------------- #
+# Più persone insieme (9/12/2026)
+# --------------------------------------------------------------------------- #
+# Un salvataggio alla volta su questo server. `globals().get`: il lucchetto resta lo stesso anche quando il cruscotto
+# ricarica questo file dopo un aggiornamento (importlib.reload riusa il dizionario del modulo).
+SCRITTURA = globals().get("SCRITTURA") or threading.RLock()
+_MANCA = object()
+
+
+def _chiave_movimento(m: dict) -> str:
+    return m.get("id") or json.dumps(m, sort_keys=True, ensure_ascii=False)
+
+
+def _unisci_valore(base, mio, ora):
+    """Se chi salva non ha cambiato il valore resta quello di adesso; i dizionari si uniscono parte per parte."""
+    if mio == base:
+        return ora
+    if isinstance(mio, dict) and isinstance(base, dict) and isinstance(ora, dict):
+        unito = dict(ora)
+        for chiave in base.keys() | mio.keys():
+            prima, dopo = base.get(chiave, _MANCA), mio.get(chiave, _MANCA)
+            if dopo == prima:
+                continue
+            if dopo is _MANCA:
+                unito.pop(chiave, None)                       # tolto da chi salva
+            elif prima is _MANCA or chiave not in ora:
+                unito[chiave] = dopo                          # aggiunto da chi salva
+            else:
+                unito[chiave] = _unisci_valore(prima, dopo, ora[chiave])
+        return unito
+    return mio
+
+
+def _unisci_movimenti(base: list, mio: list, ora: list) -> list:
+    prima = {_chiave_movimento(m): m for m in base}
+    dopo = {_chiave_movimento(m): m for m in mio}
+    tolti = prima.keys() - dopo.keys()
+    unito = [m for m in ora if _chiave_movimento(m) not in tolti]
+    posto = {_chiave_movimento(m): i for i, m in enumerate(unito)}
+    for chiave, m in dopo.items():
+        if prima.get(chiave) == m:
+            continue                                          # non toccato da chi salva
+        if chiave in posto:
+            unito[posto[chiave]] = m                          # cambiato da chi salva
+        else:
+            unito.append(m)                                   # aggiunto da chi salva
+    return unito
+
+
+def unisci(base: dict, mio: dict, ora: dict) -> dict:
+    """Unione a tre vie. `base` = i dati letti quando la pagina si è aperta, `mio` = gli stessi con le modifiche di
+    chi sta salvando, `ora` = i dati di adesso, che nel frattempo un'altra persona può aver cambiato. Risultato:
+    `ora` più le modifiche di chi salva. I movimenti si confrontano uno per uno (per id): quelli aggiunti, cambiati o
+    tolti da altri restano come li hanno lasciati loro. Il resto (impostazioni, rimanenze iniziali, iscrizioni alle
+    notifiche) parte per parte: dove chi salva ha cambiato qualcosa vince la sua modifica."""
+    def senza_movimenti(dati: dict) -> dict:
+        return {k: v for k, v in dati.items() if k != "movimenti"}
+
+    unito = dict(_unisci_valore(senza_movimenti(base), senza_movimenti(mio), senza_movimenti(ora)))
+    unito["movimenti"] = _unisci_movimenti(base.get("movimenti", []), mio.get("movimenti", []),
+                                           ora.get("movimenti", []))
+    return copy.deepcopy(unito)
+
+
+def salva_unendo(archivio, base: dict | None, mio: dict,
+                 controlla: Callable[[dict, dict], bool] | None = None) -> dict | None:
+    """Salva le modifiche di chi sta usando la pagina senza cancellare quelle salvate nel frattempo da altri: un
+    salvataggio alla volta (SCRITTURA), dati riletti appena prima di scrivere e, se qualcuno li ha cambiati, uniti
+    (`unisci`). Prima si salvava la copia letta all'apertura della pagina: il movimento registrato nel frattempo da
+    un'altra persona spariva. `controlla(ora, nuovi)` può fermare il salvataggio restituendo False.
+    Restituisce i dati salvati, o None se non si è salvato."""
+    with SCRITTURA:
+        ora = archivio.carica()
+        nuovi = mio if base is None or ora == base else unisci(base, mio, ora)
+        if controlla is not None and not controlla(ora, nuovi):
+            return None
+        archivio.salva(nuovi)
+        return nuovi
+
+
 class Archivio:
     """Legge e scrive i registri su un file JSON (scrittura atomica)."""
 
@@ -233,15 +316,14 @@ class ArchivioDrive:
     descrizione = "su Google Drive (file «Contrassegni - dati del cruscotto»)"
 
     def __init__(self, id_file: str, credenziali_file: str | None = None, api=None):
-        self.id_file = id_file
-        self._credenziali_file = credenziali_file
-        self._api_fissa = api                      # nei test: un finto Drive, da non sostituire
-        self._api = api or self._collega(credenziali_file)
+        import rete_google
 
-    def ricollega(self) -> None:
-        """Collegamento nuovo con Drive quando la linea è caduta (vedi rete_google)."""
-        if self._api_fissa is None:
-            self._api = self._collega(self._credenziali_file)
+        self.id_file = id_file
+        # Scorta di collegamenti, uno per richiesta (più persone insieme: vedi rete_google). Nei test `api` è un
+        # finto Drive, sempre lo stesso.
+        crea = (lambda: api) if api is not None else (lambda: self._collega(credenziali_file))
+        self._collegamenti = rete_google.Collegamenti(crea)
+        self._collegamenti.rendi(self._collegamenti.prendi())     # il primo subito: credenziali sbagliate = errore qui
 
     def _collega(self, credenziali_file: str | None):
         from google.oauth2 import service_account
@@ -254,11 +336,12 @@ class ArchivioDrive:
             cred = service_account.Credentials.from_service_account_file(credenziali_file, scopes=self.SCOPES)
         else:
             raise RuntimeError("Credenziali Google mancanti per leggere i Contrassegni da Drive.")
-        return build("drive", "v3", credentials=cred, cache_discovery=False)
+        import rete_google
+        return build("drive", "v3", http=rete_google.http_autorizzato(cred), cache_discovery=False)
 
     def carica(self) -> dict:
         import rete_google
-        testo = rete_google.esegui(self, lambda api: api.files().get_media(fileId=self.id_file))
+        testo = rete_google.esegui(self._collegamenti, lambda api: api.files().get_media(fileId=self.id_file))
         testo = testo.decode("utf-8") if isinstance(testo, bytes) else (testo or "")
         dati = json.loads(testo) if testo.strip() else {}
         return completa(dati) if dati else dati_vuoti()
@@ -272,7 +355,7 @@ class ArchivioDrive:
         def richiesta(api):   # il contenuto si riprepara a ogni tentativo
             media = MediaIoBaseUpload(io.BytesIO(corpo), mimetype="application/json", resumable=False)
             return api.files().update(fileId=self.id_file, media_body=media)
-        rete_google.esegui(self, richiesta)
+        rete_google.esegui(self._collegamenti, richiesta)
 
 
 def nuovo_movimento(tipo: str, data: dt.date, **campi) -> dict:
