@@ -195,17 +195,22 @@ def mostra_controlli(r: c.Riepilogo) -> None:
 # --------------------------------------------------------------------------- #
 # Schede
 # --------------------------------------------------------------------------- #
+# Ed (10/12/2026): la differenza tra Modifica e Rettifica in un quadretto a parte, uguale nelle note di ogni registro
+QUADRETTO_MODIFICA_RETTIFICA = (
+    '<div class="cs-quadretto"><div class="cs-quadretto-tit">Modifica o Rettifica?</div><ul class="cs-elenco">'
+    "<li><b>Modifica</b> = per correggere o eliminare un dato inserito in precedenza (data, quantità, note…), per "
+    "esempio un errore di battitura.</li>"
+    "<li><b>Rettifica</b> = per le variazioni della giacenza non legate al consumo: rotture, cali, smarrimenti, "
+    "contrassegni deteriorati, conteggio di inventario. Non c'è nel Semilavorato e negli Scarichi, che non hanno "
+    "giacenza.</li></ul></div>")
+
+
 def inserisci_a_mano(registro: str, tipo: str, giacenza: bool = True, note: tuple[str, ...] = ()) -> None:
     """In fondo a un registro, le note e i pulsanti per scrivere a mano i suoi dati (quelli che nell'Excel non sono
     formule): la rimanenza iniziale, il movimento del registro, la modifica di quanto inserito e, se il registro
     ha una giacenza, la rettifica (rotture, cali, contrassegni deteriorati o smarriti, conteggio di inventario)."""
-    # Ed (10/12/2026): Modifica corregge quanto inserito prima, Rettifica sono variazioni non legate al consumo
-    righe = [*note, "**Modifica** = per correggere o eliminare un dato inserito in precedenza (data, quantità, "
-                    "note…), per esempio un errore di battitura."]
-    if giacenza:
-        righe.append("**Rettifica** = per le variazioni della giacenza non legate al consumo: rotture, cali, "
-                     "smarrimenti, contrassegni deteriorati, conteggio di inventario.")
-    st.markdown("**Note**\n" + "\n".join(f"- {r}" for r in righe))
+    st.markdown("**Note**" + "".join(f"\n- {r}" for r in note))
+    st.html(QUADRETTO_MODIFICA_RETTIFICA)
     with st.container(horizontal=True, key=f"inserisci-{registro}"):     # sul telefono uno sotto l'altro
         if giacenza:     # Ed (10/12/2026): prima, a sinistra, la rimanenza iniziale; alla sua destra il movimento
             st.button("Rimanenza iniziale", key=f"ini-{registro}", icon=":material/edit:", on_click=apri_iniziali,

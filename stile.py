@@ -374,6 +374,10 @@ h1 {{ font-size: 2.3rem !important; }}
 .parla:disabled {{ opacity: 0.5; cursor: default; }}
 .parla-nota {{ font-size: 0.95rem; color: var(--terra); margin-top: 0.3rem; }}
 .cs-card-tit {{ font-weight: 700; font-size: 1.15rem; }}
+/* Ed (10/12/2026): quadretto "Modifica o Rettifica?" nelle note di ogni registro */
+.cs-quadretto {{ background: var(--crema); border: 1px solid var(--pietra); border-radius: 0.9rem;
+  padding: 0.8rem 1rem; margin: 0.1rem 0 0.4rem; }}
+.cs-quadretto-tit {{ font-weight: 700; color: var(--marrone); }}
 .cs-card-tit.t-att {{ color: var(--ambra-scuro); }}
 .cs-card-tit.t-neg {{ color: var(--rosso); }}
 .cs-card-testo {{ font-size: 1.02rem; color: var(--marrone); margin-top: 0.2rem; }}

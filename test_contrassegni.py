@@ -387,7 +387,7 @@ class TestModifica(unittest.TestCase):
                                                  "scarichi"})
         sorgente = Path(v.__file__).read_text(encoding="utf-8")
         self.assertIn('"Modifica", key=f"mod-{registro}"', sorgente)
-        self.assertIn("non legate al consumo", sorgente)
+        self.assertIn("non legate al consumo", v.QUADRETTO_MODIFICA_RETTIFICA)
 
 
 class TestCopiaExcel(unittest.TestCase):
