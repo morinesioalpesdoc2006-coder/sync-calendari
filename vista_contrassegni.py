@@ -275,7 +275,9 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                 ("Rimanenza finale", "finale")]
         tabelle.append(("Bottiglie (pezzi)",
                         tabella({v: [r.bottiglie[f][k] for f in r.formati] for v, k in voci}, F, 0)))
-        inserisci_a_mano("bottiglie", c.CARICO_BOTTIGLIE)
+        inserisci_a_mano("bottiglie", c.CARICO_BOTTIGLIE, note=(
+            "**Scaricate** si compila da solo: sono le bottiglie del registro **Scarichi** (tabella In bottiglie), "
+            "stessa capacità.",))
 
     contrassegni = sum(r.contrassegni[k]["finale"] for k in r.contrassegni_chiavi)
     with st.expander(f"**Contrassegni** · rimanenza {n(contrassegni, 0)} pezzi", icon=":material/sell:"):
@@ -287,7 +289,11 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
             st.markdown(f"**Gradazione {c.etichetta_gradazione(g)}**")
             tabelle.append((f"Contrassegni {c.etichetta_gradazione(g)} (pezzi)", tabella(
                 {v: [r.contrassegni[c.kc(f, g)][k] for f in r.formati] for v, k in voci}, F, 0)))
-        inserisci_a_mano("contrassegni", c.CARICO_CONTRASSEGNI)
+        inserisci_a_mano("contrassegni", c.CARICO_CONTRASSEGNI, note=(
+            "**Utilizzati** si compila da solo: è lo scarico di bottiglie del registro **Scarichi** (tabella In "
+            "bottiglie), stessa capacità e stessa gradazione. Es. 20 bottiglie da 0,5 L al 21% scaricate = 20 "
+            "contrassegni da 0,5 L al 21% utilizzati.",
+            "Qui si registrano a mano solo gli **Acquisti** (e le eventuali rettifiche).",))
 
     quante = len(r.lavorazioni)
     with st.expander(f"**Semilavorato** · {quante} lavorazion{'e' if quante == 1 else 'i'}",

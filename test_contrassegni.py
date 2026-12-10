@@ -443,6 +443,17 @@ class TestLitriAnidri(unittest.TestCase):
         r = c.riepiloga(self.dati)
         self.assertAlmostEqual(r.prodotto["36"]["prodotto_anidri"], 543.6)
 
+    def test_contrassegni_utilizzati_dagli_scarichi(self):
+        """Ed: 20 bottiglie da 0,5 L al 21% scaricate = 20 contrassegni da 0,5 L al 21% utilizzati."""
+        self.dati["movimenti"].append(c.nuovo_movimento(c.SCARICO, D(2026, 8, 3), gradazione=21,
+                                                        bottiglie={"0.5": 20}))
+        r = c.riepiloga(self.dati)
+        usati = {k: r.contrassegni[k]["utilizzati"] for k in r.contrassegni_chiavi if r.contrassegni[k]["utilizzati"]}
+        self.assertEqual(list(usati.values()), [20])
+        k = next(iter(usati))
+        self.assertIn("0.5", str(k)); self.assertIn("21", str(k))
+        self.assertEqual(r.bottiglie["0.5"]["scaricate"], 20)
+
     def test_scaricato_del_prodotto_dagli_scarichi(self):
         """Ed: lo Scaricato del Prodotto finito sono i litri degli Scarichi (390 × 0,03 L al 21% = 11,7 L)."""
         self.dati["movimenti"] += [
