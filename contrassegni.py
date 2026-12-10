@@ -691,6 +691,7 @@ def riepiloga(dati: dict, da: dt.date | None = None, a: dt.date | None = None) -
         r["iniziale"] = iniziali_periodo["prodotto"].get(g, 0.0)
         r["totale"] = r["iniziale"] + r["prodotto"]
         r["finale"] = finali["prodotto"].get(g, 0.0)
+        r["prodotto_anidri"] = r["prodotto"] * float(g) / 100      # Ed (10/12/2026): Prodotto × gradazione
 
     complete = [l for l in lavorazioni if l["anidro"] is not None]
     semilavorato = {
@@ -849,7 +850,8 @@ def esporta_excel(dati: dict, r: Riepilogo) -> bytes:
 
     sezione("PRODOTTO FINITO (litri)")
     scrivi([""] + [etichetta_gradazione(g) for g in r.gradazioni], grassetto, sfondo)
-    for nome, chiave in (("Rimanenza iniziale", "iniziale"), ("Prodotto", "prodotto"), ("Totale", "totale"),
+    for nome, chiave in (("Rimanenza iniziale", "iniziale"), ("Prodotto", "prodotto"),
+                         ("Litri anidri (Prodotto × gradazione)", "prodotto_anidri"), ("Totale", "totale"),
                          ("Scaricato", "scaricato"), ("Rettifiche (±)", "rettifiche"),
                          ("Rimanenza finale", "finale")):
         if chiave == "rettifiche" and not any(r.prodotto[g][chiave] for g in r.gradazioni):

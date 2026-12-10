@@ -317,12 +317,15 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
 
     finito = sum(r.prodotto[g]["finale"] for g in r.gradazioni)
     with st.expander(f"**Prodotto finito** · rimanenza {n(finito)} L", icon=":material/water_drop:"):
-        voci = [("Rimanenza iniziale", "iniziale"), ("Prodotto", "prodotto"), ("Totale", "totale"),
-                ("Scaricato", "scaricato"), *rettifiche(r.prodotto), ("Rimanenza finale", "finale")]
+        voci = [("Rimanenza iniziale", "iniziale"), ("Prodotto", "prodotto"), ("Litri anidri", "prodotto_anidri"),
+                ("Totale", "totale"), ("Scaricato", "scaricato"), *rettifiche(r.prodotto),
+                ("Rimanenza finale", "finale")]
         tabelle.append(("Prodotto finito (litri)",
                         tabella({v: [r.prodotto[g][k] for g in r.gradazioni] for v, k in voci}, G)))
         # Ed (10/12/2026)
         inserisci_a_mano("prodotto", c.PRODUZIONE, note=(
+            "**Litri anidri** = Prodotto × gradazione / 100 (alcol contenuto nel prodotto finito di nuova "
+            "produzione).",
             "L'**Alcol L** del Semilavorato deve essere sempre uguale o superiore all'alcol contenuto nei prodotti "
             "finiti di nuova produzione (litri × gradazione).",))
 

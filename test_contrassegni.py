@@ -438,6 +438,11 @@ class TestLitriAnidri(unittest.TestCase):
         l = self.r.lavorazioni[0]
         self.assertEqual((l["alcol_grado"], l["alcol_anidri"]), (96.0, 576.0))
 
+    def test_prodotto_finito_in_litri_anidri(self):
+        self.dati["movimenti"].append(c.nuovo_movimento(c.PRODUZIONE, D(2026, 8, 2), litri={"36": 1510.0}))
+        r = c.riepiloga(self.dati)
+        self.assertAlmostEqual(r.prodotto["36"]["prodotto_anidri"], 543.6)
+
     def test_grado_diverso_e_excel(self):
         self.dati["movimenti"].append(c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2026, 9, 1), litri=100.0, grado=95.0))
         r = c.riepiloga(self.dati)
