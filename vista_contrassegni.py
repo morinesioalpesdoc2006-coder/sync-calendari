@@ -277,7 +277,9 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                         tabella({v: [r.bottiglie[f][k] for f in r.formati] for v, k in voci}, F, 0)))
         inserisci_a_mano("bottiglie", c.CARICO_BOTTIGLIE, note=(
             "**Scaricate** si compila da solo: sono le bottiglie del registro **Scarichi** (tabella In bottiglie), "
-            "stessa capacità.",))
+            "stessa capacità, **senza distinguere la gradazione** (si sommano 21% e 36%). Es. 20 bottiglie da 0,5 L "
+            "al 21% + 10 al 36% = 30 bottiglie da 0,5 L scaricate.",
+            "Qui si registrano a mano solo i **Carichi** (acquisto o ristoro/riutilizzo) e le eventuali rettifiche.",))
 
     contrassegni = sum(r.contrassegni[k]["finale"] for k in r.contrassegni_chiavi)
     with st.expander(f"**Contrassegni** · rimanenza {n(contrassegni, 0)} pezzi", icon=":material/sell:"):

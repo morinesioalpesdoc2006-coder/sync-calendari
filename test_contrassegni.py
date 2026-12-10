@@ -454,6 +454,13 @@ class TestLitriAnidri(unittest.TestCase):
         self.assertIn("0.5", str(k)); self.assertIn("21", str(k))
         self.assertEqual(r.bottiglie["0.5"]["scaricate"], 20)
 
+    def test_bottiglie_scaricate_senza_gradazione(self):
+        """Ed: le bottiglie scaricate sono quelle degli Scarichi, sommando le gradazioni."""
+        self.dati["movimenti"] += [
+            c.nuovo_movimento(c.SCARICO, D(2026, 8, 3), gradazione=21, bottiglie={"0.5": 20}),
+            c.nuovo_movimento(c.SCARICO, D(2026, 8, 4), gradazione=36, bottiglie={"0.5": 10})]
+        self.assertEqual(c.riepiloga(self.dati).bottiglie["0.5"]["scaricate"], 30)
+
     def test_scaricato_del_prodotto_dagli_scarichi(self):
         """Ed: lo Scaricato del Prodotto finito sono i litri degli Scarichi (390 × 0,03 L al 21% = 11,7 L)."""
         self.dati["movimenti"] += [
