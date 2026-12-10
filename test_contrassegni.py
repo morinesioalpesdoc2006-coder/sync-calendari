@@ -466,6 +466,22 @@ class TestLitriAnidri(unittest.TestCase):
         self.assertIn("Alcoolital Srl", testi)
 
 
+class TestWord(unittest.TestCase):
+    """Ed (10/12/2026): i registri come sulla piattaforma anche in Word."""
+
+    def test_registri_in_word(self):
+        import io
+        import esporta
+        import pandas as pd
+        from docx import Document
+        df = pd.DataFrame({"Data": ["15/07/2026", "Totale"], "Litri idrati": ["500", "500"],
+                           "Litri anidri": ["480", "480"]})
+        doc = Document(io.BytesIO(esporta.word("Registri contrassegni", [("Alcol", df)], "Periodo: tutto")))
+        self.assertEqual([c.text for c in doc.tables[0].rows[0].cells], ["Data", "Litri idrati", "Litri anidri"])
+        self.assertEqual([c.text for c in doc.tables[0].rows[1].cells], ["15/07/2026", "500", "480"])
+        self.assertIn("Registri contrassegni", doc.paragraphs[0].text)
+
+
 class TestCopiaExcel(unittest.TestCase):
     """Ed (9/12/2026): copia Excel dei registri nella cartella, aggiornata man mano."""
 

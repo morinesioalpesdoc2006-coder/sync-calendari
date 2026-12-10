@@ -4,6 +4,7 @@ Esportazione delle tabelle del cruscotto: Excel, PDF e WhatsApp.
 Ogni esportazione riceve una lista di tabelle `[(titolo, DataFrame), ...]`:
   • excel()  → un foglio per tabella;
   • pdf()    → A4 orizzontale con logo, colori del sito e numero di pagina;
+  • word()   → lo stesso in un documento Word (.docx) modificabile (Ed, 10/12/2026);
   • testo_whatsapp() → messaggio sintetico con grassetto, emoji ed elenchi puntati;
   • pdf_calendario() → il mese da stampare, una riga per alloggio;
   • barra()  → i tre pulsanti nel cruscotto. "Invia su WhatsApp" sul telefono allega direttamente il PDF
@@ -166,6 +167,103 @@ def _documento(titolo: str, sottotitolo: str, contenuto: list, s: dict) -> bytes
     return buffer.getvalue()
 
 
+# --------------------------------------------------------------------------- #
+# Word
+# --------------------------------------------------------------------------- #
+def word(titolo: str, tabelle: Tabelle, sottotitolo: str = "") -> bytes:
+    """Le tabelle come sulla piattaforma in un documento Word: A4 orizzontale, logo, titolo, una tabella per
+    sezione con l'intestazione colorata e le righe alterne, numero di pagina in fondo."""
+    from docx import Document
+    from docx.enum.section import WD_ORIENT
+    from docx.enum.table import WD_TABLE_ALIGNMENT
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Cm, Pt, RGBColor
+
+    def colore(nome: str) -> RGBColor:
+        return RGBColor.from_string(T[nome].lstrip("#").upper())
+
+    def sfondo(cella, nome: str) -> None:
+        tc = cella._tc.get_or_add_tcPr()
+        ombra = OxmlElement("w:shd")
+        ombra.set(qn("w:val"), "clear")
+        ombra.set(qn("w:color"), "auto")
+        ombra.set(qn("w:fill"), T[nome].lstrip("#").upper())
+        tc.append(ombra)
+
+    doc = Document()
+    sezione = doc.sections[0]
+    sezione.orientation = WD_ORIENT.LANDSCAPE
+    sezione.page_width, sezione.page_height = Cm(29.7), Cm(21)
+    for lato in ("left_margin", "right_margin"):
+        setattr(sezione, lato, Cm(1.2))
+    sezione.top_margin, sezione.bottom_margin = Cm(1.1), Cm(1.3)
+    normale = doc.styles["Normal"]
+    normale.font.name, normale.font.size = "Arial", Pt(9)
+    normale.font.color.rgb = colore("marrone")
+
+    testa = doc.add_paragraph()
+    if LOGO.exists():
+        testa.add_run().add_picture(str(LOGO), width=Cm(1.6))
+        testa.add_run("  ")
+    corsa = testa.add_run(titolo)
+    corsa.bold, corsa.font.size, corsa.font.name = True, Pt(20), "Times New Roman"
+    generato = f"Creato il {dt.datetime.now():%d/%m/%Y alle %H:%M}"
+    sotto = doc.add_paragraph().add_run(f"{sottotitolo} – {generato}" if sottotitolo else generato)
+    sotto.font.color.rgb, sotto.font.size = colore("prenotazioni"), Pt(10)
+
+    for nome, df in tabelle:
+        titolo_tab = doc.add_paragraph().add_run(nome)
+        titolo_tab.bold, titolo_tab.font.size, titolo_tab.font.name = True, Pt(13), "Times New Roman"
+        if df.empty:
+            doc.add_paragraph("Nessun dato.")
+            continue
+        tabella = doc.add_table(rows=1, cols=len(df.columns))
+        tabella.style = "Table Grid"
+        tabella.alignment = WD_TABLE_ALIGNMENT.CENTER
+        numeriche = [all(re.fullmatch(r"-?[\d.]+(,\d+)?%?|—|", _cella(x)) for x in df[c]) for c in df.columns]
+        for i, colonna in enumerate(df.columns):
+            cella = tabella.rows[0].cells[i]
+            cella.text = ""
+            corsa = cella.paragraphs[0].add_run(str(colonna))
+            corsa.bold, corsa.font.color.rgb = True, colore("bianco")
+            sfondo(cella, "prenotazioni")
+        for r, riga in enumerate(df.itertuples(index=False), start=1):
+            celle = tabella.add_row().cells
+            forte = str(riga[0]) in ("Totale", "Rimanenza finale")
+            for i, valore in enumerate(riga):
+                celle[i].text = ""
+                paragrafo = celle[i].paragraphs[0]
+                corsa = paragrafo.add_run(_cella(valore))
+                corsa.bold = forte
+                if numeriche[i] and i:
+                    paragrafo.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                if r % 2 == 0:
+                    sfondo(celle[i], "crema")
+        intestazione = tabella.rows[0]._tr.get_or_add_trPr()       # l'intestazione si ripete a ogni pagina
+        ripeti = OxmlElement("w:tblHeader")
+        ripeti.set(qn("w:val"), "true")
+        intestazione.append(ripeti)
+        doc.add_paragraph()
+
+    piede = sezione.footer.paragraphs[0]
+    piede.text = "Alpes d'OC – Morinesio · Pagina "
+    campo = piede.add_run()
+    for tipo, testo in (("begin", None), (None, "PAGE"), ("end", None)):
+        if tipo:
+            el = OxmlElement("w:fldChar")
+            el.set(qn("w:fldCharType"), tipo)
+        else:
+            el = OxmlElement("w:instrText")
+            el.set(qn("xml:space"), "preserve")
+            el.text = testo
+        campo._r.append(el)
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    return buffer.getvalue()
+
+
 def pdf(titolo: str, tabelle: Tabelle, sottotitolo: str = "") -> bytes:
     s = _stili()
     return _documento(titolo, sottotitolo, [x for nome, df in tabelle for x in _blocco_tabella(nome, df, s)], s)
@@ -324,7 +422,7 @@ def _nome_file(testo: str) -> str:
 def barra(titolo: str, tabelle: Tabelle, sottotitolo: str = "", chiave: str = "esporta",
           excel_pronto: bytes | None = None, pdf_pronto: bytes | None = None,
           tabelle_whatsapp: Tabelle | None = None, whatsapp_pronto: str | None = None) -> None:
-    """Tre pulsanti: Excel, PDF, WhatsApp.
+    """Quattro pulsanti: Excel, Word, PDF, WhatsApp.
 
     `excel_pronto` / `pdf_pronto` sostituiscono i file generici (es. registri, calendario del mese);
     `tabelle_whatsapp` è la versione corta per il messaggio di testo (di solito poche colonne);
@@ -336,10 +434,13 @@ def barra(titolo: str, tabelle: Tabelle, sottotitolo: str = "", chiave: str = "e
     documento = pdf_pronto or pdf(titolo, tabelle, sottotitolo)
     with st.container(key=f"barra-{chiave}"):
         st.markdown("**Scarica o invia questo elenco**")
-        c1, c2, c3 = st.columns(3)
+        c1, c4, c2, c3 = st.columns(4)
         c1.download_button("Excel", excel_pronto or excel(tabelle), file_name=f"{nome}.xlsx", width="stretch",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                            key=f"xls-{chiave}", on_click="ignore", icon=":material/table_view:")
+        c4.download_button("Word", word(titolo, tabelle, sottotitolo), file_name=f"{nome}.docx", width="stretch",
+                           mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                           key=f"doc-{chiave}", on_click="ignore", icon=":material/description:")
         c2.download_button("PDF", documento, icon=":material/picture_as_pdf:", file_name=f"{nome}.pdf", mime="application/pdf",
                            width="stretch", key=f"pdf-{chiave}", on_click="ignore")
         with c3:
