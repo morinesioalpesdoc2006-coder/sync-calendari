@@ -388,9 +388,19 @@ class TestRimanenzeBloccate(unittest.TestCase):
         litri = next(n for n in at.number_input if n.label == "Litri idrati")
         self.assertFalse(litri.disabled)
         litri.set_value(40.0)
-        next(b for b in at.button if b.label == "Salva la correzione").click().run()
+        next(b for b in at.button if b.label == "Salva la rimanenza iniziale").click().run()
         self.assertFalse(at.exception)
         self.assertEqual(self.salvati()["iniziali"]["alcol"]["litri"], 40.0)
+
+    def test_dal_registro_anche_con_movimenti(self):
+        """Ed (10/12/2026): la rimanenza iniziale si scrive dal registro anche dopo aver registrato movimenti."""
+        at = self.apri(contr_rimanenza="alcol", contr_ritorno="Registri")
+        litri = next(n for n in at.number_input if n.label == "Litri idrati")
+        self.assertFalse(litri.disabled)
+        litri.set_value(55.0)
+        next(b for b in at.button if b.label == "Salva la rimanenza iniziale").click().run()
+        self.assertFalse(at.exception)
+        self.assertEqual(self.salvati()["iniziali"]["alcol"]["litri"], 55.0)
 
     def test_senza_movimenti_si_scrivono(self):
         dati = self.salvati()
