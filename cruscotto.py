@@ -1795,7 +1795,11 @@ def pagina_prenotazioni() -> None:
             "tutte": "Tutte"}
     st.session_state.setdefault("vista_prenotazioni", "gestire")
     vista = st.segmented_control("Cosa vuoi vedere", list(VISTE_PRENOTAZIONI), format_func=nomi.get,
-                                 key="vista_prenotazioni", label_visibility="collapsed", width="stretch") or "gestire"
+                                 key="vista_prenotazioni", label_visibility="collapsed", width="stretch",
+                                 on_change=apri_camera, args=(None,)) or "gestire"
+    # Ed (10/12/2026): rientrando in Camere si vede sempre l'elenco, non l'ultima camera aperta
+    if vista != "camere":
+        st.session_state.pop("camera_scelta", None)
     riga_nuova(vista)
     VISTE_PRENOTAZIONI[vista]()
     st.write("")
@@ -1878,6 +1882,8 @@ def main() -> None:
                              url_path="contrassegni"),
     )
     pagina = st.navigation(list(PAGINE.values()), position="hidden")
+    if pagina is not PAGINE["prenotazioni"]:     # uscendo dalle Prenotazioni, Camere riparte dall'elenco
+        st.session_state.pop("camera_scelta", None)
     SEZIONI[:] = sezioni()
     notifiche_iniziali()
     mostra_avviso()

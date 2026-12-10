@@ -28,16 +28,17 @@ COLORI: dict[str, str] = {
     # Pulsante Modifica, tra Conferma e Rifiuta (richiesta di Ed, 7/12/2026): giallo ocra
     "ocra": "#D4A02A",
     # Un colore per alloggio (Ed, 10/12/2026: camere e appartamenti più facili da distinguere nel calendario).
-    # Toni di montagna, tutti scuri abbastanza da reggere il nome scritto in bianco; nessuno è un colore a semaforo.
-    "alloggio_1": "#2F6B4F",    # abete
-    "alloggio_2": "#2D5F86",    # lago
-    "alloggio_3": "#7A3E6B",    # mirtillo
-    "alloggio_4": "#9A4A1F",    # ruggine
-    "alloggio_5": "#6B5B12",    # senape
-    "alloggio_6": "#3F4E8C",    # genziana
-    "alloggio_7": "#9B3F5B",    # rosa canina
-    "alloggio_8": "#2E6E73",    # verde acqua
-    "alloggio_9": "#5C4B8A",    # lavanda
+    # Tinte lontane tra loro (verde, blu, viola, arancio, rosa, verde acqua, vinaccia, senape), tutte scure
+    # abbastanza da reggere il nome scritto in bianco. Seguono l'ordine degli alloggi nella configurazione.
+    "alloggio_1": "#3D6B1F",    # verde prato     – Regina delle Alpi
+    "alloggio_2": "#1F5A99",    # blu             – Annalisa
+    "alloggio_3": "#6B3A8C",    # viola           – Isotta
+    "alloggio_4": "#A64B00",    # arancio         – Isabella
+    "alloggio_5": "#B0226E",    # rosa fucsia     – Panorama
+    "alloggio_6": "#00707A",    # verde acqua     – Anemone
+    "alloggio_7": "#8C2F39",    # vinaccia        – Rododendro
+    "alloggio_8": "#7A5C00",    # senape          – Bucaneve
+    "alloggio_9": "#2B2B2B",    # antracite
     "alloggio_10": "#4A5560",   # ardesia
     # Marchio di WhatsApp (solo per il suo pulsante)
     "whatsapp": "#25D366", "whatsapp_scuro": "#0B3D1E",
