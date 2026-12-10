@@ -335,7 +335,11 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
             st.markdown(f"**Gradazione {c.etichetta_gradazione(g)}**")
             tabelle.append((f"Contrassegni {c.etichetta_gradazione(g)} (pezzi)", tabella_registro(
                 {v: [r.contrassegni[c.kc(f, g)][k] for f in r.formati] for v, k in voci}, F, 0)))
+        tabelle += serie_e_numeri(dati, r)
         inserisci_a_mano("contrassegni", c.CARICO_CONTRASSEGNI, note=(
+            "**Serie e numeri**: nelle righe di carico e scarico si scrivono a mano la **Serie** e il **Dal "
+            "numero**; l'**Al numero** si calcola da solo (primo + quantità − 1) quando salvi. Quelli delle "
+            "rimanenze iniziali si correggono con **Modifica** → Rimanenza iniziale.",
             "**Utilizzati** si compila da solo: è lo scarico di bottiglie del registro **Scarichi** (tabella In "
             "bottiglie), stessa capacità e stessa gradazione. Es. 20 bottiglie da 0,5 L al 21% scaricate = 20 "
             "contrassegni da 0,5 L al 21% utilizzati.",
@@ -415,6 +419,161 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
     esporta.barra("Registri contrassegni", tabelle, sottotitolo=periodo, chiave="registri",
                   excel_pronto=c.esporta_excel(dati, r), whatsapp_pronto=testo_whatsapp_registri(r, periodo))
     moduli_ufficiali(dati)
+
+
+# --------------------------------------------------------------------------- #
+# Serie e numeri dei contrassegni nel registro (Ed, 10/12/2026): righe modificabili a mano, come nel modulo
+# ufficiale "Registro di carico/scarico dei contrassegni di Stato".
+COLONNE_SERIE = ["Data", "Documento", "Contrassegno", "Quantità", "Serie", "Dal numero", "Al numero"]
+
+
+def _nel_periodo(data: str, r: c.Riepilogo) -> bool:
+    giorno = dt.date.fromisoformat(data[:10])
+    return (r.da is None or giorno >= r.da) and (r.a is None or giorno <= r.a)
+
+
+def righe_serie(dati: dict, r: c.Riepilogo) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """(rimanenze iniziali, carico, scarico) del periodo. Indice di carico "id", di scarico "id|formato"."""
+    ini = dati["iniziali"]["contrassegni"]
+    rimanenze = []
+    if ini.get("data") and (r.da is None or r.da <= dt.date.fromisoformat(ini["data"])):
+        rimanenze = [[c.data_it(ini["data"]), "Rimanenze iniziali",
+                      c.etichetta_contrassegno(c.kc(x["formato"], x["gradazione"])),
+                      x["numero_a"] - x["numero_da"] + 1, x.get("serie", ""), x["numero_da"], x["numero_a"]]
+                     for x in ini.get("lotti", [])]
+    carico, indice_c, scarico, indice_s = [], [], [], []
+    for m in c.ordina(dati["movimenti"]):
+        if not _nel_periodo(m["data"], r):
+            continue
+        if m["tipo"] == c.CARICO_CONTRASSEGNI:
+            carico.append([c.data_it(m["data"]), m.get("documento") or "Acquisto",
+                           c.etichetta_contrassegno(c.kc(c.kf(m["formato"]), c.kg(m["gradazione"]))),
+                           int(m["quantita"]), m.get("serie", ""), m.get("numero_da"), m.get("numero_a")])
+            indice_c.append(m["id"])
+        elif m["tipo"] == c.SCARICO:
+            documento = " ".join(x for x in (m.get("doc_tipo", ""), m.get("doc_numero", "")) if x) \
+                if m.get("doc_numero") else "Scarico bottiglie"
+            for f, n in m["bottiglie"].items():
+                if not n:
+                    continue
+                lotto = m.get("lotti", {}).get(f, {})
+                scarico.append([c.data_it(m["data"]), documento,
+                                c.etichetta_contrassegno(c.kc(c.kf(f), c.kg(m["gradazione"]))), int(n),
+                                lotto.get("serie", ""), lotto.get("numero_da"), lotto.get("numero_a")])
+                indice_s.append(f"{m['id']}|{f}")
+
+    def tabella_serie(righe, indice=None):
+        df = pd.DataFrame(righe, columns=COLONNE_SERIE, index=indice)
+        for col in ("Dal numero", "Al numero"):
+            df[col] = pd.array([None if v in (None, "") else int(v) for v in df[col]], dtype="Int64")
+        return df
+    return tabella_serie(rimanenze), tabella_serie(carico, indice_c), tabella_serie(scarico, indice_s)
+
+
+def _leggi_lotto(riga, quantita: int) -> tuple[dict, str | None]:
+    """Serie e primo numero scritti in una riga → {serie, numero_da, numero_a}; oppure un errore."""
+    serie = riga["Serie"]
+    serie = "" if serie is None or (isinstance(serie, float) and pd.isna(serie)) else str(serie).strip().upper()
+    da = riga["Dal numero"]
+    if da is None or pd.isna(da) or str(da).strip() == "":
+        da = None
+    else:
+        try:
+            da = int(float(str(da).replace(".", "").replace(",", ".")) if isinstance(da, str) else da)
+        except ValueError:
+            return {}, "il «Dal numero» deve essere un numero"
+        if da <= 0:
+            return {}, "il «Dal numero» deve essere maggiore di zero"
+    return {"serie": serie, "numero_da": da, "numero_a": c.ultimo_numero(da, quantita)}, None
+
+
+def salva_serie(dati: dict, carico: pd.DataFrame, scarico: pd.DataFrame) -> None:
+    per_id = {m["id"]: m for m in dati["movimenti"]}
+    errori, cambiati = [], 0
+    for mid, riga in carico.iterrows():
+        m = per_id.get(mid)
+        if not m:
+            continue
+        lotto, errore = _leggi_lotto(riga, int(m["quantita"]))
+        if errore:
+            errori.append(f"Carico del {riga['Data']}: {errore}.")
+        elif any(m.get(k) != v for k, v in lotto.items()):
+            m.update(lotto)
+            cambiati += 1
+    for chiave_riga, riga in scarico.iterrows():
+        mid, f = chiave_riga.split("|", 1)
+        m = per_id.get(mid)
+        if not m:
+            continue
+        lotto, errore = _leggi_lotto(riga, int(m["bottiglie"].get(f, 0)))
+        if errore:
+            errori.append(f"Scarico del {riga['Data']} ({riga['Contrassegno']}): {errore}.")
+            continue
+        lotti = m.setdefault("lotti", {})
+        vuoto = not lotto["serie"] and lotto["numero_da"] is None
+        if vuoto and f in lotti:
+            del lotti[f]
+            cambiati += 1
+        elif not vuoto and lotti.get(f) != lotto:
+            lotti[f] = lotto
+            cambiati += 1
+    if errori:
+        st.error("**Non salvato.**\n" + "\n".join(f"- {e}" for e in errori))
+    elif not cambiati:
+        st.info("Nessuna serie o numero cambiato.")
+    else:
+        st.session_state["contr_ritorno"] = "Registri"
+        salva(dati, f"Serie e numeri salvati ({cambiati} righe).")
+
+
+def serie_e_numeri(dati: dict, r: c.Riepilogo) -> list[tuple[str, pd.DataFrame]]:
+    """Le righe "Serie e numeri" del registro Contrassegni, modificabili a mano, e il modulo ufficiale in Word.
+    Restituisce le tabelle per i file scaricati (Excel, PDF, Word)."""
+    rimanenze, carico, scarico = righe_serie(dati, r)
+    st.markdown("**Serie e numeri**")
+    if len(rimanenze):
+        st.caption("Rimanenze iniziali (si correggono con Modifica → Rimanenza iniziale)")
+        tabella_html(rimanenze.astype(object).where(rimanenze.notna(), ""), indice=False)
+    config = {"Serie": st.column_config.TextColumn("Serie", max_chars=10, help="Scrivi la serie, es. AAH"),
+              "Dal numero": st.column_config.NumberColumn("Dal numero", min_value=1, step=1, format="%d",
+                                                          help="Il numero del primo contrassegno"),
+              "Al numero": st.column_config.NumberColumn("Al numero", format="%d",
+                                                         help="Si calcola da solo: primo + quantità − 1")}
+    bloccate = ["Data", "Documento", "Contrassegno", "Quantità", "Al numero"]
+    # sul telefono le colonne da scrivere (Serie, Dal numero) devono vedersi senza scorrere di lato
+    ordine = ["Data", "Contrassegno", "Serie", "Dal numero", "Al numero", "Quantità", "Documento"]
+    if not len(carico) and not len(scarico):
+        st.caption("Nel periodo non ci sono acquisti né scarichi di contrassegni.")
+    else:
+        with st.form("serie_numeri", border=False):
+            st.caption("Carico (acquisti)")
+            nuovo_c = st.data_editor(carico, hide_index=True, width="stretch", num_rows="fixed", disabled=bloccate,
+                                     column_config=config, column_order=ordine,
+                                     key="serie_carico") if len(carico) else carico
+            if not len(carico):
+                st.caption("Nessun acquisto nel periodo.")
+            st.caption("Scarico (contrassegni messi sulle bottiglie)")
+            nuovo_s = st.data_editor(scarico, hide_index=True, width="stretch", num_rows="fixed", disabled=bloccate,
+                                     column_config=config, column_order=ordine,
+                                     key="serie_scarico") if len(scarico) else scarico
+            if not len(scarico):
+                st.caption("Nessuno scarico nel periodo.")
+            if st.form_submit_button("Salva serie e numeri", icon=":material/save:"):
+                salva_serie(dati, nuovo_c, nuovo_s)
+    anno = (r.a or dt.date.today()).year
+    try:
+        documento, _ = moduli.compila("contrassegni", dati, anno)
+        st.download_button(f"Registro ufficiale {anno} (Word)", documento, file_name=moduli.nome_file(
+            "contrassegni", anno), mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            key="registro-ufficiale-contrassegni", on_click="ignore", icon=":material/description:")
+        st.caption("Il modulo dell'Agenzia delle Dogane che hai caricato, compilato con questo registro (anno "
+                   f"{anno}). Per un altro anno: «Moduli ufficiali compilati» in fondo ai registri.")
+    except Exception as e:  # noqa: BLE001
+        st.error(f"Registro ufficiale: non sono riuscito a compilarlo ({e}).")
+    tutto = pd.concat([rimanenze, carico.reset_index(drop=True)], ignore_index=True)
+    return [("Contrassegni – serie e numeri, carico", tutto.astype(object).where(tutto.notna(), "")),
+            ("Contrassegni – serie e numeri, scarico",
+             scarico.reset_index(drop=True).astype(object).where(scarico.reset_index(drop=True).notna(), ""))]
 
 
 def moduli_ufficiali(dati: dict) -> None:
