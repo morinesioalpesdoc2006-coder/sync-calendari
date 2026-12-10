@@ -288,13 +288,19 @@ h1 {{ font-size: 2.3rem !important; }}
   overflow-wrap: normal; }}
 .tabella tbody th {{ font-weight: 500; overflow-wrap: normal; }}
 .tabella .num {{ text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }}
-.tabella thead th.num {{ white-space: normal; }}
+.tabella thead th.num {{ white-space: nowrap; }}
 .tabella tr.forte {{ background: var(--crema-chiara); }}
 .tabella tr.forte > * {{ font-weight: 700; }}
 /* Ed (10/12/2026): riga "di cui" (parte della riga sopra, fuori dal totale): rientrata, corsiva, più piccola */
 .tabella tr.dicui > * {{ font-style: italic; font-size: 0.9em; color: var(--terra); border-top: 1px dashed var(--pietra); }}
 .tabella tr.dicui > th {{ padding-left: 1.6rem; }}
 .tabella .neg {{ color: var(--rosso); font-weight: 700; }}
+/* Ed (10/12/2026): ogni cella su una riga sola, con i puntini se il testo non ci sta */
+.tabella th, .tabella td {{ white-space: nowrap; }}
+.tabella .r1 {{ display: inline-block; max-width: 11rem; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; vertical-align: bottom; }}
+@media (max-width: 640px) {{ .tabella .r1 {{ max-width: 6rem; }} .tabella.densa .r1 {{ max-width: 4.2rem; }}
+  .tabella tbody th .r1, .tabella.densa tbody th .r1 {{ max-width: 8.5rem; }} }}   /* il nome della riga si legge intero */
 /* Ed (10/12/2026): celle calcolate dal cruscotto = grigie, bloccate, col lucchetto; da scrivere a mano = bianche */
 .tabella .auto {{ background: var(--pietra); color: var(--terra); cursor: not-allowed; }}
 .tabella tr.forte > .auto {{ background: var(--pietra); color: var(--marrone); }}

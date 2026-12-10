@@ -151,6 +151,11 @@ def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", 
     def automatica(col, riga) -> bool:
         return segna and (str(col) in AUTO_COLONNE or str(riga) in AUTO_RIGHE)
 
+    def r1(testo: str) -> str:
+        """Ed (10/12/2026): tutto al massimo su una riga; se non ci sta, i puntini (testo intero al passaggio)."""
+        testo = html.escape(testo)
+        return f'<span class="r1" title="{testo}">{testo}</span>'
+
     lucchetto = '<span class="ico lucchetto" aria-hidden="true">lock</span>'
     matita = '<span class="ico matita" aria-hidden="true">edit</span>'
 
@@ -162,14 +167,14 @@ def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", 
         # In rosso solo le giacenze sotto zero: una rettifica in meno (−3 bottiglie rotte) non è un errore.
         if (testo.startswith("-") and str(riga) != RIGA_RETTIFICHE) or testo == "Sotto zero":
             classi.append("neg")
-        return f"<td{attributo(classi)}>{html.escape(testo)}</td>"
+        return f"<td{attributo(classi)}>{r1(testo)}</td>"
 
     def testa_colonna(col) -> str:
         classi = (["num"] if numeriche[col] else []) + (["auto"] if segna and str(col) in AUTO_COLONNE else [])
         segno = lucchetto if "auto" in classi else ""
-        return f"<th{attributo(classi)}>{html.escape(BREVI.get(str(col), str(col)))}{segno}</th>"
+        return f"<th{attributo(classi)}>{r1(BREVI.get(str(col), str(col)))}{segno}</th>"
 
-    testa = (f"<th>{html.escape(BREVI.get(testa_indice, testa_indice))}</th>" if indice else "") + "".join(
+    testa = (f"<th>{r1(BREVI.get(testa_indice, testa_indice))}</th>" if indice else "") + "".join(
         testa_colonna(col) for col in colonne)
     corpo = []
     for nome, riga in df.iterrows():
@@ -183,7 +188,7 @@ def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", 
                 segno, classe = (lucchetto, ' class="auto"') if tutta else (matita, ' class="mano"')
             else:
                 segno, classe = "", ""
-            inizio = f'<th scope="row"{classe}>{html.escape(str(nome))}{segno}</th>'
+            inizio = f'<th scope="row"{classe}>{r1(str(nome))}{segno}</th>'
         corpo.append(f"<tr{forte}>{inizio}{''.join(cella(riga[col], col, nome) for col in colonne)}</tr>")
     densa = " densa" if len(colonne) + indice >= 5 else ""      # tante colonne: più compatta sul telefono
     densa += " fisse" if fisse else ""
