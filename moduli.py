@@ -471,6 +471,65 @@ def compila_contrassegni(doc, righe: dict[str, list[dict]]) -> list[str]:
 # --------------------------------------------------------------------------- #
 # Insieme
 # --------------------------------------------------------------------------- #
+def dati_mancanti(chiave: str, dati: dict, anno: int) -> list[str]:
+    """Ed (10/12/2026): cosa manca per compilare bene il modulo, da dire PRIMA di scaricarlo. Ogni voce dice dove
+    si rimedia (Modifica, Impostazioni)."""
+    mancano = []
+    ditta = dati.get("ditta", {})
+    vuoti = [nome for campo, nome in (("nome", "denominazione"), ("deposito", "deposito"), ("codice", "codice ditta"))
+             if not ditta.get(campo)]
+    if vuoti:
+        mancano.append(f"Dati della ditta: {', '.join(vuoti)} (Strumenti → Impostazioni).")
+
+    def acquisti_alcol():
+        for m in _movimenti(dati, anno, c.ACQUISTO_ALCOL):
+            buchi = [] if m.get("documento") else [n for campo, n in (("doc_numero", "numero del documento"),
+                                                                       ("doc_data", "data del documento"),
+                                                                       ("mittente", "mittente")) if not m.get(campo)]
+            if buchi:
+                mancano.append(f"Acquisto di alcol del {data(m['data'])}: manca {', '.join(buchi)} (Modifica).")
+
+    def lavorazioni():
+        for m in _movimenti(dati, anno, c.LAVORAZIONE):
+            if not (m.get("alcolato_litri") and m.get("percentuale")):
+                mancano.append(f"Lavorazione del {data(m['data'])}: mancano i litri di alcolato o la percentuale "
+                               "(Modifica).")
+
+    def scarichi_documento():
+        for m in _movimenti(dati, anno, c.SCARICO):
+            if not m.get("doc_numero"):
+                mancano.append(f"Scarico del {data(m['data'])}: manca il numero del documento (Modifica).")
+
+    if chiave == "materie_prime":
+        acquisti_alcol()
+        lavorazioni()
+    elif chiave in ("semilavorati", "prodotto_finito"):
+        lavorazioni()
+    elif chiave == "condizionato":
+        scarichi_documento()
+    elif chiave == "contrassegni":
+        righe = righe_contrassegni(dati, anno)
+        for x in righe["carico"]:
+            etichetta = f"{c.etichetta_formato(x['formato'])}"
+            buchi = [] if x.get("serie") else ["serie"]
+            if x.get("documento") != "Rimanenze iniziali" and x.get("da") in (None, ""):
+                buchi.append("numeri (dal … al …)")
+            if buchi:
+                quale = ("Rimanenze iniziali" if x.get("documento") == "Rimanenze iniziali"
+                         else f"Acquisto del {x['data']}")
+                dove = ("Modifica → Rimanenza iniziale" if quale == "Rimanenze iniziali" else "Modifica")
+                mancano.append(f"Contrassegni – {quale}, {etichetta}: manca {' e '.join(buchi)} ({dove}).")
+        for x in righe["scarico"]:
+            buchi = [n for campo, n in (("serie", "serie"), ("da", "numeri dei contrassegni usati"))
+                     if x.get(campo) in (None, "")]
+            if x.get("documento") == "Scarico bottiglie":
+                buchi.insert(0, "numero del documento")
+            if buchi:
+                mancano.append(f"Contrassegni – scarico del {x['data']}, {c.etichetta_formato(x['formato'])}: "
+                               f"manca {', '.join(buchi)} (Modifica).")
+    return mancano
+
+
 def compila(chiave: str, dati: dict, anno: int) -> tuple[bytes, list[str]]:
     """Il modulo `chiave` compilato per l'anno: (file Word, avvisi)."""
     from docx import Document

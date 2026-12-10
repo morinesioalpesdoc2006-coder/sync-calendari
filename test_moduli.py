@@ -140,3 +140,27 @@ class TestModuli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDatiMancanti(unittest.TestCase):
+    """Ed (10/12/2026): se mancano dati il cruscotto lo dice prima di scaricare il registro ufficiale."""
+
+    def test_cosa_manca(self):
+        import datetime as dt
+        import contrassegni as c
+        import moduli
+        dati = c.dati_vuoti()
+        dati["movimenti"].append(c.nuovo_movimento(c.ACQUISTO_ALCOL, dt.date(2026, 3, 1), litri=100, grado=96))
+        dati["movimenti"].append(c.nuovo_movimento(c.CARICO_CONTRASSEGNI, dt.date(2026, 3, 2), formato=0.5,
+                                                   gradazione=21, quantita=50))
+        mp = moduli.dati_mancanti("materie_prime", dati, 2026)
+        self.assertTrue(any("Dati della ditta" in x for x in mp))
+        self.assertTrue(any("Acquisto di alcol del 01/03/2026" in x and "numero del documento" in x for x in mp))
+        co = moduli.dati_mancanti("contrassegni", dati, 2026)
+        self.assertTrue(any("Acquisto del 02/03/2026" in x and "serie" in x and "numeri" in x for x in co))
+        dati["ditta"] = {"nome": "Ditta", "deposito": "Via", "codice": "IT00"}
+        dati["movimenti"][0].update(doc_numero="12", doc_data="2026-03-01", mittente="Fornitore")
+        dati["movimenti"][1].update(serie="AAH", numero_da=1, numero_a=50)
+        self.assertEqual(moduli.dati_mancanti("materie_prime", dati, 2026), [])
+        self.assertEqual(moduli.dati_mancanti("contrassegni", dati, 2026), [])
+

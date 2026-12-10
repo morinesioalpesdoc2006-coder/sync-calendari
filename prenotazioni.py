@@ -37,6 +37,10 @@ PREFISSI = ("[RICHIESTA]", "[DA CONFERMARE]", "[CONFERMATA]", "[RIFIUTATA]", "[A
 NOMI_ORIGINE = {ORIGINE_AGRI: "agriturismo.it", ORIGINE_YESALPS: "YesAlps",
                 ORIGINE_CRUSCOTTO: "Cruscotto", ORIGINE_SITO: "Sito web", ORIGINE_GOOGLE: "Google Calendar"}
 COLORE = {ORIGINE_AGRI: "6", ORIGINE_YESALPS: "9"}       # arancione, blu
+# Ed (10/12/2026): un'annullata si può riattivare per 7 giorni; dopo un mese esce dall'elenco delle annullate (resta
+# nel calendario d'archivio e negli Excel).
+GIORNI_RIATTIVA = 7
+GIORNI_TRA_LE_ANNULLATE = 31
 GIORNI_SCADENZA = 7          # dopo tanti giorni senza risposta una richiesta è "scaduta": avviso a Ed
 # Casella da cui partono le email agli ospiti: solo in config.toml ([cruscotto] email_mittente), perché il
 # repository è pubblico. Qui vuota: il pulsante ricorda di usare la casella dell'agriturismo.
@@ -114,7 +118,11 @@ def privato(evento: dict) -> dict:
 def ricevuta_evento(evento: dict, tz) -> dt.datetime | None:
     """Quando è arrivata la richiesta: `sync_ricevuta` (data della richiesta su YesAlps, o creazione
     dell'evento originale prima di uno spostamento) oppure la creazione dell'evento in Google."""
-    valore = privato(evento).get("sync_ricevuta") or evento.get("created") or ""
+    return momento_google(privato(evento).get("sync_ricevuta") or evento.get("created") or "", tz)
+
+
+def momento_google(valore: str, tz) -> dt.datetime | None:
+    """"2026-12-10T08:00:00.000Z" (o ISO con fuso) → data e ora italiane; None se manca o non si legge."""
     if not valore:
         return None
     try:
@@ -278,6 +286,50 @@ def calendario_archivio(config: dict) -> str:
     return (config.get("generale", {}) or {}).get("calendario_archivio", "") or ""
 
 
+def annullata(voce: Voce) -> bool:
+    """Prenotazione confermata e poi annullata (non una richiesta rifiutata)."""
+    return voce.stato == STATO_RIFIUTATA and voce.evento.get("summary", "").upper().startswith("[ANNULLATA]")
+
+
+def chiusa_il(voce: Voce, tz) -> dt.datetime | None:
+    """Quando è stata annullata o rifiutata: `sync_chiusa_il`, scritto da rifiuta(); per le più vecchie l'ultima
+    modifica dell'evento (nell'archivio è la copia fatta in quel momento)."""
+    return momento_google(privato(voce.evento).get("sync_chiusa_il") or voce.evento.get("updated")
+                          or voce.evento.get("created") or "", tz)
+
+
+def riattivabile(voce: Voce, adesso: dt.datetime, tz) -> bool:
+    """Ed (10/12/2026): un'annullata si può riattivare entro GIORNI_RIATTIVA, se il soggiorno non è già finito."""
+    quando = chiusa_il(voce, tz)
+    return (annullata(voce) and quando is not None and adesso - quando <= dt.timedelta(days=GIORNI_RIATTIVA)
+            and voce.fine > adesso.date())
+
+
+def tra_le_annullate(voce: Voce, adesso: dt.datetime, tz) -> bool:
+    """Annullate e rifiutate restano nell'elenco per un mese da quando sono state chiuse."""
+    quando = chiusa_il(voce, tz)
+    return quando is None or adesso - quando <= dt.timedelta(days=GIORNI_TRA_LE_ANNULLATE)
+
+
+def riattiva(google, voce: Voce, config: dict) -> dict:
+    """Ed (10/12/2026): una prenotazione annullata torna confermata nel calendario del suo alloggio e le date si
+    richiudono ovunque. Prima la copia, poi la cancellazione dall'archivio: se qualcosa va storto non si perde nulla."""
+    alloggio = alloggio_per_nome(config, voce.alloggio)
+    if alloggio is None:
+        raise ValueError(f"L'alloggio «{voce.alloggio}» non è più nella configurazione.")
+    privati = dict(privato(voce.evento), sync_stato=STATO_CONFERMATA)
+    for chiave in ("sync_alloggio", "sync_chiusa_il"):
+        privati.pop(chiave, None)
+    corpo = {"status": "confirmed", "transparency": "opaque", "summary": f"[CONFERMATA] {voce.titolo}",
+             "extendedProperties": {"private": privati}}
+    if voce.calendario == alloggio["google_calendar_id"]:          # annullata senza calendario d'archivio
+        return google.aggiorna(voce.calendario, voce.evento["id"], corpo)
+    nuovo = {k: voce.evento[k] for k in ("description", "start", "end") if k in voce.evento}
+    creato = google.crea(alloggio["google_calendar_id"], dict(nuovo, **corpo))
+    google.elimina(voce.calendario, voce.evento["id"])
+    return creato
+
+
 def rifiuta(google, voce: Voce, annullata: bool = False, archivio: str = "") -> dict:
     """Rifiuta una richiesta (o annulla una prenotazione confermata): le date tornano libere ovunque.
 
@@ -290,6 +342,7 @@ def rifiuta(google, voce: Voce, annullata: bool = False, archivio: str = "") -> 
         "colorId": "8",
         "summary": f"{'[ANNULLATA]' if annullata else '[RIFIUTATA]'} {voce.titolo}",
         "extendedProperties": _privato(voce.evento, sync_stato=STATO_RIFIUTATA, sync_alloggio=voce.alloggio,
+                                       sync_chiusa_il=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                                        **_memoria(voce)),
     }
     if not archivio:

@@ -90,6 +90,12 @@ h1 {{ font-size: 2.3rem !important; }}
 .st-key-indietro .stPageLink a p, .st-key-indietro .stPageLink a [data-testid="stIconMaterial"] {{
   color: var(--prenotazioni); font-weight: 700; font-size: 1.1rem; }}
 .st-key-indietro {{ margin-bottom: -0.6rem; }}
+/* Lo stesso «← Indietro» come pulsante (dal calendario di una camera all'elenco delle camere) */
+.st-key-indietro-camera .stButton button[kind="secondary"] {{ min-height: 2.4rem; border: none;
+  background: transparent; padding: 0.2rem 0.1rem; width: auto; box-shadow: none; }}
+.st-key-indietro-camera .stButton button p, .st-key-indietro-camera .stButton button [data-testid="stIconMaterial"] {{
+  color: var(--prenotazioni); font-weight: 700; font-size: 1.1rem; }}
+.st-key-indietro-camera .stButton button:hover p {{ text-decoration: underline; }}
 
 /* Fascia in alto di ogni sezione e saluto della home */
 .fascia {{ background: var(--marrone); color: var(--crema); border-radius: 1.3rem; padding: 1.4rem 1.4rem;
@@ -506,8 +512,10 @@ h1 {{ font-size: 2.3rem !important; }}
 .centrato {{ text-align: center; }}
 
 /* Calendario del mese, come quello del telefono: numeri grandi, oggi nel cerchio, sotto ogni giorno le
-   prenotazioni come barre a semaforo (verde confermata, ambra da confermare). */
-.cal-mese {{ background: var(--bianco); border: 1px solid var(--pietra); border-radius: 1rem; padding: 0.5rem 0.25rem; }}
+   prenotazioni confermate come strisce nel colore dell'alloggio, con il nome (Ed, 10/12/2026: nel riepilogo
+   l'alloggio, nel calendario di una camera l'ospite; sempre dentro il calendario, i puntini se non ci sta). */
+.cal-mese {{ background: var(--bianco); border: 1px solid var(--pietra); border-radius: 1rem; padding: 0.5rem 0.25rem;
+  overflow: hidden; }}
 .cm-testa, .cm-settimana {{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }}
 .cm-testa {{ border-bottom: 1px solid var(--pietra); padding: 0.1rem 0 0.4rem 0; }}
 .cm-gs {{ text-align: center; font-size: 0.85rem; font-weight: 600; color: var(--terra); }}
@@ -519,13 +527,15 @@ h1 {{ font-size: 2.3rem !important; }}
 .cm-giorno.we .cm-num {{ color: var(--festivo); }}
 .cm-giorno.oggi .cm-num {{ background: var(--marrone); color: var(--bianco); font-weight: 700; }}
 .cm-barre {{ display: flex; flex-direction: column; gap: 3px; }}
-.cm-barra {{ display: block; height: 6px; margin: 0 1px; }}
+.cm-barra {{ display: block; height: 1.1rem; margin: 0; }}
 .cm-barra.conf {{ background: var(--verde); color: var(--bianco); }}
 .cm-barra.col {{ background: var(--c); color: var(--t, var(--bianco)); }}   /* colore dell'alloggio (style="--c: ...") */
 .cm-barra.att {{ background: var(--ambra); color: var(--marrone); }}
-.cm-barra.ini {{ margin-left: 5px; border-top-left-radius: 4px; border-bottom-left-radius: 4px; }}
-.cm-barra.fin {{ margin-right: 5px; border-top-right-radius: 4px; border-bottom-right-radius: 4px; }}
-.cm-barra em {{ display: none; }}
+.cm-barra.ini {{ margin-left: 3px; border-top-left-radius: 4px; border-bottom-left-radius: 4px; }}
+.cm-barra.fin {{ margin-right: 3px; border-top-right-radius: 4px; border-bottom-right-radius: 4px; }}
+.cm-barra em {{ display: block; position: relative; z-index: 1; font-style: normal; font-weight: 700;
+  font-size: 0.68rem; line-height: 1.1rem; padding: 0 0.2rem; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; box-sizing: border-box; max-width: calc(100% * 7); }}
 /* Sul computer c'è spazio: barre più alte con il nome dell'alloggio */
 @media (min-width: 641px) {{
   .cal-mese {{ padding: 0.6rem 0.5rem; }}
@@ -534,9 +544,7 @@ h1 {{ font-size: 2.3rem !important; }}
   .cm-barra {{ height: 1.45rem; margin: 0; }}
   .cm-barra.ini {{ margin-left: 5px; }}
   .cm-barra.fin {{ margin-right: 5px; }}
-  .cm-barra em {{ display: block; position: relative; z-index: 1; font-style: normal; font-weight: 700;
-    font-size: 0.82rem; line-height: 1.45rem; padding-left: 0.4rem; white-space: nowrap; overflow: hidden;
-    text-overflow: ellipsis; box-sizing: border-box; }}
+  .cm-barra em {{ font-size: 0.82rem; line-height: 1.45rem; padding: 0 0.3rem 0 0.4rem; }}
 }}
 /* Navigazione tra i mesi su una riga */
 .st-key-nav-mese .stElementContainer:has(.titolo-mese) {{ flex: 1 1 auto; min-width: 0; }}
@@ -564,6 +572,9 @@ h1 {{ font-size: 2.3rem !important; }}
   .st-key-vista_prenotazioni [data-testid="stButtonGroup"] > div > button {{ flex: 1 1 calc(50% - 0.35rem);
     border-radius: 0.6rem; border-width: 1px; }}
 }}
+/* Registri ufficiali con dati mancanti: bordo ambra e segnale di attenzione (si apre l'elenco di cosa manca) */
+.st-key-moduli-pulsanti .stButton button {{ border-color: var(--ambra) !important; background: var(--ambra-chiaro); }}
+.st-key-moduli-pulsanti .stButton button [data-testid="stIconMaterial"] {{ color: var(--ambra-scuro); }}
 /* Registri ufficiali: nomi lunghi come i file Word (Ed, 10/12/2026) → vanno a capo invece dei puntini */
 .st-key-moduli-pulsanti button div:has(> p), .st-key-moduli-pulsanti button p {{ white-space: normal !important;
   overflow: visible !important; text-overflow: clip !important; text-align: left; }}

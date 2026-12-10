@@ -212,6 +212,15 @@ class GoogleDemo:
         self._ev("demo-6", d(3), d(5), "Paolo Gallo", "confirmed", "Nome: Paolo Gallo")
         self._ev("demo-7", d(20), d(27), "[CONFERMATA] Camera Bucaneve - Sara Ricci", "confirmed",
                  "Nome: Sara Ricci\nOspiti: 2")
+        # Annullate (nell'archivio): una di 2 giorni fa, ancora riattivabile, e una di 40 giorni fa (solo nell'Excel)
+        self._ev("demo-archivio", d(9), d(12), "[ANNULLATA] Camera Rododendro - Elena Marino", "confirmed",
+                 "Nome: Elena Marino\nTelefono: 348 222 3333\nOspiti: 2",
+                 privato={"sync_stato": STATO_RIFIUTATA, "sync_alloggio": "Camera Rododendro",
+                          "sync_chiusa_il": _momento(2)})
+        self._ev("demo-archivio", d(30), d(34), "[ANNULLATA] Appartamento Annalisa - Davide Russo", "confirmed",
+                 "Nome: Davide Russo\nOspiti: 4",
+                 privato={"sync_stato": STATO_RIFIUTATA, "sync_alloggio": "Appartamento Annalisa",
+                          "sync_chiusa_il": _momento(40)})
         self._ev("demo-richieste", d(21), d(24), "[DA ASSEGNARE] YesAlps - Famiglia Weber", "tentative",
                  "Richiesta di disponibilità da YesAlps (alloggio non indicato)\nRiferimento YesAlps: 6518772\n"
                  "OSPITE\nNome: Famiglia Weber\nEmail: weber@example.com\nDETTAGLI\nOspiti: 16\n\n"
@@ -404,7 +413,7 @@ PROVENIENZA = {"sito": "Sito web", ORIGINE_AGRI: "agriturismo.it", ORIGINE_YESAL
                pr.ORIGINE_CRUSCOTTO: "Inserita da te", ORIGINE_GOOGLE: "Google Calendar"}
 TIPO_STATO = {STATO_CONFERMATA: "confermata", STATO_IN_ATTESA: "attesa", STATO_RIFIUTATA: "rifiutata"}
 COLONNE = ["Alloggio", "Ospite", "Arrivo", "Partenza", "Notti", "Ospiti", "Stato", "Provenienza", "Telefono",
-           "Email", "Prezzo", "Note"]
+           "Email", "Prezzo", "Note", "Annullata il"]
 
 
 def e(testo) -> str:
@@ -437,7 +446,7 @@ def testo_alloggio(alloggio: str) -> str:
 
 def stato_leggibile(v: pr.Voce) -> str:
     if v.stato == STATO_RIFIUTATA:
-        return "Annullata" if v.evento.get("summary", "").upper().startswith("[ANNULLATA]") else "Rifiutata"
+        return "Annullata" if pr.annullata(v) else "Rifiutata"
     return "Confermata" if v.stato == STATO_CONFERMATA else "Da confermare"
 
 
@@ -535,8 +544,14 @@ def tabella_prenotazioni(voci: list[pr.Voce], colonne: list[str] | None = None) 
     righe = [{"Alloggio": v.alloggio, "Ospite": v.ospite or v.titolo, "Arrivo": f"{v.inizio:%d/%m/%Y}",
               "Partenza": f"{v.fine:%d/%m/%Y}", "Notti": v.notti, "Ospiti": v.ospiti, "Stato": stato_leggibile(v),
               "Provenienza": provenienza(v), "Telefono": v.telefono, "Email": v.email, "Prezzo": v.prezzo,
-              "Note": v.note} for v in voci]
+              "Note": v.note, "Annullata il": chiusa_testo(v)} for v in voci]
     return pd.DataFrame(righe, columns=COLONNE)[colonne or COLONNE]
+
+
+def chiusa_testo(v: pr.Voce) -> str:
+    """Per l'Excel: quando è stata annullata o rifiutata (vuoto per le attive)."""
+    quando = pr.chiusa_il(v, CTX.tz) if v.stato == STATO_RIFIUTATA else None
+    return f"{quando:%d/%m/%Y}" if quando else ""
 
 
 def occupato(alloggio: str, inizio: dt.date, fine: dt.date, escludi: pr.Voce | None = None) -> list[pr.Voce]:
@@ -747,7 +762,7 @@ def conferma_richiesta(v: pr.Voce, forza: bool = False) -> None:
 
 
 def scheda(v: pr.Voce, azioni: str, sezione: str) -> None:
-    """Una prenotazione in un riquadro. azioni: "decidi" (conferma/rifiuta), "annulla" o ""."""
+    """Una prenotazione in un riquadro. azioni: "decidi" (conferma/rifiuta), "annulla", "riattiva" o ""."""
     chiave = f"{sezione}-{v.evento['id']}"
     with st.container(key=f"card-{chiave}"):
         st.markdown(scheda_html(v), unsafe_allow_html=True)
@@ -773,6 +788,14 @@ def scheda(v: pr.Voce, azioni: str, sezione: str) -> None:
                 if st.button("Annulla", key=f"cancella-an-{chiave}", icon=":material/event_busy:", width="stretch",
                              help="Annulla la prenotazione: le date tornano libere ovunque"):
                     dialogo_annulla(v)
+        elif azioni == "riattiva":  # Ed (10/12/2026): un'annullata si può riattivare per 7 giorni
+            quando = pr.chiusa_il(v, CTX.tz)
+            entro = quando + dt.timedelta(days=pr.GIORNI_RIATTIVA)
+            st.caption(f":material/history: Annullata il {stile.data_breve(quando.date())}: puoi riattivarla fino a "
+                       f"{stile.data_breve(entro.date())} alle {entro:%H:%M}.")
+            if st.button("Riattiva", key=f"conferma-ri-{chiave}", icon=":material/restore:", type="primary",
+                         width="stretch", help="La prenotazione torna confermata e le date si richiudono ovunque"):
+                dialogo_riattiva(v)
 
 
 @st.dialog("Date già occupate")
@@ -851,11 +874,12 @@ def riepilogo_dialogo(v: pr.Voce, dove: str = "") -> None:
                 f' · {stile.notti(v.notti)}</div>', unsafe_allow_html=True)
 
 
-def pulsanti_dialogo(si: str, no: str) -> bool:
-    """Pulsante rosso per l'azione definitiva e uno neutro per tornare indietro. True = confermato."""
+def pulsanti_dialogo(si: str, no: str, verde: bool = False) -> bool:
+    """Pulsante rosso per l'azione definitiva (verde se `verde`, es. Riattiva) e uno neutro per tornare indietro.
+    True = confermato. Chiave "dialogo-no": "indietro" è già la freccia in alto della pagina."""
     with st.container(horizontal=True, wrap=False, key="scelta-dialogo"):
-        conferma = st.button(si, key="definitivo", width="stretch")
-        if st.button(no, key="indietro", width="stretch"):
+        conferma = st.button(si, key="conferma-dialogo" if verde else "definitivo", width="stretch")
+        if st.button(no, key="dialogo-no", width="stretch"):
             st.rerun()
     return conferma
 
@@ -879,6 +903,22 @@ def dialogo_annulla(v: pr.Voce) -> None:
         if prova(pr.rifiuta, CTX.google, v, annullata=True, archivio=pr.calendario_archivio(CTX.config),
                  prima=lambda: invariata(v)):
             fatto(f"Prenotazione annullata: {riassunto(v)}. Le date sono di nuovo libere.", v)
+
+
+@st.dialog("Riattivare la prenotazione?")
+def dialogo_riattiva(v: pr.Voce) -> None:
+    riepilogo_dialogo(v)
+    if occupanti := occupanti_confermati(v):
+        st.error(f"Non si può riattivare: {nome_breve(v.alloggio)} nel frattempo è stato prenotato in queste date ("
+                 + "; ".join(f"{o.ospite} {stile.data_breve(o.inizio)} → {stile.data_breve(o.fine)}" for o in occupanti)
+                 + "). Puoi inserirla di nuovo con «Nuova prenotazione» in un altro alloggio.")
+        return
+    st.markdown("La prenotazione torna **confermata** e le date si **richiudono** sul sito e sui portali.")
+    if pulsanti_dialogo("Sì, riattiva", "No, indietro", verde=True):
+        if prova(pr.riattiva, CTX.google, v, CTX.config,
+                 prima=lambda: invariata(v) and not occupanti_confermati(v)):
+            fatto(f"Prenotazione riattivata: {riassunto(v)}. Le date sono di nuovo chiuse sul sito e sui portali.",
+                  v, True)
 
 
 @st.dialog("Scartare la richiesta?")
@@ -1185,9 +1225,9 @@ def vista_calendario() -> None:
     ultimo = giorni[-1] + UN_GIORNO
     righe = [(a["nome"], segmenti_mese(a["nome"], primo, ultimo)) for a in CTX.alloggi]
     st.html(mese_html(primo, ultimo) + legenda_alloggi([a["nome"] for a in CTX.alloggi]))
-    st.caption("Solo le prenotazioni confermate: le richieste da confermare sono in «Da gestire».")
+    st.caption("Nel calendario solo le prenotazioni confermate; nell'elenco qui sotto anche quelle da confermare.")
 
-    nel_mese = [v for v in confermate() if v.inizio < ultimo and v.fine > primo]
+    nel_mese = [v for v in CTX.attive if v.inizio < ultimo and v.fine > primo]      # confermate e da confermare
     st.subheader(f"Prenotazioni di {nome_mese}")
     elenco = tabella_prenotazioni(nel_mese, ["Alloggio", "Ospite", "Arrivo", "Partenza", "Notti", "Stato"])
     if nel_mese:
@@ -1546,9 +1586,19 @@ def vista_tutte() -> None:
               and (alloggio == tutti or v.alloggio == alloggio)
               and (not testo or testo in " ".join((v.ospite, v.titolo, v.email, v.telefono)).lower())]
 
+    # Ed (10/12/2026): annullate e rifiutate restano nell'elenco un mese, poi solo nell'Excel (e nell'archivio)
+    tutte_scelte = scelte
+    scelte = [v for v in scelte if v.stato != STATO_RIFIUTATA or pr.tra_le_annullate(v, CTX.adesso, CTX.tz)]
     st.markdown(f'<div class="conteggio">{len(scelte)} prenotazion{"e" if len(scelte) == 1 else "i"}</div>',
                 unsafe_allow_html=True)
-    if not scelte:
+    if quali == "Annullate":
+        st.caption(f"Restano qui per un mese; nei primi {pr.GIORNI_RIATTIVA} giorni un'annullata si può "
+                   "**riattivare**. Dopo il mese non si vedono più qui, ma restano nell'**Excel** qui sotto"
+                   + (f" ({len(tutte_scelte) - len(scelte)} più vecchie)" if len(tutte_scelte) > len(scelte) else "")
+                   + " e nell'archivio di Google Calendar.")
+    if tutte_scelte and not scelte:
+        st.caption("Nessuna nell'ultimo mese: le più vecchie sono nell'Excel qui sotto.")
+    if not tutte_scelte:
         st.caption("Nessuna prenotazione con questi filtri: prova a cambiarli o a svuotare la ricerca.")
         scarica_contatti()
         return
@@ -1560,6 +1610,8 @@ def vista_tutte() -> None:
             st.markdown(f'<div class="titolo-gruppo">{stile.MESI[v.inizio.month - 1].capitalize()} '
                         f'{v.inizio.year}</div>', unsafe_allow_html=True)
         azioni = {STATO_IN_ATTESA: "decidi", STATO_CONFERMATA: "annulla"}.get(v.stato, "")
+        if pr.riattivabile(v, CTX.adesso, CTX.tz):
+            azioni = "riattiva"
         scheda(v, azioni if v.fine > CTX.oggi else "", "elenco")
     if not mostra_tutte and len(scelte) > QUANTE_SCHEDE:
         if st.button(f"Mostra le altre {len(scelte) - QUANTE_SCHEDE}", icon=":material/expand_more:",
@@ -1570,7 +1622,7 @@ def vista_tutte() -> None:
     st.write("")
     sottotitolo = " - ".join(x for x in (quali, alloggio, "comprese le passate" if passate else "da oggi in poi",
                                          f"ricerca: {cerca.strip()}" if testo else "") if x)
-    tabella = tabella_prenotazioni(scelte)
+    tabella = tabella_prenotazioni(tutte_scelte)        # nell'Excel anche le annullate di più di un mese fa
     esporta.barra("Prenotazioni Alpes d'OC", [("Prenotazioni", tabella)], sottotitolo=sottotitolo, chiave="elenco",
                   tabelle_whatsapp=[("Prenotazioni", tabella[["Ospite", "Alloggio", "Arrivo", "Partenza", "Notti", "Ospiti",
                                                               "Stato", "Telefono"]])])
@@ -1736,8 +1788,9 @@ def vista_camere() -> None:
 
 def vista_camera(nome: str) -> None:
     """Il calendario di un solo alloggio, con il nome dell'ospite nelle barre e le sue prenotazioni del mese."""
-    st.button("Tutte le camere", icon=":material/arrow_back:", key="torna-camere", on_click=apri_camera,
-              args=(None,))
+    # Ed (10/12/2026): per tornare all'elenco un «← Indietro» come il «← Home» in alto
+    with st.container(key="indietro-camera"):
+        st.button("Indietro", icon=":material/arrow_back:", key="torna-camere", on_click=apri_camera, args=(None,))
     tipo = "Appartamento" if nome.startswith("Appartamento ") else "Camera" if nome.startswith("Camera ") else ""
     st.html(f'<div class="titolo-camera" style="--c: {colore_alloggio(nome)}"><span></span>'
             f'{e(nome_breve(nome))}</div>' + (f'<div class="dettaglio">{tipo} · {e(stato_oggi(nome))}</div>'
@@ -1749,14 +1802,14 @@ def vista_camera(nome: str) -> None:
     ultimo = giorni[-1] + UN_GIORNO
     st.html(mese_html(primo, ultimo, alloggio=nome) + '<div class="legenda"><span class="l-col" style="--c: '
             f'{colore_alloggio(nome)}"></span>Prenotazione confermata<span class="l-oggi"></span>Oggi</div>')
-    st.caption("Solo le prenotazioni confermate: le richieste da confermare sono in «Da gestire».")
-    nel_mese = [v for v in confermate() if v.alloggio == nome and v.inizio < ultimo and v.fine > primo]
+    st.caption("Nel calendario solo le prenotazioni confermate; nell'elenco qui sotto anche quelle da confermare.")
+    nel_mese = [v for v in CTX.attive if v.alloggio == nome and v.inizio < ultimo and v.fine > primo]
     st.subheader(f"{nome_breve(nome)} · {nome_mese}")
-    elenco = tabella_prenotazioni(nel_mese, ["Ospite", "Arrivo", "Partenza", "Notti", "Ospiti", "Telefono"])
+    elenco = tabella_prenotazioni(nel_mese, ["Ospite", "Arrivo", "Partenza", "Notti", "Ospiti", "Stato", "Telefono"])
     if nel_mese:
         st.html(elenco_mese_html(nel_mese))
     else:
-        st.markdown("Nessuna prenotazione confermata in questo mese.")
+        st.markdown("Nessuna prenotazione in questo mese.")
     righe = [(nome, segmenti_mese(nome, primo, ultimo))]
     documento = esporta.pdf_calendario(
         f"{nome_breve(nome)} – {nome_mese}", giorni,

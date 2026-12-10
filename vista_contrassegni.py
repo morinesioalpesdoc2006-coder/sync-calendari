@@ -447,6 +447,14 @@ def moduli_ufficiali(dati: dict) -> None:
         anni = sorted({int(m["data"][:4]) for m in dati["movimenti"]} | {dt.date.today().year}, reverse=True)
         anno = st.selectbox("Esercizio (anno)", anni, key="moduli_anno")
         avvisi = []
+        # Ed (10/12/2026): se mancano dati lo si dice PRIMA di scaricare: il registro incompleto si apre in una
+        # finestra con l'elenco di cosa manca, e da lì si può scaricare lo stesso.
+        mancanti = {k: moduli.dati_mancanti(k, dati, anno) for k in moduli.MODELLI}
+        incompleti = [k for k, m in mancanti.items() if m]
+        if incompleti:
+            st.html(stile.info(f"<b>Mancano dei dati</b> in {len(incompleti)} registr"
+                               f"{'o' if len(incompleti) == 1 else 'i'} (con il segnale di attenzione): toccalo "
+                               "per vedere cosa manca e dove completarlo prima di scaricarlo.", "warning"))
         with st.container(horizontal=True, key="moduli-pulsanti"):
             for chiave in moduli.MODELLI:
                 try:
@@ -455,20 +463,35 @@ def moduli_ufficiali(dati: dict) -> None:
                     st.error(f"{moduli.NOMI[chiave]}: non sono riuscito a compilarlo ({e}).")
                     continue
                 avvisi += [f"{moduli.NOMI[chiave]}: {a}" for a in avvisi_modulo if "ditta" not in a]
+                if mancanti[chiave]:
+                    if st.button(moduli.NOMI[chiave], key=f"modulo-{chiave}", icon=":material/warning:",
+                                 width="stretch", help="Mancano dei dati: tocca per vedere quali"):
+                        dialogo_mancanti(chiave, anno, mancanti[chiave], documento)
+                    continue
                 st.download_button(moduli.NOMI[chiave], documento, file_name=moduli.nome_file(chiave, anno),
                                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                                    key=f"modulo-{chiave}", on_click="ignore", icon=":material/description:",
                                    width="stretch")
-        if not all(dati.get("ditta", {}).get(k) for k in ("nome", "deposito", "codice")):
-            st.html(stile.info("Mancano i <b>dati della ditta</b> (denominazione, deposito, codice ditta): "
-                               "scrivili una volta in <b>Strumenti → Impostazioni</b>, poi i moduli escono completi.",
-                               "badge"))
         for a in avvisi:
             st.caption(a)
         st.caption("Uguali ai modelli che hai caricato, compilati con i movimenti dell'anno scelto: rimanenze al "
                    "1° gennaio, acquisti, lavorazioni, produzioni e scarichi (con serie e numeri dei contrassegni), "
                    "Riporti e Progressivi di ogni foglio. Le date di vidimazione e le firme restano da completare "
                    "a mano.")
+
+
+@st.dialog("Mancano dei dati", width="medium")
+def dialogo_mancanti(chiave: str, anno: int, mancanti: list[str], documento: bytes) -> None:
+    st.markdown(f"**{moduli.NOMI[chiave]}** ({anno}): prima di stamparlo completa questi dati, poi riscaricalo.")
+    st.markdown("\n".join(f"- {x}" for x in mancanti))
+    st.caption("Se ti serve subito puoi scaricarlo lo stesso: i campi mancanti restano vuoti da scrivere a mano.")
+    with st.container(horizontal=True, wrap=False, key="scelta-mancanti"):
+        st.download_button("Scarica lo stesso", documento, file_name=moduli.nome_file(chiave, anno),
+                           mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                           key=f"modulo-comunque-{chiave}", on_click="ignore", icon=":material/download:",
+                           width="stretch")
+        if st.button("Chiudi e completo i dati", key="chiudi-mancanti", width="stretch"):
+            st.rerun()
 
 
 def testo_whatsapp_registri(r: c.Riepilogo, periodo: str) -> str:
