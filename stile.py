@@ -564,6 +564,10 @@ h1 {{ font-size: 2.3rem !important; }}
   .st-key-vista_prenotazioni [data-testid="stButtonGroup"] > div > button {{ flex: 1 1 calc(50% - 0.35rem);
     border-radius: 0.6rem; border-width: 1px; }}
 }}
+/* Registri ufficiali: nomi lunghi come i file Word (Ed, 10/12/2026) → vanno a capo invece dei puntini */
+.st-key-moduli-pulsanti button div:has(> p), .st-key-moduli-pulsanti button p {{ white-space: normal !important;
+  overflow: visible !important; text-overflow: clip !important; text-align: left; }}
+.st-key-moduli-pulsanti button div:has(> p) {{ height: auto !important; }}
 /* Pagina Camere: un pulsante per alloggio con il suo colore a sinistra */
 .camere-gruppo {{ font-family: var(--font-titoli); font-weight: 700; font-size: 1.3rem; color: var(--marrone);
   margin: 0.6rem 0 0.2rem 0; }}

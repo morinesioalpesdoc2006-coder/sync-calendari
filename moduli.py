@@ -28,14 +28,16 @@ import contrassegni as c
 CARTELLA = Path(__file__).with_name("modelli")
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 MODELLI = {           # chiave → (file del modello, nome del file compilato)
-    "materie_prime": ("1 - Registro carico e scarico materie prime.docx", "1 - Registro MATERIE PRIME"),
+    "materie_prime": ("1 - Registro carico e scarico materie prime.docx", "1 - Registro CARICO E SCARICO MATERIE PRIME"),
     "semilavorati": ("2 - Registro semilavorati.docx", "2 - Registro SEMILAVORATI"),
     "prodotto_finito": ("3 - Registro prodotto finito.docx", "3 - Registro PRODOTTO FINITO"),
     "condizionato": ("4 - Registro prodotto finito condizionato.docx", "4 - Registro PRODOTTO FINITO CONDIZIONATO"),
     "contrassegni": ("5 - Registro contrassegni.docx", "5 - Registro CONTRASSEGNI"),
 }
-NOMI = {"materie_prime": "Materie prime (alcol)", "semilavorati": "Semilavorati", "prodotto_finito": "Prodotto finito",
-        "condizionato": "Prodotto finito condizionato", "contrassegni": "Contrassegni"}
+# Ed (10/12/2026): sui pulsanti il numero e lo stesso nome dei suoi file Word
+NOMI = {"materie_prime": "1 · Registro carico e scarico materie prime", "semilavorati": "2 · Registro semilavorati",
+        "prodotto_finito": "3 · Registro prodotto finito", "condizionato": "4 · Registro prodotto finito condizionato",
+        "contrassegni": "5 · Registro contrassegni"}
 SEGNAPOSTO = {"DITTA": "nome", "DEPOSITO": "deposito", "CODICE_DITTA": "codice"}
 ETICHETTE = ("RIPORTI", "ALCOL ETILICO", "SEMI LAVORATI", "PRODOTTO FINITO SFUSO", "PRODOTTO FINITI SFUSO",
              "PRODOTTI FINITI SFUSO", "PRODOTTI FINITI CONDIZIONATI")
