@@ -7,6 +7,8 @@ e ogni regola usa quelle, mai un colore scritto a mano.
 from __future__ import annotations
 
 import base64
+import functools
+import io
 import datetime as dt
 import html
 from pathlib import Path
@@ -685,6 +687,28 @@ def fascia(titolo: str, sezione: str | None = None, sotto: str = "", logo: bool 
 def colore_sezione(chiave: str) -> None:
     """Colora il blocco della home di una sezione con il colore omonimo di tema.py."""
     st.html(f"<style>.st-key-blocco-{chiave} .stPageLink a {{ background: var(--{chiave.replace('_', '-')}); }}</style>")
+
+
+@functools.lru_cache(maxsize=1)
+def logo_piccolo_base64() -> str:
+    """Il logo ridotto a 96 px (per il pulsante Home in alto: la pagina resta leggera sul telefono)."""
+    from PIL import Image
+    immagine = Image.open(LOGO)
+    immagine.thumbnail((96, 96))
+    buffer = io.BytesIO()
+    immagine.save(buffer, format="PNG", optimize=True)
+    return base64.b64encode(buffer.getvalue()).decode()
+
+
+def stile_logo_home() -> str:
+    """Ed (10/12/2026): al posto di «← Home» il logo di Alpes d'OC, che porta alla Home. Il collegamento resta
+    quello di Streamlit (stessa navigazione); si vede solo il logo, la scritta resta per i lettori di schermo."""
+    return ('<style>.st-key-logo-home .stPageLink a { width: 3.6rem; height: 3.6rem; min-height: 0; padding: 0; '
+            'border: none; border-radius: 50%; '
+            f'background: url("data:image/png;base64,{logo_piccolo_base64()}") center / contain no-repeat; }}'
+            '.st-key-logo-home .stPageLink a > * { opacity: 0; }'
+            '.st-key-logo-home .stPageLink a:hover { filter: brightness(1.08); }'
+            '.st-key-logo-home { margin-bottom: -0.3rem; }</style>')
 
 
 def logo_html(altezza: int = 96) -> str:

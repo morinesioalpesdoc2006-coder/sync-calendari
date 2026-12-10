@@ -1843,7 +1843,13 @@ def riga_nuova(vista: str) -> None:
 
 
 def indietro(pagina: st.Page, testo: str = "Indietro") -> None:
-    """Freccia per tornare alla pagina precedente, in alto a sinistra in ogni pagina interna."""
+    """Freccia per tornare alla pagina precedente, in alto a sinistra in ogni pagina interna. Verso la Home
+    (Ed, 10/12/2026) al posto della freccia c'è il logo di Alpes d'OC."""
+    if pagina is PAGINE["home"]:
+        st.html(stile.stile_logo_home())
+        with st.container(key="logo-home"):
+            st.page_link(pagina, label="Home", help="Torna alla Home")
+        return
     with st.container(key="indietro"):
         st.page_link(pagina, label=testo, icon=":material/arrow_back:")
 
