@@ -341,15 +341,18 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
         st.markdown("**In litri**")
         tabelle.append(("Scarico prodotto finito in litri", tabella(
             {c.etichetta_gradazione(g): [r.scarico[g]["totale_litri"]] for g in r.gradazioni},
-            ["Litri scaricati"], prima="Gradazione")))
+            ["Litri scaricati (bottiglie × capacità)"], prima="Gradazione")))
         st.markdown("**In bottiglie**")
         tabelle.append(("Scarico prodotto in bottiglie", tabella(
             {c.etichetta_gradazione(g): [r.scarico[g]["bottiglie"][f] for f in r.formati]
              + [sum(r.scarico[g]["bottiglie"].values())] for g in r.gradazioni},
             F + ["Totale"], 0, prima="Gradazione")))
         inserisci_a_mano("scarichi", c.SCARICO, giacenza=False, note=(
-            "**In litri** = parte dei litri del Prodotto finito che vengono scaricati e poi imbottigliati.",
-            "**In bottiglie** = in quali bottiglie (e quante) è stato messo il prodotto scaricato.",))
+            "Si compila **solo la tabella In bottiglie** (pulsante «Scarico prodotto in bottiglie»): quante "
+            "bottiglie di ogni formato, per gradazione.",
+            "**In litri** si calcola da solo: capacità della bottiglia × numero di bottiglie. Es. 390 bottiglie da "
+            "0,03 L al 21% = 11,7 litri scaricati al 21%.",
+            "I litri scaricati sono la parte dei litri del Prodotto finito che viene scaricata e imbottigliata.",))
 
     st.write("")
     periodo = f"Periodo: dal {r.da:%d/%m/%Y} al {r.a:%d/%m/%Y}" if r.da and r.a else "Periodo: tutto il registro"
