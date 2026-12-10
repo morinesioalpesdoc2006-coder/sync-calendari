@@ -200,11 +200,12 @@ def inserisci_a_mano(registro: str, tipo: str, giacenza: bool = True) -> None:
     formule): il movimento del registro e, se il registro ha una giacenza, la rimanenza iniziale e la rettifica
     (rotture, cali, contrassegni deteriorati o smarriti, conteggio di inventario)."""
     with st.container(horizontal=True, key=f"inserisci-{registro}"):     # sul telefono uno sotto l'altro
+        if giacenza:     # Ed (10/12/2026): prima, a sinistra, la rimanenza iniziale; alla sua destra il movimento
+            st.button("Rimanenza iniziale", key=f"ini-{registro}", icon=":material/edit:", on_click=apri_iniziali,
+                      args=("Registri",), width="stretch")
         st.button(c.NOMI_TIPI[tipo], key=f"ins-{registro}", icon=":material/add:", on_click=apri_registra,
                   args=(tipo, "Registri"), width="stretch")
         if giacenza:
-            st.button("Rimanenza iniziale", key=f"ini-{registro}", icon=":material/edit:", on_click=apri_iniziali,
-                      args=("Registri",), width="stretch")
             st.button("Rettifica", key=f"ret-{registro}", icon=":material/exposure:", on_click=apri_registra,
                       args=(c.RETTIFICA, "Registri", registro), width="stretch")
 
