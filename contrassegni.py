@@ -36,7 +36,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-FORMATI_PREDEFINITI = [0.03, 0.5, 1.0]      # capacità delle bottiglie in litri
+FORMATI_PREDEFINITI = [0.02, 0.03, 0.5, 0.7, 1.0]   # capacità delle bottiglie in litri
+FORMATI_NUOVI = [0.02, 0.7]   # Ed (10/12/2026): bottiglie da 0,02 e 0,7 L con i loro contrassegni (versione 2)
+VERSIONE = 2
 GRADAZIONI_PREDEFINITE = [21.0, 36.0]       # % vol del prodotto finito (Ed: sempre 21%, mai 23%)
 TOLLERANZA = 1e-6
 
@@ -135,7 +137,7 @@ def data_it(iso: str | None) -> str:
 # --------------------------------------------------------------------------- #
 def dati_vuoti() -> dict:
     return {
-        "versione": 1,
+        "versione": VERSIONE,
         "formati": list(FORMATI_PREDEFINITI),
         "gradazioni": list(GRADAZIONI_PREDEFINITE),
         "iniziali": {
@@ -155,7 +157,18 @@ def completa(dati: dict) -> dict:
         dati.setdefault(chiave, valore)
     for chiave, valore in base["iniziali"].items():
         dati["iniziali"].setdefault(chiave, valore)
-    return correggi_gradazioni(dati)
+    return correggi_gradazioni(aggiungi_formati_nuovi(dati))
+
+
+def aggiungi_formati_nuovi(dati: dict) -> dict:
+    """Una volta sola (archivi della versione 1): aggiunge i formati 0,02 e 0,7 L. Se poi Ed li toglie dalle
+    impostazioni non tornano."""
+    if dati.get("versione", 1) < 2:
+        presenti = {kf(f) for f in dati["formati"]}
+        dati["formati"] = sorted([float(f) for f in dati["formati"]]
+                                 + [f for f in FORMATI_NUOVI if kf(f) not in presenti])
+        dati["versione"] = 2
+    return dati
 
 
 GRADAZIONI_SBAGLIATE = {"23": "21"}   # Ed (9/12/2026): la gradazione è sempre 21%, mai 23%

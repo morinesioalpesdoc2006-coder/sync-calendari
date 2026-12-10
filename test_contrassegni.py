@@ -65,7 +65,7 @@ class TestFoglio(unittest.TestCase):
     def test_scarico_e_prodotto(self):
         s = self.r.scarico
         self.assertEqual(s["21"]["totale_litri"], 25)
-        self.assertEqual(s["36"]["litri"], {"0.03": 12, "0.5": 250, "1": 10})
+        self.assertEqual(s["36"]["litri"], {"0.02": 0, "0.03": 12, "0.5": 250, "0.7": 0, "1": 10})
         self.assertEqual(s["36"]["totale_litri"], 272)
         self.assertEqual(self.r.prodotto["21"]["finale"], 1210)
         self.assertEqual(self.r.prodotto["36"]["finale"], 29)
@@ -243,9 +243,39 @@ class TestSempre21(unittest.TestCase):
         dati["movimenti"] = [c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2026, 12, 1), formato=0.5, gradazione=21,
                                                quantita=40)]
         pagina = v.griglie_html(c.riepiloga(dati))
-        self.assertEqual(pagina.count('class="cs-fascia'), 4)          # 3 formati + prodotto finito
+        self.assertEqual(pagina.count('class="cs-fascia'), 6)          # 5 formati + prodotto finito
         self.assertIn('aria-label="Contrassegni 0,5 L 21%: 40 pezzi"', pagina)
         self.assertNotIn("23%", pagina)
+
+
+class TestFormatiNuovi(unittest.TestCase):
+    """Ed (10/12/2026): bottiglie da 0,02 e 0,7 L con i relativi contrassegni, in tutte le pagine."""
+
+    def test_file_nuovo(self):
+        self.assertEqual(c.dati_vuoti()["formati"], [0.02, 0.03, 0.5, 0.7, 1.0])
+
+    def test_archivio_vecchio_li_riceve_una_volta(self):
+        dati = c.dati_vuoti()
+        dati["versione"], dati["formati"] = 1, [0.03, 0.5, 1.0]
+        c.completa(dati)
+        self.assertEqual(dati["formati"], [0.02, 0.03, 0.5, 0.7, 1.0])
+        r = c.riepiloga(dati)
+        self.assertEqual(r.formati, ["0.02", "0.03", "0.5", "0.7", "1"])
+        self.assertIn("0.7|21", r.contrassegni)
+        self.assertIn("0.02|36", r.contrassegni)
+        dati["formati"] = [0.03, 0.5, 1.0]          # se poi Ed li toglie dalle impostazioni non tornano
+        c.completa(dati)
+        self.assertEqual(dati["formati"], [0.03, 0.5, 1.0])
+
+    def test_in_tutte_le_pagine(self):
+        import vista_contrassegni as v
+        dati = c.dati_vuoti()
+        dati["movimenti"] = [c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2026, 12, 1), formato=0.7, gradazione=36,
+                                               quantita=12)]
+        r = c.riepiloga(dati)
+        self.assertIn('aria-label="Contrassegni 0,7 L 36%: 12 pezzi"', v.griglie_html(r))
+        self.assertIn("0,02 L", v.griglie_html(r))
+        self.assertTrue(c.esporta_excel(dati, r))
 
 
 class TestCopiaExcel(unittest.TestCase):

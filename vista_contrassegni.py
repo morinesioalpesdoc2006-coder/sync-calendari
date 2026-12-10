@@ -251,9 +251,12 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
     with st.expander(f"**Contrassegni** · rimanenza {n(contrassegni, 0)} pezzi", icon=":material/sell:"):
         voci = [("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"), ("Totale", "totale"),
                 ("Utilizzati", "utilizzati"), *rettifiche(r.contrassegni), ("Rimanenza finale", "finale")]
-        tabelle.append(("Contrassegni (pezzi)", tabella(
-            {v: [r.contrassegni[k2][k] for k2 in r.contrassegni_chiavi] for v, k in voci},
-            [c.etichetta_contrassegno(k2) for k2 in r.contrassegni_chiavi], 0)))
+        # Una tabella per gradazione con i formati in colonna (Ed, 10/12/2026: con 5 formati una tabella sola
+        # sarebbe troppo larga per il telefono)
+        for g in r.gradazioni:
+            st.markdown(f"**Gradazione {c.etichetta_gradazione(g)}**")
+            tabelle.append((f"Contrassegni {c.etichetta_gradazione(g)} (pezzi)", tabella(
+                {v: [r.contrassegni[c.kc(f, g)][k] for f in r.formati] for v, k in voci}, F, 0)))
         inserisci_a_mano("contrassegni", c.CARICO_CONTRASSEGNI)
 
     quante = len(r.lavorazioni)
