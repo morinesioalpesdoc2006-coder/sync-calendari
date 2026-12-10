@@ -293,12 +293,18 @@ h1 {{ font-size: 2.3rem !important; }}
 .tabella tr.forte > * {{ font-weight: 700; }}
 .tabella .neg {{ color: var(--rosso); font-weight: 700; }}
 .tabella tr:last-child > * {{ border-bottom: none; }}
+/* Colonne di larghezza fissa: tabelle una sotto l'altra con le colonne allineate (Scarichi) */
+.tabella.fisse {{ table-layout: fixed; }}
+.tabella-box:has(> .tabella.fisse) {{ overflow-x: hidden; }}   /* stanno nello schermo: niente scorrimento */
+.tabella.fisse thead th:first-child {{ width: 7.5rem; }}
 @media (max-width: 640px) {{
   .tabella {{ font-size: 0.9rem; }}
   .tabella th, .tabella td {{ padding: 0.45rem 0.4rem; }}
   .tabella thead th {{ font-size: 0.8rem; }}
   .tabella.densa {{ font-size: 0.8rem; }}
   .tabella.densa th, .tabella.densa td {{ padding: 0.4rem 0.25rem; }}
+  .tabella.fisse thead th:first-child {{ width: 3.3rem; }}
+  .tabella.fisse th, .tabella.fisse td {{ padding-left: 0.15rem; padding-right: 0.2rem; }}
   .tabella.densa thead th {{ font-size: 0.72rem; }}
 }}
 

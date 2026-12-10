@@ -106,8 +106,10 @@ def leggi_numeri(testo: str) -> list[float]:
     return [float(x.strip().replace(",", ".")) for x in testo.replace(";", " ").split() if x.strip()]
 
 
-def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2, prima: str = "Voce") -> pd.DataFrame:
-    """Mostra la tabella e la restituisce (con la prima colonna `prima`) per le esportazioni."""
+def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2, prima: str = "Voce",
+            fisse: bool = False) -> pd.DataFrame:
+    """Mostra la tabella e la restituisce (con la prima colonna `prima`) per le esportazioni. `fisse`: colonne di
+    larghezza fissa, così due tabelle una sotto l'altra con le stesse colonne restano allineate."""
     def testo(x):
         if x is None or (isinstance(x, float) and pd.isna(x)):
             return "—"
@@ -115,18 +117,18 @@ def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2, prima
 
     df = pd.DataFrame.from_dict({k: [testo(x) for x in v] for k, v in righe.items()}, orient="index",
                                 columns=colonne)
-    tabella_html(df, testa_indice="" if prima == "Voce" else prima)
+    tabella_html(df, testa_indice="" if prima == "Voce" else prima, fisse=fisse)
     return df.reset_index(names=prima)
 
 
 RIGHE_FORTI = ("Totale", "Rimanenza finale")
 RIGA_RETTIFICHE = "Rettifiche (±)"
 # Intestazioni più corte solo sullo schermo (Excel e PDF tengono quelle complete)
-BREVI = {"Alcol scaricato L": "Alcol usato L", "Totale scarico": "Totale"}
+BREVI = {"Alcol scaricato L": "Alcol usato L", "Totale scarico": "Totale", "Gradazione": "Grado"}
 NUMERO = re.compile(r"-?[\d.]+(,\d+)?%?|—|")
 
 
-def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "") -> None:
+def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", fisse: bool = False) -> None:
     """Tabella che sta nello schermo del telefono: il testo va a capo, i numeri sono allineati a destra,
     totali e rimanenze finali in grassetto, valori sotto zero in rosso. Niente scorrimento laterale."""
     colonne = [col for col in df.columns if any(str(x).strip() for x in df[col])]   # niente colonne vuote
@@ -143,7 +145,7 @@ def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "") 
             classi.append("neg")
         return f"<td{attributo(classi)}>{html.escape(testo)}</td>"
 
-    testa = (f"<th>{html.escape(testa_indice)}</th>" if indice else "") + "".join(
+    testa = (f"<th>{html.escape(BREVI.get(testa_indice, testa_indice))}</th>" if indice else "") + "".join(
         f"<th{attributo(['num'] if numeriche[col] else [])}>{html.escape(BREVI.get(str(col), str(col)))}</th>"
         for col in colonne)
     corpo = []
@@ -152,6 +154,7 @@ def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "") 
         inizio = f'<th scope="row">{html.escape(str(nome))}</th>' if indice else ""
         corpo.append(f"<tr{forte}>{inizio}{''.join(cella(riga[col], col, nome) for col in colonne)}</tr>")
     densa = " densa" if len(colonne) + indice >= 5 else ""      # tante colonne: più compatta sul telefono
+    densa += " fisse" if fisse else ""
     st.html(f'<div class="tabella-box"><table class="tabella{densa}" lang="it"><thead><tr>{testa}</tr></thead>'
             f'<tbody>{"".join(corpo)}</tbody></table></div>')
 
@@ -331,14 +334,17 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
 
     scaricate = sum(r.scarico[g]["bottiglie"][f] for g in r.gradazioni for f in r.formati)
     with st.expander(f"**Scarichi** · {n(scaricate, 0)} bottiglie", icon=":material/local_shipping:"):
+        # Ed (10/12/2026): le due tabelle con le colonne allineate in verticale (stesse colonne, larghezze fisse)
         st.markdown("**In bottiglie**")
         tabelle.append(("Scarico prodotto in bottiglie", tabella(
-            {c.etichetta_gradazione(g): [r.scarico[g]["bottiglie"][f] for f in r.formati] for g in r.gradazioni},
-            F, 0, prima="Gradazione")))
+            {c.etichetta_gradazione(g): [r.scarico[g]["bottiglie"][f] for f in r.formati]
+             + [sum(r.scarico[g]["bottiglie"].values())] for g in r.gradazioni},
+            F + ["Totale"], 0, prima="Gradazione", fisse=True)))
         st.markdown("**In litri**")
         tabelle.append(("Scarico prodotto in litri", tabella(
             {c.etichetta_gradazione(g): [r.scarico[g]["litri"][f] for f in r.formati]
-             + [r.scarico[g]["totale_litri"]] for g in r.gradazioni}, F + ["Totale scarico"], prima="Gradazione")))
+             + [r.scarico[g]["totale_litri"]] for g in r.gradazioni}, F + ["Totale scarico"], prima="Gradazione",
+            fisse=True)))
         inserisci_a_mano("scarichi", c.SCARICO, giacenza=False)
 
     st.write("")
