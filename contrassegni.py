@@ -654,9 +654,9 @@ def riepiloga(dati: dict, da: dt.date | None = None, a: dt.date | None = None) -
     if semilavorato["anidro_prodotto"] > semilavorato["anidro_alcolato"] + 0.01 and not any(
             l["anidro"] is None for l in lavorazioni):
         controlli.append(Controllo(
-            "avviso", f"Nel periodo il prodotto finito contiene {numero(produzioni_anidro)} L di alcol puro, più dei "
-                      f"{numero(semilavorato['anidro_alcolato'])} L presenti nell'alcolato ottenuto: controlla litri "
-                      f"e % dell'alcolato o del prodotto."))
+            "avviso", f"Nel periodo il prodotto finito contiene {numero(produzioni_anidro)} L di alcol, più dei "
+                      f"{numero(semilavorato['anidro_alcolato'])} L di Alcol del semilavorato (alcolato): controlla "
+                      f"litri e % dell'alcolato o del prodotto."))
 
     return Riepilogo(da=da, a=a, formati=formati, gradazioni=gradazioni, contrassegni_chiavi=chiavi_c, alcol=alcol,
                      bottiglie=bottiglie, contrassegni=contr, lavorazioni=lavorazioni, semilavorato=semilavorato,
@@ -764,11 +764,11 @@ def esporta_excel(dati: dict, r: Riepilogo) -> bytes:
                grassetto if chiave in ("totale", "finale") else None)
 
     sezione("PRODOTTO SEMILAVORATO (processo produttivo)")
-    scrivi(["Data", "Alcol scaricato L", "Alcolato L", "% alcol", "Alcol puro L", "Note"], grassetto, sfondo)
+    scrivi(["Data", "Alcol scaricato L", "Alcolato L", "Alcol L", "% alcol", "Note"], grassetto, sfondo)
     for l in r.lavorazioni:
-        scrivi([data_it(l["data"]), l["alcol_litri"], l["alcolato_litri"], l["percentuale"], l["anidro"], l["note"]])
+        scrivi([data_it(l["data"]), l["alcol_litri"], l["alcolato_litri"], l["anidro"], l["percentuale"], l["note"]])
     s = r.semilavorato
-    scrivi(["Totale", s["alcol_litri"], s["alcolato_litri"], s["percentuale_media"], s["anidro_alcolato"]], grassetto)
+    scrivi(["Totale", s["alcol_litri"], s["alcolato_litri"], s["anidro_alcolato"], s["percentuale_media"]], grassetto)
 
     sezione("PRODOTTO FINITO (litri)")
     scrivi([""] + [etichetta_gradazione(g) for g in r.gradazioni], grassetto, sfondo)

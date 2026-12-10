@@ -280,12 +280,12 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                 nome, k = base, 2
                 while nome in righe:        # più lavorazioni nello stesso giorno: righe distinte
                     nome, k = f"{base} ({k})", k + 1
-                righe[nome] = [l["alcol_litri"], l["alcolato_litri"], l["percentuale"], l["anidro"], l["note"]]
+                righe[nome] = [l["alcol_litri"], l["alcolato_litri"], l["anidro"], l["percentuale"], l["note"]]
             s = r.semilavorato
-            righe["Totale"] = [s["alcol_litri"], s["alcolato_litri"], s["percentuale_media"], s["anidro_alcolato"], ""]
+            righe["Totale"] = [s["alcol_litri"], s["alcolato_litri"], s["anidro_alcolato"], s["percentuale_media"], ""]
             tabelle.append(("Prodotto semilavorato", tabella(
-                righe, ["Alcol scaricato L", "Alcolato L", "% alcol", "Alcol puro L", "Note"], prima="Lavorazione")))
-            st.caption(f"Alcol puro nell'alcolato: {n(s['anidro_alcolato'])} L · nel prodotto finito del periodo: "
+                righe, ["Alcol scaricato L", "Alcolato L", "Alcol L", "% alcol", "Note"], prima="Lavorazione")))
+            st.caption(f"Alcol L nell'alcolato: {n(s['anidro_alcolato'])} L · nel prodotto finito del periodo: "
                        f"{n(s['anidro_prodotto'])} L (litri × gradazione). % media ponderata sui litri.")
         else:
             st.caption("Nessuna lavorazione nel periodo.")
@@ -293,8 +293,8 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
         inserisci_a_mano("semilavorato", c.LAVORAZIONE, giacenza=False, note=(
             "**Alcol usato L** = scarico di alcol del registro Alcol.",
             "**Alcolato L** inserito a mano.",
-            "**Alcol puro L** calcolato di conseguenza (Alcolato × % alcol), dal momento che la **% alcol** è il "
-            "rapporto tra Alcol puro e Alcolato."))
+            "**Alcol L** calcolato di conseguenza (Alcolato × % alcol), dal momento che la **% alcol** è il "
+            "rapporto tra Alcol L e Alcolato."))
 
     finito = sum(r.prodotto[g]["finale"] for g in r.gradazioni)
     with st.expander(f"**Prodotto finito** · rimanenza {n(finito)} L", icon=":material/water_drop:"):
@@ -302,7 +302,10 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                 ("Scaricato", "scaricato"), *rettifiche(r.prodotto), ("Rimanenza finale", "finale")]
         tabelle.append(("Prodotto finito (litri)",
                         tabella({v: [r.prodotto[g][k] for g in r.gradazioni] for v, k in voci}, G)))
-        inserisci_a_mano("prodotto", c.PRODUZIONE)
+        # Ed (10/12/2026)
+        inserisci_a_mano("prodotto", c.PRODUZIONE, note=(
+            "L'**Alcol L** del Semilavorato deve essere sempre uguale o superiore all'alcol contenuto nei prodotti "
+            "finiti di nuova produzione (litri × gradazione).",))
 
     scaricate = sum(r.scarico[g]["bottiglie"][f] for g in r.gradazioni for f in r.formati)
     with st.expander(f"**Scarichi** · {n(scaricate, 0)} bottiglie", icon=":material/local_shipping:"):
@@ -448,7 +451,7 @@ def vista_registra(dati: dict) -> None:
             st.error(f"L'alcol usato ({c.numero(alcol)} L) supera quello disponibile al {data:%d/%m/%Y} "
                      f"({c.numero(disponibile)} L). Registra prima l'acquisto mancante o correggi i litri.")
         if not senza_alcolato and alcolato and perc:
-            st.caption(f"Alcol puro nell'alcolato: {c.numero(alcolato * perc / 100)} L")
+            st.caption(f"Alcol L nell'alcolato: {c.numero(alcolato * perc / 100)} L")
         if st.button("Salva lavorazione", type="primary", key=chiave("la_salva")):
             if troppo:
                 return
@@ -472,7 +475,7 @@ def vista_registra(dati: dict) -> None:
         note = campo_note("pr_n")
         puro = sum(l * float(g) / 100 for g, l in litri.items())
         if puro:
-            st.caption(f"Alcol puro nel prodotto: {c.numero(puro)} L")
+            st.caption(f"Alcol nel prodotto: {c.numero(puro)} L")
         if st.button("Salva produzione", type="primary", key=chiave("pr_salva")):
             if not any(litri.values()):
                 manca("Scrivi i litri di prodotto finito di almeno una gradazione.")
@@ -746,7 +749,7 @@ def modulo_modifica(dati: dict, m: dict) -> None:
         senza = dict(dati, movimenti=[x for x in dati["movimenti"] if x["id"] != m["id"]])
         disponibile = c.alcol_disponibile(senza, dt.date.fromisoformat(nuovo["data"]))
         st.caption(f"Alcol disponibile al {c.data_it(nuovo['data'])}: {c.numero(disponibile)} L"
-                   + (f" · alcol puro nell'alcolato: {c.numero(alcolato * perc / 100)} L" if alcolato and perc
+                   + (f" · Alcol L nell'alcolato: {c.numero(alcolato * perc / 100)} L" if alcolato and perc
                       else ""))
         if nuovo["alcol_litri"] <= 0:
             problema = "Scrivi i litri di alcol scaricati."
