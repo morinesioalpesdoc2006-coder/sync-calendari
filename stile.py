@@ -528,6 +528,7 @@ h1 {{ font-size: 2.3rem !important; }}
 .cm-barre {{ display: flex; flex-direction: column; gap: 3px; }}
 .cm-barra {{ display: block; height: 6px; margin: 0 1px; }}
 .cm-barra.conf {{ background: var(--verde); color: var(--bianco); }}
+.cm-barra.col {{ background: var(--c); color: var(--bianco); }}   /* colore dell'alloggio (style="--c: ...") */
 .cm-barra.att {{ background: var(--ambra); color: var(--marrone); }}
 .cm-barra.ini {{ margin-left: 5px; border-top-left-radius: 4px; border-bottom-left-radius: 4px; }}
 .cm-barra.fin {{ margin-right: 5px; border-top-right-radius: 4px; border-bottom-right-radius: 4px; }}
@@ -559,6 +560,30 @@ h1 {{ font-size: 2.3rem !important; }}
 .legenda .l-conf {{ background: var(--verde); }}
 .legenda .l-att {{ background: var(--ambra); }}
 .legenda .l-oggi {{ background: var(--marrone); width: 1.1rem; height: 1.1rem; border-radius: 50%; }}
+.legenda.alloggi {{ display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; }}
+.legenda.alloggi > div {{ display: inline-flex; align-items: center; white-space: nowrap; }}
+.legenda.alloggi > div > span {{ margin: 0 0.4rem 0 0; }}
+.legenda .l-col {{ background: var(--c); }}
+/* Prenotazioni: con Camere le linguette sono 4; sul telefono due per riga, così si leggono intere */
+@media (max-width: 640px) {{
+  .st-key-vista_prenotazioni [data-testid="stButtonGroup"] > div {{ flex-wrap: wrap !important; gap: 0.35rem;
+    overflow: visible !important; }}
+  .st-key-vista_prenotazioni [data-testid="stButtonGroup"] > div > button {{ flex: 1 1 calc(50% - 0.35rem);
+    border-radius: 0.6rem; border-width: 1px; }}
+}}
+/* Pagina Camere: un pulsante per alloggio con il suo colore a sinistra */
+.camere-gruppo {{ font-family: var(--font-titoli); font-weight: 700; font-size: 1.3rem; color: var(--marrone);
+  margin: 0.6rem 0 0.2rem 0; }}
+[class*="st-key-camera-"] .stButton button[kind="secondary"] {{ justify-content: flex-start; text-align: left; min-height: 3.6rem;
+  background: var(--bianco); border: 1px solid var(--pietra); border-left: 0.9rem solid var(--c);
+  border-radius: 0.8rem; color: var(--marrone); }}
+[class*="st-key-camera-"] .stButton button[kind="secondary"]:hover {{ border-left-color: var(--c); }}
+[class*="st-key-camera-"] button p {{ font-size: 1.1rem; text-align: left; }}
+[class*="st-key-camera-"] button > div {{ justify-content: flex-start; width: 100%; }}
+.titolo-camera {{ display: flex; align-items: center; gap: 0.6rem; font-family: var(--font-titoli);
+  font-weight: 700; font-size: 1.7rem; color: var(--marrone); margin: 0.2rem 0 0.4rem 0; }}
+.titolo-camera span {{ display: inline-block; width: 1.3rem; height: 1.3rem; border-radius: 0.35rem;
+  background: var(--c); flex: none; }}
 </style>
 """
 

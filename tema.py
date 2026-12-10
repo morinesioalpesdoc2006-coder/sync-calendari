@@ -27,6 +27,18 @@ COLORI: dict[str, str] = {
     "rosso": "#A61B1B", "rosso_chiaro": "#FBE3E1", "rosso_scuro": "#7A1010",
     # Pulsante Modifica, tra Conferma e Rifiuta (richiesta di Ed, 7/12/2026): giallo ocra
     "ocra": "#D4A02A",
+    # Un colore per alloggio (Ed, 10/12/2026: camere e appartamenti più facili da distinguere nel calendario).
+    # Toni di montagna, tutti scuri abbastanza da reggere il nome scritto in bianco; nessuno è un colore a semaforo.
+    "alloggio_1": "#2F6B4F",    # abete
+    "alloggio_2": "#2D5F86",    # lago
+    "alloggio_3": "#7A3E6B",    # mirtillo
+    "alloggio_4": "#9A4A1F",    # ruggine
+    "alloggio_5": "#6B5B12",    # senape
+    "alloggio_6": "#3F4E8C",    # genziana
+    "alloggio_7": "#9B3F5B",    # rosa canina
+    "alloggio_8": "#2E6E73",    # verde acqua
+    "alloggio_9": "#5C4B8A",    # lavanda
+    "alloggio_10": "#4A5560",   # ardesia
     # Marchio di WhatsApp (solo per il suo pulsante)
     "whatsapp": "#25D366", "whatsapp_scuro": "#0B3D1E",
 }
@@ -46,7 +58,11 @@ COPPIE_LEGGIBILI = [
     # Calendario (sabato e domenica) e provenienza delle richieste
     ("festivo", "bianco"), ("marrone", "bianco"),
     ("marrone", "ocra"),
+    # Barre del calendario: il nome dell'alloggio o dell'ospite in bianco sul colore dell'alloggio
+    *[("bianco", f"alloggio_{i}") for i in range(1, 11)],
 ]
+
+COLORI_ALLOGGI = [f"alloggio_{i}" for i in range(1, 11)]
 
 
 def contrasto(testo: str, sfondo: str) -> float:

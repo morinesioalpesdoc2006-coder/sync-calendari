@@ -8,7 +8,8 @@ Menu in alto:
 
   Oggi               – chi arriva, chi parte, richieste da decidere, stato della sincronizzazione;
   Richieste          – conferma o rifiuta le richieste dal sito, da agriturismo.it e da YesAlps;
-  Calendario         – il mese di tutti gli alloggi, da sfogliare e stampare;
+  Calendario         – il mese di tutti gli alloggi (solo confermate, un colore per alloggio);
+  Camere             – appartamenti e camere, ognuno col suo colore e il suo calendario;
   Nuova prenotazione – inserimento guidato in quattro passi;
   Prenotazioni       – elenco con ricerca e annullamento;
   Contrassegni       – registri alcol, bottiglie e contrassegni (vista_contrassegni.py).
@@ -80,6 +81,7 @@ import assistente
 import esporta
 import prenotazioni as pr
 import stile
+import tema
 from sync_calendari import (STATO_CONFERMATA, STATO_IN_ATTESA, STATO_RIFIUTATA, ORIGINE_AGRI, ORIGINE_GOOGLE,
                             ORIGINE_YESALPS, CalendarioGoogle, carica_config)
 
@@ -414,6 +416,14 @@ def nome_breve(alloggio: str) -> str:
         if alloggio.startswith(prefisso):
             return alloggio[len(prefisso):]
     return alloggio
+
+
+def colore_alloggio(alloggio: str) -> str:
+    """Il colore dell'alloggio come variabile CSS (Ed, 10/12/2026). Segue l'ordine degli alloggi nella
+    configurazione, così ogni camera e appartamento ha sempre lo stesso colore."""
+    nomi = [a["nome"] for a in CTX.alloggi]
+    i = nomi.index(alloggio) if alloggio in nomi else len(nomi)
+    return "var(--" + tema.COLORI_ALLOGGI[i % len(tema.COLORI_ALLOGGI)].replace("_", "-") + ")"
 
 
 def stato_leggibile(v: pr.Voce) -> str:
@@ -1013,6 +1023,12 @@ def vista_da_gestire() -> None:
 # --------------------------------------------------------------------------- #
 # Pagina: Calendario
 # --------------------------------------------------------------------------- #
+def confermate() -> list[pr.Voce]:
+    """Le prenotazioni che occupano davvero l'alloggio: solo quelle confermate (Ed, 10/12/2026: nel calendario
+    le richieste da confermare non devono comparire)."""
+    return [v for v in CTX.attive if v.stato == STATO_CONFERMATA]
+
+
 def cambia_mese(passo: int) -> None:
     if passo == 0:
         oggi = dt.date.today()
@@ -1024,8 +1040,9 @@ def cambia_mese(passo: int) -> None:
 
 
 def segmenti_mese(alloggio: str, primo: dt.date, ultimo: dt.date) -> list[tuple[int, int, pr.Voce]]:
-    """Prenotazioni dell'alloggio nel mese come (primo giorno, notti nel mese, voce); giorni da 0."""
-    attive = [v for v in CTX.attive if v.alloggio == alloggio and v.inizio < ultimo and v.fine > primo]
+    """Prenotazioni CONFERMATE dell'alloggio nel mese come (primo giorno, notti nel mese, voce); giorni da 0.
+    Ed (10/12/2026): le richieste da confermare non compaiono nel calendario."""
+    attive = [v for v in confermate() if v.alloggio == alloggio and v.inizio < ultimo and v.fine > primo]
     segmenti, giorno = [], primo
     while giorno < ultimo:
         v = next((x for x in attive if x.inizio <= giorno < x.fine), None)
@@ -1054,11 +1071,13 @@ def corsie_settimana(voci: list[pr.Voce], inizio: dt.date) -> dict[int, int]:
     return posto
 
 
-def mese_html(primo: dt.date, ultimo: dt.date) -> str:
+def mese_html(primo: dt.date, ultimo: dt.date, alloggio: str | None = None) -> str:
     """Il mese come il calendario del telefono: numeri grandi, oggi nel cerchio e sotto ogni giorno una barra
-    per prenotazione, verde se confermata e ambra se da confermare. Sul computer le barre sono più alte e
-    portano il nome dell'alloggio (lo decide il CSS)."""
-    voci = sorted((v for v in CTX.attive if v.inizio < ultimo and v.fine > primo),
+    per prenotazione confermata, nel colore dell'alloggio (Ed, 10/12/2026; le richieste da confermare non ci
+    sono). Sul computer le barre sono più alte e portano il nome dell'alloggio, o dell'ospite nel calendario
+    di un solo alloggio (`alloggio`)."""
+    voci = sorted((v for v in confermate() if v.inizio < ultimo and v.fine > primo
+                   and (alloggio is None or v.alloggio == alloggio)),
                   key=lambda v: (v.inizio, -v.notti, v.alloggio))
     testa = "".join(f'<div class="cm-gs{" we" if i >= 5 else ""}">{l}</div>' for i, l in enumerate("LMMGVSD"))
     settimane, inizio = [], primo - dt.timedelta(days=primo.weekday())
@@ -1078,7 +1097,7 @@ def mese_html(primo: dt.date, ultimo: dt.date) -> str:
                 if v is None:
                     barre.append('<span class="cm-barra"></span>')
                     continue
-                classi = ["conf" if v.stato == STATO_CONFERMATA else "att"]
+                classi = ["col"]
                 if g == v.inizio:
                     classi.append("ini")
                 if g + UN_GIORNO == v.fine:
@@ -1086,11 +1105,12 @@ def mese_html(primo: dt.date, ultimo: dt.date) -> str:
                 etichetta = ""
                 if g in (v.inizio, primo) or g.weekday() == 0:      # il nome all'inizio di ogni tratto
                     tratto = (min(v.fine, fine, ultimo) - g).days    # giorni della barra in questa riga
-                    etichetta = (f'<em style="width: calc({tratto} * 100% - 0.5rem)">'
-                                 f"{e(nome_breve(v.alloggio))}</em>")
+                    nome = (v.ospite or v.titolo) if alloggio else nome_breve(v.alloggio)
+                    etichetta = (f'<em style="width: calc({tratto} * 100% - 0.5rem)">{e(nome)}</em>')
                 titolo = (f"{nome_breve(v.alloggio)} · {v.ospite} · {stile.data_breve(v.inizio)} → "
                           f"{stile.data_breve(v.fine)} · {stato_leggibile(v)}")
-                barre.append(f'<span class="cm-barra {" ".join(classi)}" title="{e(titolo)}">{etichetta}</span>')
+                barre.append(f'<span class="cm-barra {" ".join(classi)}" style="--c: {colore_alloggio(v.alloggio)}" '
+                             f'title="{e(titolo)}">{etichetta}</span>')
             classi_giorno = " ".join(c for c in ("we" if g.weekday() >= 5 else "",
                                                  "oggi" if g == CTX.oggi else "") if c)
             celle.append(f'<div class="cm-giorno {classi_giorno}"><div class="cm-num">{g.day}</div>'
@@ -1124,9 +1144,9 @@ def elenco_mese_html(voci: list[pr.Voce]) -> str:
     return '<div class="elenco-giorni">' + "".join(righe) + "</div>"
 
 
-def vista_calendario() -> None:
+def navigazione_mese() -> tuple[int, int]:
+    """Mese prima / mese dopo (lo stesso mese nel Calendario e nelle Camere)."""
     anno, mese = st.session_state.setdefault("cal_mese", (CTX.oggi.year, CTX.oggi.month))
-    nome_mese = f"{stile.MESI[mese - 1]} {anno}"
     with st.container(horizontal=True, wrap=False, vertical_alignment="center", key="nav-mese"):
         st.button("Mese prima", key="mese-prima", icon=":material/chevron_left:", on_click=cambia_mese, args=(-1,),
                   help="Mese prima")
@@ -1136,16 +1156,28 @@ def vista_calendario() -> None:
                   help="Mese dopo")
     if (anno, mese) != (CTX.oggi.year, CTX.oggi.month):
         st.button("Torna al mese di oggi", icon=":material/today:", on_click=cambia_mese, args=(0,), width="stretch")
+    return anno, mese
 
+
+def legenda_alloggi(nomi: list[str]) -> str:
+    voci = "".join(f'<div><span class="l-col" style="--c: {colore_alloggio(n)}"></span>{e(nome_breve(n))}</div>'
+                   for n in nomi)
+    return f'<div class="legenda alloggi">{voci}<div><span class="l-oggi"></span>Oggi</div></div>'
+
+
+def vista_calendario() -> None:
+    """Calendario riepilogativo di tutti gli alloggi (Ed, 10/12/2026): solo le prenotazioni confermate, una barra
+    per prenotazione nel colore dell'alloggio."""
+    anno, mese = navigazione_mese()
+    nome_mese = f"{stile.MESI[mese - 1]} {anno}"
     primo = dt.date(anno, mese, 1)
     giorni = [primo + dt.timedelta(days=i) for i in range(calendar.monthrange(anno, mese)[1])]
     ultimo = giorni[-1] + UN_GIORNO
     righe = [(a["nome"], segmenti_mese(a["nome"], primo, ultimo)) for a in CTX.alloggi]
-    st.html(mese_html(primo, ultimo)
-            + '<div class="legenda"><span class="l-conf"></span>Confermata<span class="l-att"></span>Da confermare'
-            '<span class="l-oggi"></span>Oggi</div>')
+    st.html(mese_html(primo, ultimo) + legenda_alloggi([a["nome"] for a in CTX.alloggi]))
+    st.caption("Solo le prenotazioni confermate: le richieste da confermare sono in «Da gestire».")
 
-    nel_mese = [v for v in CTX.attive if v.inizio < ultimo and v.fine > primo]
+    nel_mese = [v for v in confermate() if v.inizio < ultimo and v.fine > primo]
     st.subheader(f"Prenotazioni di {nome_mese}")
     elenco = tabella_prenotazioni(nel_mese, ["Alloggio", "Ospite", "Arrivo", "Partenza", "Notti", "Stato"])
     if nel_mese:
@@ -1647,7 +1679,87 @@ def pagina_home() -> None:
     dimentica_telefono()
 
 
-VISTE_PRENOTAZIONI = {"gestire": vista_da_gestire, "calendario": vista_calendario, "tutte": vista_tutte}
+def gruppi_alloggi() -> list[tuple[str, list[str]]]:
+    """Appartamenti e camere (dal nome), poi gli eventuali altri alloggi."""
+    nomi = [a["nome"] for a in CTX.alloggi]
+    appartamenti = [n for n in nomi if n.startswith("Appartamento ")]
+    camere = [n for n in nomi if n.startswith("Camera ")]
+    altri = [n for n in nomi if n not in appartamenti + camere]
+    return [(titolo, elenco) for titolo, elenco in (("Appartamenti", appartamenti), ("Camere", camere),
+                                                    ("Altri alloggi", altri)) if elenco]
+
+
+def stato_oggi(alloggio: str) -> str:
+    """"occupato fino al …" / "libero · prossimo arrivo …" (solo prenotazioni confermate)."""
+    sue = sorted((v for v in confermate() if v.alloggio == alloggio and v.fine > CTX.oggi), key=lambda v: v.inizio)
+    if sue and sue[0].inizio <= CTX.oggi:
+        return f"occupato fino al {stile.data_breve(sue[0].fine)}"
+    if sue:
+        return f"libero · prossimo arrivo {stile.data_breve(sue[0].inizio)}"
+    return "libero"
+
+
+def apri_camera(nome: str | None) -> None:
+    if nome:
+        st.session_state["camera_scelta"] = nome
+    else:
+        st.session_state.pop("camera_scelta", None)
+
+
+def vista_camere() -> None:
+    """Ed (10/12/2026): l'elenco di appartamenti e camere, ognuno col suo colore; toccandone uno si apre il suo
+    calendario."""
+    nomi = [a["nome"] for a in CTX.alloggi]
+    scelta = st.session_state.get("camera_scelta")
+    if scelta in nomi:
+        vista_camera(scelta)
+        return
+    for titolo, elenco in gruppi_alloggi():
+        st.html(f'<div class="camere-gruppo">{e(titolo)}</div>')
+        for nome in elenco:
+            i = nomi.index(nome)
+            st.html(f"<style>.st-key-camera-{i} {{ --c: {colore_alloggio(nome)}; }}</style>")
+            with st.container(key=f"camera-{i}"):
+                st.button(f"**{nome_breve(nome)}** — {stato_oggi(nome)}", key=f"apri-camera-{i}", width="stretch",
+                          icon=":material/calendar_month:", on_click=apri_camera, args=(nome,))
+
+
+def vista_camera(nome: str) -> None:
+    """Il calendario di un solo alloggio, con il nome dell'ospite nelle barre e le sue prenotazioni del mese."""
+    st.button("Tutte le camere", icon=":material/arrow_back:", key="torna-camere", on_click=apri_camera,
+              args=(None,))
+    tipo = "Appartamento" if nome.startswith("Appartamento ") else "Camera" if nome.startswith("Camera ") else ""
+    st.html(f'<div class="titolo-camera" style="--c: {colore_alloggio(nome)}"><span></span>'
+            f'{e(nome_breve(nome))}</div>' + (f'<div class="dettaglio">{tipo} · {e(stato_oggi(nome))}</div>'
+                                               if tipo else ""))
+    anno, mese = navigazione_mese()
+    nome_mese = f"{stile.MESI[mese - 1]} {anno}"
+    primo = dt.date(anno, mese, 1)
+    giorni = [primo + dt.timedelta(days=i) for i in range(calendar.monthrange(anno, mese)[1])]
+    ultimo = giorni[-1] + UN_GIORNO
+    st.html(mese_html(primo, ultimo, alloggio=nome) + '<div class="legenda"><span class="l-col" style="--c: '
+            f'{colore_alloggio(nome)}"></span>Prenotazione confermata<span class="l-oggi"></span>Oggi</div>')
+    st.caption("Solo le prenotazioni confermate: le richieste da confermare sono in «Da gestire».")
+    nel_mese = [v for v in confermate() if v.alloggio == nome and v.inizio < ultimo and v.fine > primo]
+    st.subheader(f"{nome_breve(nome)} · {nome_mese}")
+    elenco = tabella_prenotazioni(nel_mese, ["Ospite", "Arrivo", "Partenza", "Notti", "Ospiti", "Telefono"])
+    if nel_mese:
+        st.html(elenco_mese_html(nel_mese))
+    else:
+        st.markdown("Nessuna prenotazione confermata in questo mese.")
+    righe = [(nome, segmenti_mese(nome, primo, ultimo))]
+    documento = esporta.pdf_calendario(
+        f"{nome_breve(nome)} – {nome_mese}", giorni,
+        [(nome_breve(n), [(i, k, v.ospite, True) for i, k, v in s]) for n, s in righe], elenco)
+    esporta.barra(f"{nome_breve(nome)} – {nome_mese}", [("Calendario", griglia_tabella(giorni, righe)),
+                                                       ("Prenotazioni", elenco)],
+                  chiave="camera", pdf_pronto=documento,
+                  tabelle_whatsapp=[("Prenotazioni", elenco[["Ospite", "Arrivo", "Partenza", "Notti"]])])
+
+
+# Ed (10/12/2026): Camere tra Calendario e Tutte
+VISTE_PRENOTAZIONI = {"gestire": vista_da_gestire, "calendario": vista_calendario, "camere": vista_camere,
+                      "tutte": vista_tutte}
 
 
 def riga_nuova(vista: str) -> None:
@@ -1679,7 +1791,8 @@ def pagina_prenotazioni() -> None:
     if not dati_pronti():
         return
     n = CTX.da_decidere
-    nomi = {"gestire": f"Da gestire · {n}" if n else "Da gestire", "calendario": "Calendario", "tutte": "Tutte"}
+    nomi = {"gestire": f"Da gestire · {n}" if n else "Da gestire", "calendario": "Calendario", "camere": "Camere",
+            "tutte": "Tutte"}
     st.session_state.setdefault("vista_prenotazioni", "gestire")
     vista = st.segmented_control("Cosa vuoi vedere", list(VISTE_PRENOTAZIONI), format_func=nomi.get,
                                  key="vista_prenotazioni", label_visibility="collapsed", width="stretch") or "gestire"
