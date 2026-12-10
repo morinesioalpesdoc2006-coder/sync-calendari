@@ -246,7 +246,8 @@ QUADRETTO_MODIFICA_RETTIFICA = (
     "giacenza.</li></ul></div>")
 
 
-def inserisci_a_mano(registro: str, tipo: str, giacenza: bool = True, note: tuple[str, ...] = ()) -> None:
+def inserisci_a_mano(registro: str, tipo: str, giacenza: bool = True, note: tuple[str, ...] = (),
+                     bloccate: bool = False) -> None:
     """In fondo a un registro, le note e i pulsanti per scrivere a mano i suoi dati (quelli che nell'Excel non sono
     formule): la rimanenza iniziale, il movimento del registro, la modifica di quanto inserito e, se il registro
     ha una giacenza, la rettifica (rotture, cali, contrassegni deteriorati o smarriti, conteggio di inventario)."""
@@ -254,7 +255,8 @@ def inserisci_a_mano(registro: str, tipo: str, giacenza: bool = True, note: tupl
     st.markdown("**Note**" + "".join(f"\n- {r}" for r in note))
     st.html(QUADRETTO_MODIFICA_RETTIFICA)
     with st.container(horizontal=True, key=f"inserisci-{registro}"):     # sul telefono uno sotto l'altro
-        if giacenza:     # Ed (10/12/2026): prima, a sinistra, la rimanenza iniziale; alla sua destra il movimento
+        if giacenza and not bloccate:   # Ed (10/12/2026): prima la rimanenza iniziale, poi il movimento; dopo il
+            # primo movimento la rimanenza iniziale si corregge solo con Modifica
             st.button("Rimanenza iniziale", key=f"ini-{registro}", icon=":material/edit:", on_click=apri_iniziali,
                       args=("Registri",), width="stretch")
         st.button(c.NOMI_TIPI[tipo], key=f"ins-{registro}", icon=":material/add:", on_click=apri_registra,
@@ -308,7 +310,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
         tabelle.append(("Alcol – riepilogo (litri)", tabella_registro(righe, ["Litri idrati", "Litri anidri", "Esito"])))
         inserisci_a_mano("alcol", c.ACQUISTO_ALCOL, note=(
             "**Litri idrati** = litri di alcol come acquistato; **Grado** = % di alcol (di solito 96).",
-            "**Litri anidri** = litri idrati × grado / 100, calcolati da soli.",))
+            "**Litri anidri** = litri idrati × grado / 100, calcolati da soli.",), bloccate=rimanenze_bloccate(dati))
 
     bottiglie = sum(r.bottiglie[f]["finale"] for f in r.formati)
     with st.expander(f"**Bottiglie** · rimanenza {n(bottiglie, 0)} pezzi", icon=":material/wine_bar:"):
@@ -321,7 +323,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
             "**Scaricate** si compila da solo: sono le bottiglie del registro **Scarichi** (tabella In bottiglie), "
             "stessa capacità, **senza distinguere la gradazione** (si sommano 21% e 36%). Es. 20 bottiglie da 0,5 L "
             "al 21% + 10 al 36% = 30 bottiglie da 0,5 L scaricate.",
-            "Qui si registrano a mano solo i **Carichi** (acquisto o ristoro/riutilizzo) e le eventuali rettifiche.",))
+            "Qui si registrano a mano solo i **Carichi** (acquisto o ristoro/riutilizzo) e le eventuali rettifiche.",), bloccate=rimanenze_bloccate(dati))
 
     contrassegni = sum(r.contrassegni[k]["finale"] for k in r.contrassegni_chiavi)
     with st.expander(f"**Contrassegni** · rimanenza {n(contrassegni, 0)} pezzi", icon=":material/sell:"):
@@ -337,7 +339,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
             "**Utilizzati** si compila da solo: è lo scarico di bottiglie del registro **Scarichi** (tabella In "
             "bottiglie), stessa capacità e stessa gradazione. Es. 20 bottiglie da 0,5 L al 21% scaricate = 20 "
             "contrassegni da 0,5 L al 21% utilizzati.",
-            "Qui si registrano a mano solo gli **Acquisti** (e le eventuali rettifiche).",))
+            "Qui si registrano a mano solo gli **Acquisti** (e le eventuali rettifiche).",), bloccate=rimanenze_bloccate(dati))
 
     quante = len(r.lavorazioni)
     with st.expander(f"**Semilavorato** · {quante} lavorazion{'e' if quante == 1 else 'i'}",
@@ -386,7 +388,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
             "**Scaricato** si compila da solo: sono i litri scaricati del registro **Scarichi** (bottiglie × "
             "capacità), per gradazione.",
             "**Rimanenza finale** = Totale − Scaricato (± eventuali rettifiche): il prodotto finito che resta, al "
-            "netto degli scarichi.",))
+            "netto degli scarichi.",), bloccate=rimanenze_bloccate(dati))
 
     scaricate = sum(r.scarico[g]["bottiglie"][f] for g in r.gradazioni for f in r.formati)
     with st.expander(f"**Scarichi** · {n(scaricate, 0)} bottiglie", icon=":material/local_shipping:"):
@@ -863,14 +865,21 @@ def vista_movimenti(dati: dict) -> None:
                   tabelle_whatsapp=[("Movimenti", elenco[["Data", "Tipo", "Descrizione"]])])
 
 
-def modifica_movimento(dati: dict, scelti: list[dict]) -> None:
-    """Scelta di un movimento da completare, correggere o eliminare (parte dalle lavorazioni incomplete)."""
+def modifica_movimento(dati: dict, scelti: list[dict], rimanenza: str | None = None) -> None:
+    """Scelta di un movimento da completare, correggere o eliminare (parte dalle lavorazioni incomplete).
+    Con `rimanenza` (gruppo) in fondo all'elenco c'è anche la rimanenza iniziale di quel registro."""
     etichette = {m["id"]: f"{c.data_it(m['data'])} · {c.NOMI_TIPI[m['tipo']]} · {c.descrivi(m)} (#{m['id'][:4]})"
                  for m in scelti}
+    if rimanenza:
+        data_ini = dati["iniziali"][rimanenza].get("data")
+        etichette["rimanenza"] = "Rimanenza iniziale" + (f" · al {c.data_it(data_ini)}" if data_ini else "")
     da_completare = [m["id"] for m in scelti if m["tipo"] == c.LAVORAZIONE and m.get("alcolato_litri") is None]
-    scelta = st.selectbox("Seleziona un movimento da modificare o eliminare", list(etichette),
+    scelta = st.selectbox("Seleziona un dato da modificare" + (" o eliminare" if scelti else ""), list(etichette),
                           format_func=etichette.get, index=scelti.index(next(
                               m for m in scelti if m["id"] == da_completare[0])) if da_completare else 0)
+    if scelta == "rimanenza":
+        modulo_rimanenza(dati, rimanenza)
+        return
     m = next(x for x in dati["movimenti"] if x["id"] == scelta)
     modulo_modifica(dati, m)
 
@@ -1036,13 +1045,12 @@ def movimenti_del_registro(dati: dict, registro: str) -> list[dict]:
 
 
 def vista_modifica(dati: dict, registro: str) -> None:
-    st.caption("Scegli il dato da correggere: i campi si aprono già compilati. La rimanenza iniziale si corregge "
-               "con il pulsante «Rimanenza iniziale» del registro.")
+    st.caption("Scegli il dato da correggere: i campi si aprono già compilati.")
     scelti = movimenti_del_registro(dati, registro)
-    if not scelti:
+    if not scelti and registro not in GRUPPI_RIMANENZA:
         st.info(f"Nel registro {NOMI_REGISTRI[registro]} non c'è ancora nessun dato inserito da modificare.")
         return
-    modifica_movimento(dati, scelti)
+    modifica_movimento(dati, scelti, rimanenza=registro if registro in GRUPPI_RIMANENZA else None)
 
 
 def vista_percentuale(dati: dict) -> None:
@@ -1120,10 +1128,134 @@ def lotti_da_tabella(df: pd.DataFrame, formati: list[str], gradazioni: list[str]
     return lotti, errori
 
 
+# Ed (10/12/2026): le Impostazioni non devono modificare i registri. Le rimanenze iniziali si scrivono lì solo
+# all'inizio; appena c'è un movimento sono bloccate e si correggono solo con "Modifica" nel registro.
+GRUPPI_RIMANENZA = {"alcol": "Alcol", "bottiglie": "Bottiglie", "contrassegni": "Contrassegni",
+                    "prodotto": "Prodotto finito"}
+SPIEGAZIONI_RIMANENZA = {"alcol": ("science", "Litri di alcol in magazzino alla data."),
+                         "bottiglie": ("wine_bar", "Bottiglie vuote, per formato."),
+                         "contrassegni": ("sell", "Contrassegni non ancora usati, per gradazione e formato."),
+                         "prodotto": ("water_drop", "Litri pronti da imbottigliare, per gradazione.")}
+NOTE_IMPOSTAZIONI = (
+    '<div class="note-impostazioni"><strong>Note</strong><ul>'
+    "<li><b>Le Impostazioni non modificano i registri.</b> Qui si scelgono formati e gradazioni e si scrivono i "
+    "dati della ditta per i moduli ufficiali: nessuna di queste cose cambia le quantità.</li>"
+    "<li>Le <b>rimanenze iniziali</b> (con serie e numeri dei contrassegni) si scrivono qui solo all'inizio, "
+    "finché non è registrato nessun movimento. Dopo sono <b>bloccate</b>.</li>"
+    "<li>Per <b>correggere</b> una rimanenza iniziale sbagliata: nel registro (Alcol, Bottiglie, Contrassegni o "
+    "Prodotto finito) tocca <b>Modifica</b> e scegli «Rimanenza iniziale». Tutte le giacenze del registro si "
+    "ricalcolano da quella data.</li>"
+    "<li>Per le <b>differenze reali</b> (rotture, cali, contrassegni persi o in più, conteggio di inventario) usa "
+    "<b>Rettifica</b>: resta scritta nel registro con data e causale.</li>"
+    "<li>L'alcol non può mai andare sotto zero, nemmeno correggendo la rimanenza iniziale.</li>"
+    "</ul></div>")
+
+
+def rimanenze_bloccate(dati: dict) -> bool:
+    """Le rimanenze iniziali si bloccano (in Impostazioni) appena è registrato un movimento."""
+    return bool(dati["movimenti"])
+
+
+def campi_rimanenza(dati: dict, gruppo: str, formati: list[str], gradazioni: list[str], bloccato: bool = False,
+                    pre: str = "ini"):
+    """Campi della rimanenza iniziale di un registro, già compilati. Restituisce una funzione che, al
+    salvataggio, dà (valore da salvare, errori, avvisi). `bloccato` = campi grigi, solo da leggere."""
+    ini = dati["iniziali"][gruppo]
+    icona, spiegazione = SPIEGAZIONI_RIMANENZA[gruppo]
+    with sezione_iniziali(f"{pre}-{gruppo}", icona, GRUPPI_RIMANENZA[gruppo], spiegazione):
+        if bloccato:
+            st.caption(f"Bloccata: si corregge solo con «Modifica» nel registro {GRUPPI_RIMANENZA[gruppo]}.")
+        valore = dt.date.fromisoformat(ini["data"]) if ini.get("data") else None
+        nome = "prodotto finito" if gruppo == "prodotto" else gruppo
+        if gruppo == "alcol":
+            c1, c2 = st.columns(2)
+            d = c1.date_input(f"Data rimanenza {nome}", valore, format="DD/MM/YYYY", key=f"{pre}_d_{gruppo}",
+                              disabled=bloccato)
+            litri = c2.number_input("Litri idrati", min_value=0.0, step=1.0, value=float(ini.get("litri") or 0),
+                                    key=f"{pre}_l_alcol", disabled=bloccato)
+            grado = float(st.number_input("Grado (% di alcol)", min_value=0.1, max_value=100.0, step=0.1,
+                                          format="%.1f", value=float(c.grado_alcol(ini)), key=f"{pre}_g_alcol",
+                                          disabled=bloccato))
+        else:
+            d = st.date_input(f"Data rimanenza {nome}", valore, format="DD/MM/YYYY", key=f"{pre}_d_{gruppo}",
+                              disabled=bloccato)
+        if gruppo == "bottiglie":
+            q = {f: col.number_input(c.etichetta_formato(f), min_value=0, step=1,
+                                     value=int(ini["quantita"].get(f, 0)), key=f"{pre}_b{f}", disabled=bloccato)
+                 for f, col in zip(formati, st.columns(len(formati)))}
+        elif gruppo == "contrassegni":
+            q = {}
+            for g in gradazioni:
+                st.html(f'<div class="ini-grado">{goccia(g, gradazioni)}</div>')
+                for f, col in zip(formati, st.columns(len(formati))):
+                    k = c.kc(f, g)
+                    q[k] = col.number_input(c.etichetta_contrassegno(k), min_value=0, step=1,
+                                            value=int(ini["quantita"].get(k, 0)), key=f"{pre}_c{k}",
+                                            disabled=bloccato)
+            # Ed (10/12/2026): serie e numeri dei contrassegni in rimanenza, per il modulo ufficiale
+            st.markdown("**Serie e numeri** (una riga per lotto: es. serie AAH dal 320091 al 320880)")
+            tabella_l = st.data_editor(
+                tabella_lotti(ini.get("lotti", [])), num_rows="fixed" if bloccato else "dynamic", hide_index=True,
+                width="stretch", key=f"{pre}_lotti", disabled=bloccato, column_config={
+                    "Formato": st.column_config.SelectboxColumn(
+                        options=[c.etichetta_formato(f) for f in formati], required=True),
+                    "Gradazione": st.column_config.SelectboxColumn(
+                        options=[c.etichetta_gradazione(g) for g in gradazioni], required=True),
+                    "Serie": st.column_config.TextColumn(max_chars=10),
+                    "Dal numero": st.column_config.NumberColumn(min_value=0, step=1, format="%d"),
+                    "Al numero": st.column_config.NumberColumn(min_value=0, step=1, format="%d")})
+            if not bloccato:
+                st.caption("I pezzi di ogni lotto si contano da soli (ultimo − primo + 1); in tutto devono fare la "
+                           "rimanenza scritta sopra per quel formato e quella gradazione.")
+        elif gruppo == "prodotto":
+            q = {g: col.number_input(f"Litri al {c.etichetta_gradazione(g)}", min_value=0.0, step=1.0,
+                                     value=float(ini["litri"].get(g, 0)), key=f"{pre}_p{g}", disabled=bloccato)
+                 for g, col in zip(gradazioni, st.columns(len(gradazioni)))}
+
+    def costruisci() -> tuple[dict, list[str], list[str]]:
+        data = d.isoformat() if d else None
+        if gruppo == "alcol":
+            return {"data": data, "litri": litri, "grado": grado}, [], []
+        if gruppo == "bottiglie":
+            return {"data": data, "quantita": {f: n for f, n in q.items() if n}}, [], []
+        if gruppo == "prodotto":
+            return {"data": data, "litri": {g: x for g, x in q.items() if x}}, [], []
+        lotti, errori = lotti_da_tabella(tabella_l, formati, gradazioni)
+        diversi = [c.etichetta_contrassegno(k) for k, n in q.items()
+                   if any(c.kc(x["formato"], x["gradazione"]) == k for x in lotti)
+                   and sum(x["numero_a"] - x["numero_da"] + 1 for x in lotti
+                           if c.kc(x["formato"], x["gradazione"]) == k) != n]
+        avvisi = ["Attenzione: per " + ", ".join(diversi) + " i numeri dei lotti non fanno la rimanenza scritta."
+                  ] if diversi else []
+        return {"data": data, "quantita": {k: n for k, n in q.items() if n}, "lotti": lotti}, errori, avvisi
+    return costruisci
+
+
+def modulo_rimanenza(dati: dict, gruppo: str) -> None:
+    """Modifica → «Rimanenza iniziale» (l'unico posto dove correggerla dopo il primo movimento)."""
+    formati = [c.kf(f) for f in dati["formati"]]
+    gradazioni = [c.kg(g) for g in dati["gradazioni"]]
+    st.info("Cambiando la rimanenza iniziale si ricalcolano tutte le giacenze del registro da quella data. Per "
+            "le differenze reali (rotture, cali, contrassegni persi) usa invece «Rettifica».", icon=":material/info:")
+    with st.form(f"mod_ini_{gruppo}"):
+        costruisci = campi_rimanenza(dati, gruppo, formati, gradazioni, pre="modini")
+        if st.form_submit_button("Salva la correzione", type="primary"):
+            valore, errori, avvisi = costruisci()
+            if errori:
+                st.error("\n".join(f"- {e}" for e in errori))
+                return
+            dati["iniziali"][gruppo] = valore
+            salva(dati, f"Rimanenza iniziale {GRUPPI_RIMANENZA[gruppo]} corretta." + "".join(f" {a}" for a in avvisi))
+
+
 def vista_impostazioni(dati: dict) -> None:
     ini = dati["iniziali"]
-    st.caption("Rimanenze da cui partono i registri. Gli acquisti, le lavorazioni e gli scarichi successivi si "
-               "registrano come movimenti.")
+    if rimanenze_bloccate(dati):
+        st.caption("Formati, gradazioni e dati della ditta. Le rimanenze iniziali sono bloccate: si correggono "
+                   "solo con «Modifica» nel registro (vedi le note in fondo).")
+    else:
+        st.caption("Rimanenze da cui partono i registri. Gli acquisti, le lavorazioni e gli scarichi successivi si "
+                   "registrano come movimenti.")
     with st.form("contr_impostazioni"):
         with sezione_iniziali("impostazioni", "tune", "Formati e gradazioni",
                               "Le capienze delle bottiglie e le gradazioni che usi."):
@@ -1135,59 +1267,8 @@ def vista_impostazioni(dati: dict) -> None:
         formati = [c.kf(f) for f in dati["formati"]]
         gradazioni = [c.kg(g) for g in dati["gradazioni"]]
 
-        def data_iniziale(nome, gruppo):
-            valore = dt.date.fromisoformat(ini[gruppo]["data"]) if ini[gruppo].get("data") else None
-            return st.date_input(f"Data rimanenza {nome}", valore, format="DD/MM/YYYY", key=f"ini_d_{gruppo}")
-
-        with sezione_iniziali("alcol", "science", "Alcol", "Litri di alcol in magazzino alla data."):
-            c1, c2 = st.columns(2)
-            with c1:
-                d_alcol = data_iniziale("alcol", "alcol")
-            alcol = c2.number_input("Litri idrati", min_value=0.0, step=1.0,
-                                    value=float(ini["alcol"].get("litri") or 0))
-            grado_ini = campo_grado(st, "ini_g_alcol", c.grado_alcol(ini["alcol"]))
-
-        with sezione_iniziali("bottiglie", "wine_bar", "Bottiglie", "Bottiglie vuote, per formato."):
-            d_bott = data_iniziale("bottiglie", "bottiglie")
-            colonne = st.columns(len(formati))
-            bott = {f: col.number_input(c.etichetta_formato(f), min_value=0, step=1,
-                                        value=int(ini["bottiglie"]["quantita"].get(f, 0)), key=f"ini_b{f}")
-                    for f, col in zip(formati, colonne)}
-
-        with sezione_iniziali("contrassegni", "sell", "Contrassegni", "Contrassegni non ancora usati, per "
-                              "gradazione e formato."):
-            d_contr = data_iniziale("contrassegni", "contrassegni")
-            contr = {}
-            for g in gradazioni:
-                st.html(f'<div class="ini-grado">{goccia(g, gradazioni)}</div>')
-                colonne = st.columns(len(formati))
-                for f, col in zip(formati, colonne):
-                    k = c.kc(f, g)
-                    contr[k] = col.number_input(c.etichetta_contrassegno(k), min_value=0, step=1,
-                                                value=int(ini["contrassegni"]["quantita"].get(k, 0)),
-                                                key=f"ini_c{k}")
-            # Ed (10/12/2026): serie e numeri dei contrassegni in rimanenza, per il modulo ufficiale
-            st.markdown("**Serie e numeri** (una riga per lotto: es. serie AAH dal 320091 al 320880)")
-            tabella_l = st.data_editor(
-                tabella_lotti(ini["contrassegni"].get("lotti", [])), num_rows="dynamic", hide_index=True,
-                width="stretch", key="ini_lotti", column_config={
-                    "Formato": st.column_config.SelectboxColumn(
-                        options=[c.etichetta_formato(f) for f in formati], required=True),
-                    "Gradazione": st.column_config.SelectboxColumn(
-                        options=[c.etichetta_gradazione(g) for g in gradazioni], required=True),
-                    "Serie": st.column_config.TextColumn(max_chars=10),
-                    "Dal numero": st.column_config.NumberColumn(min_value=0, step=1, format="%d"),
-                    "Al numero": st.column_config.NumberColumn(min_value=0, step=1, format="%d")})
-            st.caption("I pezzi di ogni lotto si contano da soli (ultimo − primo + 1); in tutto devono fare la "
-                       "rimanenza scritta sopra per quel formato e quella gradazione.")
-
-        with sezione_iniziali("prodotto", "water_drop", "Prodotto finito", "Litri pronti da imbottigliare, per "
-                              "gradazione."):
-            d_prod = data_iniziale("prodotto finito", "prodotto")
-            colonne = st.columns(len(gradazioni))
-            prod = {g: col.number_input(f"Litri al {c.etichetta_gradazione(g)}", min_value=0.0, step=1.0,
-                                        value=float(ini["prodotto"]["litri"].get(g, 0)), key=f"ini_p{g}")
-                    for g, col in zip(gradazioni, colonne)}
+        bloccate = rimanenze_bloccate(dati)
+        costruisci = {g: campi_rimanenza(dati, g, formati, gradazioni, bloccato=bloccate) for g in GRUPPI_RIMANENZA}
 
         ditta = dati.get("ditta", {})
         with sezione_iniziali("ditta", "badge", "Dati della ditta", "Per i moduli ufficiali compilati (copertina e "
@@ -1207,27 +1288,20 @@ def vista_impostazioni(dati: dict) -> None:
             if not nuovi_formati or not nuove_grad:
                 st.error("Serve almeno un formato e una gradazione.")
                 return
-            lotti, errori = lotti_da_tabella(tabella_l, formati, gradazioni)
-            if errori:
-                st.error("Serie e numeri dei contrassegni:\n" + "\n".join(f"- {e}" for e in errori))
-                return
+            nuove, avvisi = {}, []
+            if not bloccate:          # bloccate: le rimanenze restano come sono, si cambiano solo con Modifica
+                for g, fn in costruisci.items():
+                    valore, errori, attenzione = fn()
+                    if errori:
+                        st.error(f"{GRUPPI_RIMANENZA[g]}:\n" + "\n".join(f"- {e}" for e in errori))
+                        return
+                    nuove[g], avvisi = valore, avvisi + attenzione
             dati["formati"], dati["gradazioni"] = sorted(nuovi_formati), sorted(nuove_grad)
             dati["ditta"] = {"nome": nome_ditta.strip(), "deposito": deposito.strip(), "codice": codice.strip().upper()}
-            iso = lambda d: d.isoformat() if d else None  # noqa: E731
-            dati["iniziali"] = {
-                "alcol": {"data": iso(d_alcol), "litri": alcol, "grado": grado_ini},
-                "bottiglie": {"data": iso(d_bott), "quantita": {f: n for f, n in bott.items() if n}},
-                "contrassegni": {"data": iso(d_contr), "quantita": {k: n for k, n in contr.items() if n},
-                                 "lotti": lotti},
-                "prodotto": {"data": iso(d_prod), "litri": {g: l for g, l in prod.items() if l}},
-            }
-            diversi = [c.etichetta_contrassegno(k) for k, n in contr.items()
-                       if any(c.kc(x["formato"], x["gradazione"]) == k for x in lotti)
-                       and sum(x["numero_a"] - x["numero_da"] + 1 for x in lotti
-                               if c.kc(x["formato"], x["gradazione"]) == k) != n]
-            salva(dati, "Rimanenze iniziali e impostazioni salvate." + (
-                " Attenzione: per " + ", ".join(diversi) + " i numeri dei lotti non fanno la rimanenza scritta."
-                if diversi else ""))
+            dati["iniziali"].update(nuove)
+            salva(dati, ("Impostazioni salvate." if bloccate else "Rimanenze iniziali e impostazioni salvate.")
+                  + "".join(f" {a}" for a in avvisi))
+    st.html(NOTE_IMPOSTAZIONI)
     st.caption(f"I dati sono salvati {archivio().descrizione}.")
 
 

@@ -392,6 +392,10 @@ h1 {{ font-size: 2.3rem !important; }}
   font-weight: 700; color: var(--marrone); }}
 .ini-tit .ico {{ font-size: 1.6rem; color: var(--contrassegni); margin: 0; }}
 .ini-sotto {{ font-size: 0.98rem; color: var(--terra); margin: 0.1rem 0 0.2rem 0; }}
+.note-impostazioni {{ background: var(--bianco); border: 1px solid var(--pietra); border-left: 4px solid var(--contrassegni);
+  border-radius: 0.8rem; padding: 0.8rem 1rem; margin-top: 1rem; color: var(--marrone); }}
+.note-impostazioni ul {{ margin: 0.3rem 0 0 0; padding-left: 1.2rem; }}
+.note-impostazioni li {{ margin-bottom: 0.35rem; }}
 .ini-grado {{ display: flex; align-items: center; gap: 0.25rem; font-weight: 700; font-size: 1.05rem;
   color: var(--marrone); border-top: 1px solid var(--pietra); padding-top: 0.5rem; margin-top: 0.3rem; }}
 .ini-grado .ico {{ font-size: 1.3rem; color: var(--contrassegni); margin: 0; }}

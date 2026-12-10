@@ -285,6 +285,73 @@ def _app_contrassegni():
     v.mostra()
 
 
+class TestRimanenzeBloccate(unittest.TestCase):
+    """Ed (10/12/2026): dopo il primo movimento le Impostazioni non cambiano le rimanenze iniziali; si correggono
+    solo con Modifica nel registro."""
+
+    def setUp(self):
+        self.cartella = tempfile.TemporaryDirectory()
+        self.file = Path(self.cartella.name) / "contrassegni.json"
+        dati = c.dati_vuoti()
+        dati["iniziali"]["alcol"] = {"data": "2026-01-01", "litri": 25.0, "grado": 96}
+        dati["movimenti"] = [c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2026, 12, 1), litri=100.0)]
+        self.file.write_text(json.dumps(dati), encoding="utf-8")
+        self._prima = os.environ.get("CONTRASSEGNI_FILE")
+        os.environ["CONTRASSEGNI_FILE"] = str(self.file)
+        import vista_contrassegni as v
+        v._apri.clear()
+
+    def tearDown(self):
+        if self._prima is None:
+            os.environ.pop("CONTRASSEGNI_FILE", None)
+        else:
+            os.environ["CONTRASSEGNI_FILE"] = self._prima
+        self.cartella.cleanup()
+
+    def apri(self, **stato):
+        from streamlit.testing.v1 import AppTest
+        at = AppTest.from_function(_app_contrassegni, default_timeout=60)
+        for k, val in stato.items():
+            at.session_state[k] = val
+        at.run()
+        self.assertFalse(at.exception)
+        return at
+
+    def salvati(self):
+        return json.loads(self.file.read_text(encoding="utf-8"))
+
+    def test_impostazioni_bloccate(self):
+        at = self.apri(contr_iniziali=True, contr_ritorno="Registri")
+        litri = next(n for n in at.number_input if n.label == "Litri idrati")
+        self.assertTrue(litri.disabled)
+        self.assertTrue(any("non modificano i registri" in h.proto.body for h in at.get("html")))
+        at.text_input[2].set_value("Ditta di prova")     # i dati della ditta si cambiano ancora
+        next(b for b in at.button if b.label == "Salva").click().run()
+        self.assertFalse(at.exception)
+        salvati = self.salvati()
+        self.assertEqual(salvati["ditta"]["nome"], "Ditta di prova")
+        self.assertEqual(salvati["iniziali"]["alcol"]["litri"], 25.0)
+
+    def test_correzione_da_modifica(self):
+        at = self.apri(contr_modifica="alcol", contr_ritorno="Registri")
+        scelta = at.selectbox[0]
+        self.assertIn("Rimanenza iniziale · al 01/01/2026", scelta.options)
+        scelta.set_value("rimanenza").run()
+        litri = next(n for n in at.number_input if n.label == "Litri idrati")
+        self.assertFalse(litri.disabled)
+        litri.set_value(40.0)
+        next(b for b in at.button if b.label == "Salva la correzione").click().run()
+        self.assertFalse(at.exception)
+        self.assertEqual(self.salvati()["iniziali"]["alcol"]["litri"], 40.0)
+
+    def test_senza_movimenti_si_scrivono(self):
+        dati = self.salvati()
+        dati["movimenti"] = []
+        self.file.write_text(json.dumps(dati), encoding="utf-8")
+        at = self.apri(contr_iniziali=True, contr_ritorno="Situazione")
+        self.assertFalse(next(n for n in at.number_input if n.label == "Litri idrati").disabled)
+
+
 class TestModifica(unittest.TestCase):
     """Ed (10/12/2026): in ogni registro "Modifica" per correggere quanto inserito prima (diverso da Rettifica)."""
 
@@ -365,9 +432,10 @@ class TestModifica(unittest.TestCase):
     def test_rettifica_tra_i_dati_del_registro(self):
         at = self.apri("bottiglie")
         voci = at.selectbox[0].options                       # dal più recente: prima la rettifica, poi il carico
-        self.assertEqual(len(voci), 2)
+        self.assertEqual(len(voci), 3)                       # in fondo la rimanenza iniziale
         self.assertIn("Rettifica", voci[0])
         self.assertIn("Carico bottiglie", voci[1])
+        self.assertIn("Rimanenza iniziale", voci[2])
 
     def test_sotto_zero_chiede_conferma(self):
         at = self.apri("scarichi")
