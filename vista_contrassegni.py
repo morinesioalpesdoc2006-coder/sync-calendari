@@ -1555,8 +1555,10 @@ def mostra(id_drive: str | None = None, credenziali: str | None = None, copia_ex
     if (st.session_state.get("contr_registra") or st.session_state.get("contr_iniziali")
             or st.session_state.get("contr_modifica") in TIPI_REGISTRO):
         ritorno = st.session_state.get("contr_ritorno", "Situazione")
-        st.button("Torna ai registri" if ritorno == "Registri" else "Torna alla situazione", key="contr-indietro",
-                  icon=":material/arrow_back:", on_click=vai_a, args=(ritorno,))
+        # Ed (10/12/2026): «← Indietro» con carattere e colore di «← Home» (CSS st-key-indietro-…)
+        with st.container(key="indietro-contrassegni"):
+            st.button("Indietro", key="contr-indietro", icon=":material/arrow_back:", on_click=vai_a, args=(ritorno,),
+                      help="Torna ai registri" if ritorno == "Registri" else "Torna alla situazione")
         if st.session_state.get("contr_registra"):
             st.subheader("Registra un movimento")
             vista_registra(copy.deepcopy(dati))

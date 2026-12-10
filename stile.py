@@ -90,12 +90,14 @@ h1 {{ font-size: 2.3rem !important; }}
 .st-key-indietro .stPageLink a p, .st-key-indietro .stPageLink a [data-testid="stIconMaterial"] {{
   color: var(--prenotazioni); font-weight: 700; font-size: 1.1rem; }}
 .st-key-indietro {{ margin-bottom: -0.6rem; }}
-/* Lo stesso «← Indietro» come pulsante (dal calendario di una camera all'elenco delle camere) */
-.st-key-indietro-camera .stButton button[kind="secondary"] {{ min-height: 2.4rem; border: none;
+/* Lo stesso «← Indietro» come pulsante (dal calendario di una camera all'elenco delle camere; nei Contrassegni
+   da Registra / Modifica / Impostazioni ai registri): contenitori con chiave "indietro-…" */
+[class*="st-key-indietro-"] .stButton button[kind="secondary"] {{ min-height: 2.4rem; border: none;
   background: transparent; padding: 0.2rem 0.1rem; width: auto; box-shadow: none; }}
-.st-key-indietro-camera .stButton button p, .st-key-indietro-camera .stButton button [data-testid="stIconMaterial"] {{
+[class*="st-key-indietro-"] .stButton button p,
+[class*="st-key-indietro-"] .stButton button [data-testid="stIconMaterial"] {{
   color: var(--prenotazioni); font-weight: 700; font-size: 1.1rem; }}
-.st-key-indietro-camera .stButton button:hover p {{ text-decoration: underline; }}
+[class*="st-key-indietro-"] .stButton button:hover p {{ text-decoration: underline; }}
 
 /* Fascia in alto di ogni sezione e saluto della home */
 .fascia {{ background: var(--marrone); color: var(--crema); border-radius: 1.3rem; padding: 1.4rem 1.4rem;
