@@ -332,7 +332,11 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
             "**di cui litri anidri** = Prodotto × gradazione / 100: l'alcol contenuto nel prodotto finito di "
             "nuova produzione. È una parte del Prodotto, non si somma nel Totale.",
             "L'**Alcol L** del Semilavorato deve essere sempre uguale o maggiore dei **Litri anidri** del Prodotto "
-            "finito.",))
+            "finito.",
+            "**Scaricato** si compila da solo: sono i litri scaricati del registro **Scarichi** (bottiglie × "
+            "capacità), per gradazione.",
+            "**Rimanenza finale** = Totale − Scaricato (± eventuali rettifiche): il prodotto finito che resta, al "
+            "netto degli scarichi.",))
 
     scaricate = sum(r.scarico[g]["bottiglie"][f] for g in r.gradazioni for f in r.formati)
     with st.expander(f"**Scarichi** · {n(scaricate, 0)} bottiglie", icon=":material/local_shipping:"):

@@ -443,6 +443,16 @@ class TestLitriAnidri(unittest.TestCase):
         r = c.riepiloga(self.dati)
         self.assertAlmostEqual(r.prodotto["36"]["prodotto_anidri"], 543.6)
 
+    def test_scaricato_del_prodotto_dagli_scarichi(self):
+        """Ed: lo Scaricato del Prodotto finito sono i litri degli Scarichi (390 × 0,03 L al 21% = 11,7 L)."""
+        self.dati["movimenti"] += [
+            c.nuovo_movimento(c.PRODUZIONE, D(2026, 8, 2), litri={"21": 100.0}),
+            c.nuovo_movimento(c.SCARICO, D(2026, 8, 3), gradazione=21, bottiglie={"0.03": 390})]
+        r = c.riepiloga(self.dati)
+        self.assertAlmostEqual(r.scarico["21"]["totale_litri"], 11.7)
+        self.assertAlmostEqual(r.prodotto["21"]["scaricato"], 11.7)
+        self.assertAlmostEqual(r.prodotto["21"]["finale"], 88.3)
+
     def test_grado_diverso_e_excel(self):
         self.dati["movimenti"].append(c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2026, 9, 1), litri=100.0, grado=95.0))
         r = c.riepiloga(self.dati)
