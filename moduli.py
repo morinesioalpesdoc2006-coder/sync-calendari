@@ -424,6 +424,9 @@ def compila_contrassegni(doc, righe: dict[str, list[dict]]) -> list[str]:
         dati_sez = righe[sezione]
         cap_col = sorted(g for g, cl in celle(tabs[0].rows[0]).items() if "capacit" in _norm(cl.text))
         formati = sorted({x["formato"] for x in dati_sez}, key=float)
+        tutti = sorted({x["formato"] for r in righe.values() for x in r}, key=float)
+        if len(tutti) <= len(cap_col):   # stesse colonne in carico e scarico, se ci stanno
+            formati = tutti
         if len(formati) > len(cap_col):
             avvisi.append(f"Contrassegni ({sezione}): il modulo ha {len(cap_col)} colonne di capacità, i formati "
                           f"in più hanno solo la quantità.")
