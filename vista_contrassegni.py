@@ -279,6 +279,12 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                        f"{n(s['anidro_prodotto'])} L (litri × gradazione). % media ponderata sui litri.")
         else:
             st.caption("Nessuna lavorazione nel periodo.")
+        # Note richieste da Ed (10/12/2026): da dove viene ogni colonna
+        st.markdown("**Note**\n"
+                    "- **Alcol usato L** = scarico di alcol del registro Alcol.\n"
+                    "- **Alcolato L** inserito a mano.\n"
+                    "- **Alcol puro L** calcolato di conseguenza (Alcolato × % alcol), dal momento che la "
+                    "**% alcol** è il rapporto tra Alcol puro e Alcolato.")
         inserisci_a_mano("semilavorato", c.LAVORAZIONE, giacenza=False)
 
     finito = sum(r.prodotto[g]["finale"] for g in r.gradazioni)
