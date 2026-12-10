@@ -278,8 +278,9 @@ h1 {{ font-size: 2.3rem !important; }}
 [data-testid="stButtonGroup"] button[data-selected="true"] *, [data-testid="stButtonGroup"] button[aria-checked="true"] *,
 [data-testid="stButtonGroup"] button[aria-pressed="true"] * {{ color: var(--crema) !important; }}
 
-/* Tabelle dei registri: stanno nello schermo, niente scorrimento laterale */
-.tabella-box {{ background: var(--bianco); border: 1px solid var(--pietra); border-radius: 0.9rem; overflow: hidden; }}
+/* Tabelle dei registri: stanno nello schermo; solo le più larghe (carico dell'alcol, 10 colonne come il registro
+   ufficiale) sul telefono scorrono di lato dentro il loro riquadro invece di venire tagliate */
+.tabella-box {{ background: var(--bianco); border: 1px solid var(--pietra); border-radius: 0.9rem; overflow-x: auto; }}
 .tabella {{ width: 100%; border-collapse: collapse; font-size: 1rem; line-height: 1.35; }}
 .tabella th, .tabella td {{ padding: 0.5rem 0.65rem; border-bottom: 1px solid var(--pietra); text-align: left;
   vertical-align: top; overflow-wrap: anywhere; color: var(--marrone); }}

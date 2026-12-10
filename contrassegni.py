@@ -77,6 +77,38 @@ CAUSALI_RETTIFICA = {
 }
 
 
+# Ed (10/12/2026): l'alcol si registra in litri idrati con il suo grado (di solito 96); i litri anidri (alcol puro)
+# sono idrati × grado / 100, come nel registro ufficiale "Materie prime – carico".
+GRADO_ALCOL = 96.0
+TIPOLOGIA_ALCOL = "Alcol etilico"
+TIPI_DOCUMENTO = ["Fatt.", "DDT", "Altro"]
+COLONNE_CARICO_ALCOL = ["Data", "Tipo", "Numero", "Data documento", "Mittente", "Tipologia del prodotto",
+                        "Litri idrati", "Grado", "Litri anidri", "Note"]
+
+
+def grado_alcol(voce: dict) -> float:
+    """Grado dell'alcol di un acquisto, di una lavorazione o della rimanenza iniziale (se manca, 96)."""
+    return float(voce.get("grado") or GRADO_ALCOL)
+
+
+def anidri(litri, grado) -> float:
+    """Litri anidri = litri idrati × grado / 100."""
+    return float(litri or 0) * float(grado) / 100
+
+
+def documento_alcol(mov: dict) -> str:
+    """"Fatt. 1401 del 15/07/2026 · Alcoolital Srl" (o il vecchio campo documento)."""
+    parti = []
+    if mov.get("doc_tipo") or mov.get("doc_numero"):
+        parti.append(" ".join(x for x in (mov.get("doc_tipo", ""), mov.get("doc_numero", "")) if x)
+                     + (f" del {data_it(mov['doc_data'])}" if mov.get("doc_data") else ""))
+    if mov.get("mittente"):
+        parti.append(mov["mittente"])
+    if not parti and mov.get("documento"):
+        parti.append(mov["documento"])
+    return " · ".join(parti)
+
+
 def chiave_rettifica(m: dict) -> str | None:
     """Giacenza toccata da una rettifica: None per l'alcol, poi formato, formato|gradazione, gradazione."""
     registro = m["registro"]
@@ -391,7 +423,9 @@ def descrivi(mov: dict) -> str:
     t = mov["tipo"]
     doc = f" – {mov['documento']}" if mov.get("documento") else ""
     if t == ACQUISTO_ALCOL:
-        return f"{numero(mov['litri'])} L di alcol{doc}"
+        g, documento = grado_alcol(mov), documento_alcol(mov)
+        return (f"{numero(mov['litri'])} L di alcol a {numero(g)}° ({numero(anidri(mov['litri'], g))} L anidri)"
+                + (f" – {documento}" if documento else ""))
     if t == CARICO_BOTTIGLIE:
         return f"{numero(mov['quantita'], 0)} bottiglie {etichetta_formato(mov['formato'])} ({mov['causale']}){doc}"
     if t == CARICO_CONTRASSEGNI:
@@ -399,9 +433,10 @@ def descrivi(mov: dict) -> str:
                 f"{etichetta_gradazione(mov['gradazione'])}{doc}")
     if t == LAVORAZIONE:
         if mov.get("alcolato_litri") is None:
-            return f"{numero(mov['alcol_litri'])} L di alcol → alcolato non ancora indicato"
+            return f"{numero(mov['alcol_litri'])} L di alcol a {numero(grado_alcol(mov))}° → alcolato non ancora indicato"
         perc = f" al {numero(mov['percentuale'])}%" if mov.get("percentuale") is not None else ""
-        return f"{numero(mov['alcol_litri'])} L di alcol → {numero(mov['alcolato_litri'])} L di alcolato{perc}"
+        return (f"{numero(mov['alcol_litri'])} L di alcol a {numero(grado_alcol(mov))}° → "
+                f"{numero(mov['alcolato_litri'])} L di alcolato{perc}")
     if t == PRODUZIONE:
         return " + ".join(f"{numero(l)} L al {etichetta_gradazione(g)}" for g, l in mov["litri"].items() if l)
     if t == SCARICO:
@@ -471,12 +506,13 @@ class _Giacenze:
     def __init__(self, dati: dict):
         ini = dati["iniziali"]
         self.alcol = float(ini["alcol"].get("litri") or 0)
+        self.alcol_anidri = anidri(self.alcol, grado_alcol(ini["alcol"]))
         self.bottiglie = {k: float(v) for k, v in ini["bottiglie"].get("quantita", {}).items()}
         self.contrassegni = {k: float(v) for k, v in ini["contrassegni"].get("quantita", {}).items()}
         self.prodotto = {k: float(v) for k, v in ini["prodotto"].get("litri", {}).items()}
 
     def copia(self) -> dict:
-        return {"alcol": self.alcol, "bottiglie": dict(self.bottiglie), "contrassegni": dict(self.contrassegni),
+        return {"alcol": self.alcol, "alcol_anidri": self.alcol_anidri, "bottiglie": dict(self.bottiglie), "contrassegni": dict(self.contrassegni),
                 "prodotto": dict(self.prodotto)}
 
     def applica(self, m: dict) -> list[tuple[str, str, float]]:
@@ -495,8 +531,10 @@ class _Giacenze:
         t = m["tipo"]
         if t == ACQUISTO_ALCOL:
             somma("alcol", None, float(m["litri"]))
+            self.alcol_anidri = round(self.alcol_anidri + anidri(m["litri"], grado_alcol(m)), 6)
         elif t == LAVORAZIONE:
             somma("alcol", None, -float(m["alcol_litri"]))
+            self.alcol_anidri = round(self.alcol_anidri - anidri(m["alcol_litri"], grado_alcol(m)), 6)
         elif t == CARICO_BOTTIGLIE:
             somma("bottiglie", kf(m["formato"]), float(m["quantita"]))
         elif t == CARICO_CONTRASSEGNI:
@@ -507,6 +545,8 @@ class _Giacenze:
                     somma("prodotto", kg(g), float(litri))
         elif t == RETTIFICA:
             somma(m["registro"], chiave_rettifica(m), float(m["quantita"]))
+            if m["registro"] == "alcol":
+                self.alcol_anidri = round(self.alcol_anidri + anidri(m["quantita"], grado_alcol(m)), 6)
         elif t == SCARICO:
             g = kg(m["gradazione"])
             for f, n in m["bottiglie"].items():
@@ -557,7 +597,8 @@ def riepiloga(dati: dict, da: dt.date | None = None, a: dt.date | None = None) -
     gia_segnalate: set[tuple[str, str]] = set()
     iniziali_periodo = None
 
-    alcol = {"acquisti": [], "totale_acquisti": 0.0, "utilizzato": 0.0, "rettifiche": 0.0}
+    alcol = {"acquisti": [], "totale_acquisti": 0.0, "utilizzato": 0.0, "rettifiche": 0.0,
+             "totale_acquisti_anidri": 0.0, "utilizzato_anidri": 0.0, "rettifiche_anidri": 0.0}
     bottiglie = {f: {"acquisti": 0.0, "riutilizzo": 0.0, "scaricate": 0.0, "rettifiche": 0.0} for f in formati}
     contr = {c: {"acquisti": 0.0, "utilizzati": 0.0, "rettifiche": 0.0} for c in chiavi_c}
     prodotto = {g: {"prodotto": 0.0, "scaricato": 0.0, "rettifiche": 0.0} for g in gradazioni}
@@ -581,12 +622,15 @@ def riepiloga(dati: dict, da: dt.date | None = None, a: dt.date | None = None) -
         if t == ACQUISTO_ALCOL:
             alcol["acquisti"].append(m)
             alcol["totale_acquisti"] += float(m["litri"])
+            alcol["totale_acquisti_anidri"] += anidri(m["litri"], grado_alcol(m))
         elif t == LAVORAZIONE:
             alcol["utilizzato"] += float(m["alcol_litri"])
+            alcol["utilizzato_anidri"] += anidri(m["alcol_litri"], grado_alcol(m))
             alcolato = m.get("alcolato_litri")
             perc = m.get("percentuale")
             lavorazioni.append({
-                "data": m["data"], "alcol_litri": float(m["alcol_litri"]),
+                "data": m["data"], "alcol_litri": float(m["alcol_litri"]), "alcol_grado": grado_alcol(m),
+                "alcol_anidri": anidri(m["alcol_litri"], grado_alcol(m)),
                 "alcolato_litri": None if alcolato is None else float(alcolato),
                 "percentuale": None if perc is None else float(perc),
                 "anidro": None if alcolato is None or perc is None else float(alcolato) * float(perc) / 100,
@@ -619,6 +663,8 @@ def riepiloga(dati: dict, da: dt.date | None = None, a: dt.date | None = None) -
         elif t == RETTIFICA:
             rettifiche.append(m)
             q, chiave = float(m["quantita"]), chiave_rettifica(m)
+            if m["registro"] == "alcol":
+                alcol["rettifiche_anidri"] += anidri(q, grado_alcol(m))
             {"alcol": alcol, "bottiglie": bottiglie.get(chiave), "contrassegni": contr.get(chiave),
              "prodotto": prodotto.get(chiave)}[m["registro"]]["rettifiche"] += q
 
@@ -629,6 +675,10 @@ def riepiloga(dati: dict, da: dt.date | None = None, a: dt.date | None = None) -
     alcol["iniziale"] = iniziali_periodo["alcol"]
     alcol["finale"] = finali["alcol"]
     alcol["totale"] = alcol["iniziale"] + alcol["totale_acquisti"]
+    alcol["iniziale_anidri"] = iniziali_periodo["alcol_anidri"]
+    alcol["finale_anidri"] = finali["alcol_anidri"]
+    alcol["totale_anidri"] = alcol["iniziale_anidri"] + alcol["totale_acquisti_anidri"]
+    alcol["data_iniziale"] = da.isoformat() if da else ini["alcol"].get("data")
     for f, r in bottiglie.items():
         r["iniziale"] = iniziali_periodo["bottiglie"].get(f, 0.0)
         r["totale"] = r["iniziale"] + r["acquisti"] + r["riutilizzo"]
@@ -645,6 +695,7 @@ def riepiloga(dati: dict, da: dt.date | None = None, a: dt.date | None = None) -
     complete = [l for l in lavorazioni if l["anidro"] is not None]
     semilavorato = {
         "alcol_litri": sum(l["alcol_litri"] for l in lavorazioni),
+        "alcol_anidri": sum(l["alcol_anidri"] for l in lavorazioni),
         "alcolato_litri": sum(l["alcolato_litri"] for l in complete),
         "anidro_alcolato": sum(l["anidro"] for l in complete),
         "anidro_prodotto": produzioni_anidro,
@@ -661,6 +712,24 @@ def riepiloga(dati: dict, da: dt.date | None = None, a: dt.date | None = None) -
     return Riepilogo(da=da, a=a, formati=formati, gradazioni=gradazioni, contrassegni_chiavi=chiavi_c, alcol=alcol,
                      bottiglie=bottiglie, contrassegni=contr, lavorazioni=lavorazioni, semilavorato=semilavorato,
                      prodotto=prodotto, scarico=scarico, rettifiche=rettifiche, controlli=controlli)
+
+
+def carico_alcol(r: Riepilogo) -> list[list]:
+    """Registro "Materie prime – carico" (Ed, 10/12/2026): rimanenza, un rigo per acquisto, totale.
+    Colonne come COLONNE_CARICO_ALCOL."""
+    a = r.alcol
+    grado_ini = a["iniziale_anidri"] / a["iniziale"] * 100 if a["iniziale"] else None
+    righe = [[f"Rimanenza al {data_it(a['data_iniziale'])}" if a.get("data_iniziale") else "Rimanenza iniziale",
+              "", "", "", "Riporti", f"{TIPOLOGIA_ALCOL} rimanenza", a["iniziale"], grado_ini, a["iniziale_anidri"],
+              ""]]
+    for m in a["acquisti"]:
+        g = grado_alcol(m)
+        nota = " · ".join(x for x in (m.get("note", ""), "" if m.get("doc_numero") else m.get("documento", "")) if x)
+        righe.append([data_it(m["data"]), m.get("doc_tipo", ""), m.get("doc_numero", ""),
+                      data_it(m.get("doc_data")), m.get("mittente", ""), m.get("tipologia") or TIPOLOGIA_ALCOL,
+                      float(m["litri"]), g, anidri(m["litri"], g), nota])
+    righe.append(["Totale", "", "", "", "", "", a["totale"], None, a["totale_anidri"], ""])
+    return righe
 
 
 def _messaggio_negativo(registro: str, chiave: str, valore: float, m: dict) -> str:
@@ -732,16 +801,21 @@ def esporta_excel(dati: dict, r: Riepilogo) -> bytes:
     for c in r.controlli:
         scrivi([c.livello.upper(), c.messaggio])
 
-    sezione("ALCOL (litri)")
-    scrivi(["Rimanenza iniziale", r.alcol["iniziale"]])
-    for m in r.alcol["acquisti"]:
-        scrivi([f"Acquisto {data_it(m['data'])}", m["litri"], m.get("documento", "")])
-    scrivi(["Totale acquisti", r.alcol["totale_acquisti"]], grassetto)
-    scrivi(["Totale", r.alcol["totale"]], grassetto)
-    scrivi(["Scaricato in lavorazione", r.alcol["utilizzato"]])
-    if r.alcol["rettifiche"]:
-        scrivi(["Rettifiche (±)", r.alcol["rettifiche"]])
-    scrivi(["Rimanenza finale", r.alcol["finale"]], grassetto)
+    sezione("ALCOL – MATERIE PRIME (carico)")
+    scrivi(COLONNE_CARICO_ALCOL, grassetto, sfondo)
+    carico = carico_alcol(r)
+    for i, valori in enumerate(carico):
+        scrivi(["" if v is None else v for v in valori], grassetto if i == len(carico) - 1 else None)
+    riga += 1
+    a = r.alcol
+    scrivi(["ALCOL (riepilogo)", "Litri idrati", "Litri anidri"], grassetto, sfondo)
+    scrivi(["Rimanenza iniziale", a["iniziale"], a["iniziale_anidri"]])
+    scrivi(["Totale acquisti", a["totale_acquisti"], a["totale_acquisti_anidri"]], grassetto)
+    scrivi(["Totale", a["totale"], a["totale_anidri"]], grassetto)
+    scrivi(["Scaricato in lavorazione", a["utilizzato"], a["utilizzato_anidri"]])
+    if a["rettifiche"]:
+        scrivi(["Rettifiche (±)", a["rettifiche"], a["rettifiche_anidri"]])
+    scrivi(["Rimanenza finale", a["finale"], a["finale_anidri"]], grassetto)
 
     sezione("BOTTIGLIE (pezzi)")
     scrivi([""] + [etichetta_formato(f) for f in r.formati], grassetto, sfondo)
@@ -764,11 +838,14 @@ def esporta_excel(dati: dict, r: Riepilogo) -> bytes:
                grassetto if chiave in ("totale", "finale") else None)
 
     sezione("PRODOTTO SEMILAVORATO (processo produttivo)")
-    scrivi(["Data", "Alcol scaricato L", "Alcolato L", "Alcol L", "% alcol", "Note"], grassetto, sfondo)
+    scrivi(["Data", "Alcol usato L idrati", "Grado", "Alcol usato L anidri", "Alcolato L", "Alcol L", "% alcol",
+            "Note"], grassetto, sfondo)
     for l in r.lavorazioni:
-        scrivi([data_it(l["data"]), l["alcol_litri"], l["alcolato_litri"], l["anidro"], l["percentuale"], l["note"]])
+        scrivi([data_it(l["data"]), l["alcol_litri"], l["alcol_grado"], l["alcol_anidri"], l["alcolato_litri"],
+                l["anidro"], l["percentuale"], l["note"]])
     s = r.semilavorato
-    scrivi(["Totale", s["alcol_litri"], s["alcolato_litri"], s["anidro_alcolato"], s["percentuale_media"]], grassetto)
+    scrivi(["Totale", s["alcol_litri"], "", s["alcol_anidri"], s["alcolato_litri"], s["anidro_alcolato"],
+            s["percentuale_media"]], grassetto)
 
     sezione("PRODOTTO FINITO (litri)")
     scrivi([""] + [etichetta_gradazione(g) for g in r.gradazioni], grassetto, sfondo)

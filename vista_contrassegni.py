@@ -115,7 +115,7 @@ def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2, prima
 
     df = pd.DataFrame.from_dict({k: [testo(x) for x in v] for k, v in righe.items()}, orient="index",
                                 columns=colonne)
-    tabella_html(df)
+    tabella_html(df, testa_indice="" if prima == "Voce" else prima)
     return df.reset_index(names=prima)
 
 
@@ -126,7 +126,7 @@ BREVI = {"Alcol scaricato L": "Alcol usato L", "Totale scarico": "Totale"}
 NUMERO = re.compile(r"-?[\d.]+(,\d+)?%?|—|")
 
 
-def tabella_html(df: pd.DataFrame, indice: bool = True) -> None:
+def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "") -> None:
     """Tabella che sta nello schermo del telefono: il testo va a capo, i numeri sono allineati a destra,
     totali e rimanenze finali in grassetto, valori sotto zero in rosso. Niente scorrimento laterale."""
     colonne = [col for col in df.columns if any(str(x).strip() for x in df[col])]   # niente colonne vuote
@@ -143,7 +143,7 @@ def tabella_html(df: pd.DataFrame, indice: bool = True) -> None:
             classi.append("neg")
         return f"<td{attributo(classi)}>{html.escape(testo)}</td>"
 
-    testa = ("<th></th>" if indice else "") + "".join(
+    testa = (f"<th>{html.escape(testa_indice)}</th>" if indice else "") + "".join(
         f"<th{attributo(['num'] if numeriche[col] else [])}>{html.escape(BREVI.get(str(col), str(col)))}</th>"
         for col in colonne)
     corpo = []
@@ -237,21 +237,31 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
     n = lambda x, d=2: c.numero(x, d)  # noqa: E731
     tabelle: list[tuple[str, pd.DataFrame]] = []
 
-    with st.expander(f"**Alcol** · rimanenza {n(r.alcol['finale'])} L", icon=":material/science:"):
-        righe = {"Rimanenza iniziale": [r.alcol["iniziale"], ""]}
-        for m in r.alcol["acquisti"]:
-            base = f"Acquisto {c.data_it(m['data'])}" + (f" · {m['documento']}" if m.get("documento") else "")
-            nome, k = base, 2
-            while nome in righe:            # due acquisti identici: le righe devono restare distinte
-                nome, k = f"{base} ({k})", k + 1
-            righe[nome] = [m["litri"], ""]
-        righe.update({"Totale acquisti": [r.alcol["totale_acquisti"], ""], "Totale": [r.alcol["totale"], ""],
-                      "Scaricato in lavorazione": [r.alcol["utilizzato"], ""]})
-        if r.alcol["rettifiche"]:
-            righe["Rettifiche (±)"] = [r.alcol["rettifiche"], ""]
-        righe["Rimanenza finale"] = [r.alcol["finale"], "OK" if r.alcol["finale"] >= 0 else "Sotto zero"]
-        tabelle.append(("Alcol (litri)", tabella(righe, ["Litri", "Esito"])))
-        inserisci_a_mano("alcol", c.ACQUISTO_ALCOL)
+    a = r.alcol
+    with st.expander(f"**Alcol** · rimanenza {n(a['finale'])} L idrati ({n(a['finale_anidri'])} L anidri)",
+                     icon=":material/science:"):
+        # Ed (10/12/2026): come il registro ufficiale "Materie prime – carico", con litri idrati, grado e anidri
+        st.markdown("**Materie prime – carico**")
+        righe = {}
+        for valori in c.carico_alcol(r):
+            nome, k = valori[0], 2
+            while nome in righe:            # due acquisti nello stesso giorno: le righe devono restare distinte
+                nome, k = f"{valori[0]} ({k})", k + 1
+            righe[nome] = ["" if v is None else v for v in valori[1:]]
+        tabelle.append(("Alcol – materie prime (carico)",
+                        tabella(righe, c.COLONNE_CARICO_ALCOL[1:], prima=c.COLONNE_CARICO_ALCOL[0])))
+        st.markdown("**Riepilogo**")
+        righe = {"Rimanenza iniziale": [a["iniziale"], a["iniziale_anidri"], ""],
+                 "Totale acquisti": [a["totale_acquisti"], a["totale_acquisti_anidri"], ""],
+                 "Totale": [a["totale"], a["totale_anidri"], ""],
+                 "Scaricato in lavorazione": [a["utilizzato"], a["utilizzato_anidri"], ""]}
+        if a["rettifiche"]:
+            righe["Rettifiche (±)"] = [a["rettifiche"], a["rettifiche_anidri"], ""]
+        righe["Rimanenza finale"] = [a["finale"], a["finale_anidri"], "OK" if a["finale"] >= 0 else "Sotto zero"]
+        tabelle.append(("Alcol – riepilogo (litri)", tabella(righe, ["Litri idrati", "Litri anidri", "Esito"])))
+        inserisci_a_mano("alcol", c.ACQUISTO_ALCOL, note=(
+            "**Litri idrati** = litri di alcol come acquistato; **Grado** = % di alcol (di solito 96).",
+            "**Litri anidri** = litri idrati × grado / 100, calcolati da soli.",))
 
     bottiglie = sum(r.bottiglie[f]["finale"] for f in r.formati)
     with st.expander(f"**Bottiglie** · rimanenza {n(bottiglie, 0)} pezzi", icon=":material/wine_bar:"):
@@ -285,18 +295,22 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                 nome, k = base, 2
                 while nome in righe:        # più lavorazioni nello stesso giorno: righe distinte
                     nome, k = f"{base} ({k})", k + 1
-                righe[nome] = [l["alcol_litri"], l["alcolato_litri"], l["anidro"], l["percentuale"], l["note"]]
+                righe[nome] = [l["alcol_litri"], l["alcol_grado"], l["alcol_anidri"], l["alcolato_litri"], l["anidro"],
+                               l["percentuale"], l["note"]]
             s = r.semilavorato
-            righe["Totale"] = [s["alcol_litri"], s["alcolato_litri"], s["anidro_alcolato"], s["percentuale_media"], ""]
+            righe["Totale"] = [s["alcol_litri"], "", s["alcol_anidri"], s["alcolato_litri"], s["anidro_alcolato"],
+                               s["percentuale_media"], ""]
             tabelle.append(("Prodotto semilavorato", tabella(
-                righe, ["Alcol scaricato L", "Alcolato L", "Alcol L", "% alcol", "Note"], prima="Lavorazione")))
+                righe, ["Alcol usato L idrati", "Grado", "Alcol usato L anidri", "Alcolato L", "Alcol L", "% alcol",
+                        "Note"], prima="Lavorazione")))
             st.caption(f"Alcol L nell'alcolato: {n(s['anidro_alcolato'])} L · nel prodotto finito del periodo: "
                        f"{n(s['anidro_prodotto'])} L (litri × gradazione). % media ponderata sui litri.")
         else:
             st.caption("Nessuna lavorazione nel periodo.")
         # Note richieste da Ed (10/12/2026): da dove viene ogni colonna
         inserisci_a_mano("semilavorato", c.LAVORAZIONE, giacenza=False, note=(
-            "**Alcol usato L** = scarico di alcol del registro Alcol.",
+            "**Alcol usato L idrati** = scarico di alcol del registro Alcol, con il suo **Grado**; "
+            "**Alcol usato L anidri** = idrati × grado / 100.",
             "**Alcolato L** inserito a mano.",
             "**Alcol L** calcolato di conseguenza (Alcolato × % alcol), dal momento che la **% alcol** è il "
             "rapporto tra Alcol L e Alcolato."))
@@ -370,6 +384,49 @@ def campo_numero(dove, etichetta: str, chiave_campo: str, intero: bool = False, 
     return valore or 0
 
 
+def grado_ultimo(dati: dict) -> float:
+    """Grado dell'ultimo alcol acquistato (proposto nelle lavorazioni); se non c'è, 96."""
+    acquisti = [m for m in c.ordina(dati["movimenti"]) if m["tipo"] == c.ACQUISTO_ALCOL]
+    return c.grado_alcol(acquisti[-1] if acquisti else dati["iniziali"]["alcol"])
+
+
+def campo_grado(dove, chiave_campo: str, valore: float, etichetta: str = "Grado (% di alcol)") -> float:
+    return float(dove.number_input(etichetta, min_value=0.1, max_value=100.0, step=0.1, format="%.1f",
+                                   value=float(valore), key=chiave_campo))
+
+
+def campi_acquisto_alcol(k, data: dt.date, m: dict | None = None) -> dict:
+    """Campi dell'acquisto di alcol come nel registro "Materie prime – carico" (Ed, 10/12/2026); `m` = valori
+    già salvati (modifica)."""
+    m = m or {}
+    c1, c2 = st.columns(2)
+    if m:
+        litri = float(c1.number_input("Litri idrati", min_value=0.0, step=1.0, value=float(m.get("litri") or 0),
+                                      key=k("l")))
+    else:
+        litri = campo_numero(c1, "Litri idrati", k("l"))
+    grado = campo_grado(c2, k("g"), c.grado_alcol(m))
+    st.caption(f"Litri anidri (idrati × grado / 100): **{c.numero(c.anidri(litri, grado))}**")
+    d1, d2, d3 = st.columns(3)
+    tipi = c.TIPI_DOCUMENTO
+    doc_tipo = d1.selectbox("Tipo documento", tipi, key=k("t"),
+                            index=tipi.index(m["doc_tipo"]) if m.get("doc_tipo") in tipi else 0)
+    doc_numero = d2.text_input("Numero documento", m.get("doc_numero", ""), key=k("nu"), placeholder="es. 1401")
+    doc_data = d3.date_input("Data documento", dt.date.fromisoformat(m["doc_data"]) if m.get("doc_data") else data,
+                             format="DD/MM/YYYY", key=k("dd"))
+    e1, e2 = st.columns(2)
+    mittente = e1.text_input("Mittente (fornitore)", m.get("mittente", ""), key=k("mi"),
+                             placeholder="es. Alcoolital Srl")
+    tipologia = e2.text_input("Tipologia del prodotto", m.get("tipologia") or c.TIPOLOGIA_ALCOL, key=k("tp"))
+    campi = {"litri": litri, "grado": grado, "doc_tipo": doc_tipo, "doc_numero": doc_numero.strip(),
+             "doc_data": doc_data.isoformat() if doc_data else None, "mittente": mittente.strip(),
+             "tipologia": tipologia.strip() or c.TIPOLOGIA_ALCOL}
+    if m.get("documento"):              # acquisti registrati prima del 10/12/2026: testo libero
+        campi["documento"] = st.text_input("Documento (scritto prima, testo libero)", m["documento"],
+                                           key=k("doc")).strip()
+    return campi
+
+
 def campo_note(chiave_campo: str, esempio: str = "facoltative") -> str:
     return st.text_area("Note", key=chiave(chiave_campo), height=80, placeholder=esempio).strip()
 
@@ -394,18 +451,17 @@ def vista_registra(dati: dict) -> None:
     data = st.date_input("Data", dt.date.today(), format="DD/MM/YYYY", key=chiave("data"))
 
     if tipo == c.ACQUISTO_ALCOL:
-        c1, c2 = st.columns(2)
-        litri = campo_numero(c1, "Litri di alcol", chiave("al_l"))
-        documento = c2.text_input("Fattura / documento", key=chiave("al_d"), placeholder="es. Ft. 123 del 15/07")
-        note = campo_note("al_n", "es. fornitore, gradazione dell'alcol (96°)")
-        st.caption(f"Alcol in giacenza oggi: {c.numero(attuale.alcol['finale'])} L")
+        campi = campi_acquisto_alcol(lambda nome: chiave(f"al_{nome}"), data)
+        note = campo_note("al_n")
+        st.caption(f"Alcol in giacenza oggi: {c.numero(attuale.alcol['finale'])} L idrati "
+                   f"({c.numero(attuale.alcol['finale_anidri'])} L anidri)")
         if st.button("Salva acquisto", type="primary", key=chiave("al_salva")):
-            if litri <= 0:
-                manca("Scrivi i litri di alcol acquistati.")
+            if campi["litri"] <= 0:
+                manca("Scrivi i litri idrati di alcol acquistati.")
                 return
-            dati["movimenti"].append(c.nuovo_movimento(tipo, data, litri=litri, documento=documento.strip(),
-                                                       note=note))
-            salva(dati, f"Registrato acquisto di {c.numero(litri)} L di alcol.")
+            dati["movimenti"].append(c.nuovo_movimento(tipo, data, **campi, note=note))
+            salva(dati, f"Registrato acquisto di {c.numero(campi['litri'])} L di alcol a "
+                        f"{c.numero(campi['grado'])}°.")
 
     elif tipo == c.CARICO_BOTTIGLIE:
         c1, c2, c3 = st.columns(3)
@@ -442,8 +498,10 @@ def vista_registra(dati: dict) -> None:
     elif tipo == c.LAVORAZIONE:
         disponibile = max(c.alcol_disponibile(dati, data), 0.0)
         c1, c2, c3 = st.columns(3)
-        alcol = c1.number_input("Alcol scaricato (litri)", min_value=0.0, step=1.0, value=disponibile,
+        alcol = c1.number_input("Alcol scaricato (litri idrati)", min_value=0.0, step=1.0, value=disponibile,
                                 key=chiave("la_a"), help="Proposto: tutto l'alcol disponibile alla data scelta.")
+        grado = campo_grado(st, chiave("la_g"), grado_ultimo(dati), "Grado dell'alcol scaricato (% di alcol)")
+        st.caption(f"Alcol scaricato in litri anidri: **{c.numero(c.anidri(alcol, grado))}**")
         senza_alcolato = st.checkbox("Non conosco ancora l'alcolato ottenuto (lo completo dopo da «Movimenti»)",
                                      key=chiave("la_m"))
         alcolato = campo_numero(c2, "Alcolato ottenuto (litri)", chiave("la_l"), disabled=senza_alcolato)
@@ -468,7 +526,7 @@ def vista_registra(dati: dict) -> None:
                       "l'alcolato ottenuto».")
                 return
             dati["movimenti"].append(c.nuovo_movimento(
-                tipo, data, alcol_litri=alcol, alcolato_litri=None if senza_alcolato else alcolato,
+                tipo, data, alcol_litri=alcol, grado=grado, alcolato_litri=None if senza_alcolato else alcolato,
                 percentuale=None if senza_alcolato else perc, note=note))
             salva(dati, f"Registrata la lavorazione di {c.numero(alcol)} L di alcol.")
 
@@ -718,10 +776,8 @@ def modulo_modifica(dati: dict, m: dict) -> None:
                               index=valori.index(attuale) if attuale in valori else 0)
 
     if t == c.ACQUISTO_ALCOL:
-        c1, c2 = st.columns(2)
-        nuovo["litri"] = numero(c1, "Litri di alcol", m["litri"], "al_l")
-        nuovo["documento"] = c2.text_input("Fattura / documento", m.get("documento", ""), key=k("al_d")).strip()
-        problema = "" if nuovo["litri"] > 0 else "Scrivi i litri di alcol acquistati."
+        nuovo.update(campi_acquisto_alcol(lambda nome: k(f"al_{nome}"), dt.date.fromisoformat(nuovo["data"]), m))
+        problema = "" if nuovo["litri"] > 0 else "Scrivi i litri idrati di alcol acquistati."
 
     elif t == c.CARICO_BOTTIGLIE:
         c1, c2, c3 = st.columns(3)
@@ -743,7 +799,8 @@ def modulo_modifica(dati: dict, m: dict) -> None:
 
     elif t == c.LAVORAZIONE:
         c1, c2, c3 = st.columns(3)
-        nuovo["alcol_litri"] = numero(c1, "Alcol scaricato (litri)", m["alcol_litri"], "la_a")
+        nuovo["alcol_litri"] = numero(c1, "Alcol scaricato (litri idrati)", m["alcol_litri"], "la_a")
+        nuovo["grado"] = campo_grado(st, k("la_g"), c.grado_alcol(m), "Grado dell'alcol scaricato (% di alcol)")
         alcolato = numero(c2, "Alcolato ottenuto (litri)", m.get("alcolato_litri"), "la_l")
         perc = float(c3.number_input("% alcol", min_value=0.0, max_value=100.0, step=0.01, format="%.2f",
                                      value=float(m.get("percentuale") or 0), key=k("la_p")))
@@ -904,7 +961,9 @@ def vista_impostazioni(dati: dict) -> None:
             c1, c2 = st.columns(2)
             with c1:
                 d_alcol = data_iniziale("alcol", "alcol")
-            alcol = c2.number_input("Litri", min_value=0.0, step=1.0, value=float(ini["alcol"].get("litri") or 0))
+            alcol = c2.number_input("Litri idrati", min_value=0.0, step=1.0,
+                                    value=float(ini["alcol"].get("litri") or 0))
+            grado_ini = campo_grado(st, "ini_g_alcol", c.grado_alcol(ini["alcol"]))
 
         with sezione_iniziali("bottiglie", "wine_bar", "Bottiglie", "Bottiglie vuote, per formato."):
             d_bott = data_iniziale("bottiglie", "bottiglie")
@@ -946,7 +1005,7 @@ def vista_impostazioni(dati: dict) -> None:
             dati["formati"], dati["gradazioni"] = sorted(nuovi_formati), sorted(nuove_grad)
             iso = lambda d: d.isoformat() if d else None  # noqa: E731
             dati["iniziali"] = {
-                "alcol": {"data": iso(d_alcol), "litri": alcol},
+                "alcol": {"data": iso(d_alcol), "litri": alcol, "grado": grado_ini},
                 "bottiglie": {"data": iso(d_bott), "quantita": {f: n for f, n in bott.items() if n}},
                 "contrassegni": {"data": iso(d_contr), "quantita": {k: n for k, n in contr.items() if n}},
                 "prodotto": {"data": iso(d_prod), "litri": {g: l for g, l in prod.items() if l}},

@@ -341,11 +341,11 @@ class TestModifica(unittest.TestCase):
             with self.subTest(registro=registro):
                 at = self.apri(registro)
                 self.assertTrue(any(b.label == "Salva modifiche" for b in at.button))
-        self.assertEqual(self.campo(self.apri("alcol"), "Litri di alcol").value, 100.0)
+        self.assertEqual(self.campo(self.apri("alcol"), "Litri idrati").value, 100.0)
 
     def test_corregge_lo_stesso_movimento(self):
         at = self.apri("alcol")
-        self.campo(at, "Litri di alcol").set_value(120.0)
+        self.campo(at, "Litri idrati").set_value(120.0)
         at.run()
         self.salva(at)
         acquisto = self.salvati()[self.dati["movimenti"][0]["id"]]
@@ -381,6 +381,23 @@ class TestModifica(unittest.TestCase):
         self.salva(at)
         self.assertEqual(self.salvati()[self.dati["movimenti"][5]["id"]]["bottiglie"], {"0.5": 30})
 
+    def test_registra_acquisto_alcol_come_il_registro(self):
+        from streamlit.testing.v1 import AppTest
+        at = AppTest.from_function(_app_contrassegni, default_timeout=60)
+        at.session_state["contr_registra"] = True
+        at.session_state["contr_tipo"] = c.ACQUISTO_ALCOL
+        at.run()
+        self.campo(at, "Litri idrati").set_value(150.0)
+        next(x for x in at.text_input if x.label == "Numero documento").input("1529")
+        next(x for x in at.text_input if x.label == "Mittente (fornitore)").input("Alcoolital Srl")
+        at.run()
+        next(b for b in at.button if b.label == "Salva acquisto").click()
+        at.run()
+        self.assertFalse(at.exception)
+        nuovo = [m for m in self.salvati().values() if m.get("doc_numero") == "1529"][0]
+        self.assertEqual((nuovo["litri"], nuovo["grado"], nuovo["doc_tipo"], nuovo["mittente"]),
+                         (150.0, 96.0, "Fatt.", "Alcoolital Srl"))
+
     def test_note_e_pulsante_in_ogni_registro(self):
         import vista_contrassegni as v
         self.assertEqual(set(v.TIPI_REGISTRO), {"alcol", "bottiglie", "contrassegni", "semilavorato", "prodotto",
@@ -388,6 +405,50 @@ class TestModifica(unittest.TestCase):
         sorgente = Path(v.__file__).read_text(encoding="utf-8")
         self.assertIn('"Modifica", key=f"mod-{registro}"', sorgente)
         self.assertIn("non legate al consumo", v.QUADRETTO_MODIFICA_RETTIFICA)
+
+
+class TestLitriAnidri(unittest.TestCase):
+    """Ed (10/12/2026): alcol in litri idrati con il grado; anidri = idrati × grado / 100 (registro ufficiale)."""
+
+    def setUp(self):
+        dati = c.dati_vuoti()
+        dati["iniziali"]["alcol"] = {"data": "2025-01-01", "litri": 25.0}          # senza grado: 96
+        dati["movimenti"] = [
+            c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2026, 7, 15), litri=500.0, grado=96.0, doc_tipo="Fatt.",
+                              doc_numero="1401", doc_data="2026-07-15", mittente="Alcoolital Srl"),
+            c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2026, 7, 30), litri=150.0, documento="96 gradazione"),
+            c.nuovo_movimento(c.LAVORAZIONE, D(2026, 8, 1), alcol_litri=600.0, alcolato_litri=900.0,
+                              percentuale=50.0)]
+        self.dati = dati
+        self.r = c.riepiloga(dati)
+
+    def test_come_il_registro_di_ed(self):
+        righe = c.carico_alcol(self.r)
+        self.assertEqual([x[6:9] for x in righe[:3]], [[25.0, 96.0, 24.0], [500.0, 96.0, 480.0], [150.0, 96.0, 144.0]])
+        self.assertEqual(righe[1][:5], ["15/07/2026", "Fatt.", "1401", "15/07/2026", "Alcoolital Srl"])
+        self.assertEqual(righe[2][9], "96 gradazione")             # il vecchio campo documento va nelle note
+        self.assertEqual(righe[-1][0], "Totale")
+        self.assertAlmostEqual(righe[-1][8], 648.0)
+
+    def test_rimanenze_e_semilavorato(self):
+        a = self.r.alcol
+        self.assertAlmostEqual(a["finale"], 75.0)
+        self.assertAlmostEqual(a["finale_anidri"], 72.0)
+        self.assertAlmostEqual(a["utilizzato_anidri"], 576.0)
+        l = self.r.lavorazioni[0]
+        self.assertEqual((l["alcol_grado"], l["alcol_anidri"]), (96.0, 576.0))
+
+    def test_grado_diverso_e_excel(self):
+        self.dati["movimenti"].append(c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2026, 9, 1), litri=100.0, grado=95.0))
+        r = c.riepiloga(self.dati)
+        self.assertAlmostEqual(r.alcol["finale_anidri"], 72.0 + 95.0)
+        self.assertIn("a 95°", c.descrivi(self.dati["movimenti"][-1]))
+        from io import BytesIO
+        from openpyxl import load_workbook
+        foglio = load_workbook(BytesIO(c.esporta_excel(self.dati, r))).active
+        testi = [cella.value for riga in foglio.iter_rows() for cella in riga]
+        self.assertIn("Litri anidri", testi)
+        self.assertIn("Alcoolital Srl", testi)
 
 
 class TestCopiaExcel(unittest.TestCase):
