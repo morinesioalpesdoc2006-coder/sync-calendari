@@ -423,6 +423,15 @@ h1 {{ font-size: 2.3rem !important; }}
   border-radius: 0.7rem; padding: 0.45rem; font-size: 1.45rem; width: auto; height: auto; line-height: 1;
   margin-right: 0.4rem; }}
 .st-key-schede-registri .cs-sezione {{ margin-bottom: 0; }}
+/* Ed (10/12/2026): il registro aperto si riconosce a colpo d'occhio: intestazione piena oliva con scritta bianca
+   più grande e bordo oliva attorno a tutta la scheda, così non resta "affogato" nel testo */
+.st-key-schede-registri [data-testid="stExpander"] details[open] {{ border: 2px solid var(--contrassegni) !important;
+  box-shadow: 0 4px 14px rgba(58, 37, 22, 0.16); overflow: hidden; }}
+.st-key-schede-registri [data-testid="stExpander"] details[open] > summary {{ background: var(--contrassegni);
+  font-size: 1.2rem; }}
+.st-key-schede-registri [data-testid="stExpander"] details[open] > summary *:not([data-testid="stExpanderIcon"]) {{
+  color: var(--bianco) !important; }}
+.st-key-schede-registri [data-testid="stExpander"] details[open] > summary:hover {{ background: var(--contrassegni); }}
 
 /* Modulo a passi (Nuova prenotazione) */
 .passo {{ display: flex; align-items: center; gap: 0.6rem; font-family: var(--font-titoli); font-size: 1.35rem;
