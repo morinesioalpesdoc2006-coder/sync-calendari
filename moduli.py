@@ -382,11 +382,11 @@ def righe_contrassegni(dati: dict, anno: int) -> dict[str, list[dict]]:
         quanti = r.contrassegni[k]["iniziale"]
         if quanti:
             f, g = k.split("|")
-            carico.append({"data": f"01/01/{anno}", "documento": f"Rimanenze iniziali ({c.etichetta_gradazione(g)})",
+            carico.append({"data": f"01/01/{anno}", "documento": "Rimanenze iniziali",
                            "formato": c.kf(f), "quantita": quanti})
     for m in _movimenti(dati, anno, c.CARICO_CONTRASSEGNI):
         carico.append({"data": data(m["data"]), "formato": c.kf(m["formato"]), "quantita": m["quantita"],
-                       "documento": m.get("documento") or f"Acquisto ({c.etichetta_gradazione(m['gradazione'])})",
+                       "documento": m.get("documento") or "Acquisto",
                        "serie": m.get("serie", ""), "da": m.get("numero_da"), "a": m.get("numero_a")})
     scarico = []
     for m in _movimenti(dati, anno, c.SCARICO):
@@ -394,8 +394,9 @@ def righe_contrassegni(dati: dict, anno: int) -> dict[str, list[dict]]:
             if n:
                 lotto = m.get("lotti", {}).get(f, {})
                 scarico.append({"data": data(m["data"]), "formato": c.kf(f), "quantita": n,
-                                "documento": c.documento_scarico(m) or
-                                f"Scarico bottiglie ({c.etichetta_gradazione(m['gradazione'])})",
+                                # su una riga sola, come nel modulo ("Nota di consegna 12"): la data ha la sua colonna
+                                "documento": " ".join(x for x in (m.get("doc_tipo", ""), m.get("doc_numero", ""))
+                                                      if x) if m.get("doc_numero") else "Scarico bottiglie",
                                 "serie": lotto.get("serie", ""), "da": lotto.get("numero_da"),
                                 "a": lotto.get("numero_a")})
     return {"carico": carico, "scarico": scarico}

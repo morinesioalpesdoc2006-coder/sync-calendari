@@ -96,7 +96,7 @@ class TestModuli(unittest.TestCase):
         r = [x.text.strip() for x in moduli.celle(carico.rows[4]).values()]
         self.assertEqual([x for x in r if x], ["2", "01/08/2026", "DDT 55", "AAH", "320091", "320880", "790"])
         r = [x.text.strip() for x in moduli.celle(scarico.rows[3]).values()]
-        self.assertEqual([x for x in r if x], ["1", "20/08/2026", "Nota di consegna n. 12 del 20/08/2026", "AAH",
+        self.assertEqual([x for x in r if x], ["1", "20/08/2026", "Nota di consegna 12", "AAH",
                                                "320091", "320480", "390"])
 
     def test_righe_in_piu(self):
