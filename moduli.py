@@ -378,10 +378,20 @@ def righe_registri(dati: dict, anno: int) -> dict[str, dict[str, list[dict]]]:
 def righe_contrassegni(dati: dict, anno: int) -> dict[str, list[dict]]:
     r = c.riepiloga(dati, dt.date(anno, 1, 1), dt.date(anno, 12, 31))
     carico = []
+    lotti = dati["iniziali"]["contrassegni"].get("lotti", [])
     for k in r.contrassegni_chiavi:
         quanti = r.contrassegni[k]["iniziale"]
         if quanti:
             f, g = k.split("|")
+            # Serie e numeri delle rimanenze (Impostazioni): solo se i lotti fanno proprio la rimanenza al
+            # 1° gennaio, cioè se nel frattempo non ne sono stati usati (anni dopo il primo).
+            suoi = [x for x in lotti if c.kc(x["formato"], x["gradazione"]) == k]
+            if suoi and sum(x["numero_a"] - x["numero_da"] + 1 for x in suoi) == quanti:
+                for x in suoi:
+                    carico.append({"data": f"01/01/{anno}", "documento": "Rimanenze iniziali", "formato": c.kf(f),
+                                   "quantita": x["numero_a"] - x["numero_da"] + 1, "serie": x.get("serie", ""),
+                                   "da": x["numero_da"], "a": x["numero_a"]})
+                continue
             carico.append({"data": f"01/01/{anno}", "documento": "Rimanenze iniziali",
                            "formato": c.kf(f), "quantita": quanti})
     for m in _movimenti(dati, anno, c.CARICO_CONTRASSEGNI):

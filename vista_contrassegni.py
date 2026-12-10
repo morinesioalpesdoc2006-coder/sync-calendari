@@ -1086,6 +1086,40 @@ def sezione_iniziali(chiave_sezione: str, icona: str, titolo: str, spiegazione: 
     return riquadro
 
 
+COLONNE_LOTTI = ["Formato", "Gradazione", "Serie", "Dal numero", "Al numero"]
+
+
+def tabella_lotti(lotti: list[dict]) -> pd.DataFrame:
+    return pd.DataFrame([{"Formato": c.etichetta_formato(x["formato"]), "Gradazione": c.etichetta_gradazione(
+        x["gradazione"]), "Serie": x.get("serie", ""), "Dal numero": x.get("numero_da"), "Al numero": x.get("numero_a")}
+        for x in lotti], columns=COLONNE_LOTTI)
+
+
+def lotti_da_tabella(df: pd.DataFrame, formati: list[str], gradazioni: list[str]) -> tuple[list[dict], list[str]]:
+    """Le righe scritte da Ed → lotti {formato, gradazione, serie, numero_da, numero_a}; più gli errori."""
+    per_formato = {c.etichetta_formato(f): f for f in formati}
+    per_grado = {c.etichetta_gradazione(g): g for g in gradazioni}
+    lotti, errori = [], []
+    for n, riga in enumerate(df.to_dict("records"), start=1):
+        vuota = all(v is None or (isinstance(v, float) and pd.isna(v)) or str(v).strip() == "" for v in riga.values())
+        if vuota:
+            continue
+        try:
+            da, a = int(riga["Dal numero"]), int(riga["Al numero"])
+        except (TypeError, ValueError):
+            errori.append(f"Riga {n}: scrivi il primo e l'ultimo numero.")
+            continue
+        if a < da:
+            errori.append(f"Riga {n}: l'ultimo numero è più piccolo del primo.")
+            continue
+        if riga.get("Formato") not in per_formato or riga.get("Gradazione") not in per_grado:
+            errori.append(f"Riga {n}: scegli formato e gradazione.")
+            continue
+        lotti.append({"formato": per_formato[riga["Formato"]], "gradazione": per_grado[riga["Gradazione"]],
+                      "serie": str(riga.get("Serie") or "").strip().upper(), "numero_da": da, "numero_a": a})
+    return lotti, errori
+
+
 def vista_impostazioni(dati: dict) -> None:
     ini = dati["iniziali"]
     st.caption("Rimanenze da cui partono i registri. Gli acquisti, le lavorazioni e gli scarichi successivi si "
@@ -1132,6 +1166,20 @@ def vista_impostazioni(dati: dict) -> None:
                     contr[k] = col.number_input(c.etichetta_contrassegno(k), min_value=0, step=1,
                                                 value=int(ini["contrassegni"]["quantita"].get(k, 0)),
                                                 key=f"ini_c{k}")
+            # Ed (10/12/2026): serie e numeri dei contrassegni in rimanenza, per il modulo ufficiale
+            st.markdown("**Serie e numeri** (una riga per lotto: es. serie AAH dal 320091 al 320880)")
+            tabella_l = st.data_editor(
+                tabella_lotti(ini["contrassegni"].get("lotti", [])), num_rows="dynamic", hide_index=True,
+                width="stretch", key="ini_lotti", column_config={
+                    "Formato": st.column_config.SelectboxColumn(
+                        options=[c.etichetta_formato(f) for f in formati], required=True),
+                    "Gradazione": st.column_config.SelectboxColumn(
+                        options=[c.etichetta_gradazione(g) for g in gradazioni], required=True),
+                    "Serie": st.column_config.TextColumn(max_chars=10),
+                    "Dal numero": st.column_config.NumberColumn(min_value=0, step=1, format="%d"),
+                    "Al numero": st.column_config.NumberColumn(min_value=0, step=1, format="%d")})
+            st.caption("I pezzi di ogni lotto si contano da soli (ultimo − primo + 1); in tutto devono fare la "
+                       "rimanenza scritta sopra per quel formato e quella gradazione.")
 
         with sezione_iniziali("prodotto", "water_drop", "Prodotto finito", "Litri pronti da imbottigliare, per "
                               "gradazione."):
@@ -1159,16 +1207,27 @@ def vista_impostazioni(dati: dict) -> None:
             if not nuovi_formati or not nuove_grad:
                 st.error("Serve almeno un formato e una gradazione.")
                 return
+            lotti, errori = lotti_da_tabella(tabella_l, formati, gradazioni)
+            if errori:
+                st.error("Serie e numeri dei contrassegni:\n" + "\n".join(f"- {e}" for e in errori))
+                return
             dati["formati"], dati["gradazioni"] = sorted(nuovi_formati), sorted(nuove_grad)
             dati["ditta"] = {"nome": nome_ditta.strip(), "deposito": deposito.strip(), "codice": codice.strip().upper()}
             iso = lambda d: d.isoformat() if d else None  # noqa: E731
             dati["iniziali"] = {
                 "alcol": {"data": iso(d_alcol), "litri": alcol, "grado": grado_ini},
                 "bottiglie": {"data": iso(d_bott), "quantita": {f: n for f, n in bott.items() if n}},
-                "contrassegni": {"data": iso(d_contr), "quantita": {k: n for k, n in contr.items() if n}},
+                "contrassegni": {"data": iso(d_contr), "quantita": {k: n for k, n in contr.items() if n},
+                                 "lotti": lotti},
                 "prodotto": {"data": iso(d_prod), "litri": {g: l for g, l in prod.items() if l}},
             }
-            salva(dati, "Rimanenze iniziali e impostazioni salvate.")
+            diversi = [c.etichetta_contrassegno(k) for k, n in contr.items()
+                       if any(c.kc(x["formato"], x["gradazione"]) == k for x in lotti)
+                       and sum(x["numero_a"] - x["numero_da"] + 1 for x in lotti
+                               if c.kc(x["formato"], x["gradazione"]) == k) != n]
+            salva(dati, "Rimanenze iniziali e impostazioni salvate." + (
+                " Attenzione: per " + ", ".join(diversi) + " i numeri dei lotti non fanno la rimanenza scritta."
+                if diversi else ""))
     st.caption(f"I dati sono salvati {archivio().descrizione}.")
 
 

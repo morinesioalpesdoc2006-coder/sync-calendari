@@ -99,6 +99,31 @@ class TestModuli(unittest.TestCase):
         self.assertEqual([x for x in r if x], ["1", "20/08/2026", "Nota di consegna 12", "AAH",
                                                "320091", "320480", "390"])
 
+    def test_rimanenze_con_serie(self):
+        """Ed: serie e numeri anche per le rimanenze iniziali; se i lotti non fanno la rimanenza, senza serie."""
+        self.dati["iniziali"]["contrassegni"]["lotti"] = [
+            {"formato": "0.03", "gradazione": "21", "serie": "AFP", "numero_da": 712282, "numero_a": 712285},
+            {"formato": "0.03", "gradazione": "21", "serie": "ACH", "numero_da": 282601, "numero_a": 282606}]
+        doc, _ = self.apri("contrassegni")
+        carico = moduli.tabelle_dati(doc)[0]
+        righe = [[x.text.strip() for x in moduli.celle(carico.rows[i]).values() if x.text.strip()] for i in (3, 4)]
+        self.assertEqual(righe[0], ["1", "01/01/2026", "Rimanenze iniziali", "AFP", "712282", "712285", "4"])
+        self.assertEqual(righe[1], ["2", "01/01/2026", "Rimanenze iniziali", "ACH", "282601", "282606", "6"])
+        self.dati["iniziali"]["contrassegni"]["lotti"].pop()
+        doc, _ = self.apri("contrassegni")
+        r = [x.text.strip() for x in moduli.celle(moduli.tabelle_dati(doc)[0].rows[3]).values() if x.text.strip()]
+        self.assertEqual(r, ["1", "01/01/2026", "Rimanenze iniziali", "10"])
+
+    def test_lotti_dalla_tabella(self):
+        import pandas as pd
+        import vista_contrassegni as v
+        df = pd.DataFrame([["L 0,5", "36%", "aah", 320091, 320880], [None, None, "", None, None],
+                           ["L 0,5", "36%", "X", 10, 5]], columns=v.COLONNE_LOTTI)
+        lotti, errori = v.lotti_da_tabella(df, ["0.5"], ["36"])
+        self.assertEqual(lotti, [{"formato": "0.5", "gradazione": "36", "serie": "AAH", "numero_da": 320091,
+                                  "numero_a": 320880}])
+        self.assertEqual(len(errori), 1)
+
     def test_righe_in_piu(self):
         """Più movimenti di quante righe ha il modello: si aggiungono righe all'ultimo foglio."""
         self.dati["movimenti"] += [c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2026, 9, 1), litri=1.0, grado=96.0)
