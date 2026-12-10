@@ -388,7 +388,7 @@ class TestRimanenzeBloccate(unittest.TestCase):
         litri = next(n for n in at.number_input if n.label == "Litri idrati")
         self.assertFalse(litri.disabled)
         litri.set_value(40.0)
-        next(b for b in at.button if b.label == "Salva la rimanenza iniziale").click().run()
+        next(b for b in at.button if b.label == "Salva le rimanenze iniziali").click().run()
         self.assertFalse(at.exception)
         self.assertEqual(self.salvati()["iniziali"]["alcol"]["litri"], 40.0)
 
@@ -398,9 +398,40 @@ class TestRimanenzeBloccate(unittest.TestCase):
         litri = next(n for n in at.number_input if n.label == "Litri idrati")
         self.assertFalse(litri.disabled)
         litri.set_value(55.0)
-        next(b for b in at.button if b.label == "Salva la rimanenza iniziale").click().run()
+        next(b for b in at.button if b.label == "Salva le rimanenze iniziali").click().run()
         self.assertFalse(at.exception)
         self.assertEqual(self.salvati()["iniziali"]["alcol"]["litri"], 55.0)
+
+    def test_blocca_e_sblocca(self):
+        """Ed (10/12/2026): una volta caricate le rimanenze iniziali si bloccano (per non perderle) e si sbloccano."""
+        at = self.apri(contr_rimanenza="alcol", contr_ritorno="Registri")
+        next(n for n in at.number_input if n.label == "Litri idrati").set_value(60.0)
+        next(b for b in at.button if b.label == "Salva le rimanenze iniziali").click().run()
+        self.assertFalse(at.exception)
+        salvati = self.salvati()
+        self.assertEqual(salvati["iniziali"]["alcol"]["litri"], 60.0)
+        self.assertTrue(salvati["blocchi_iniziali"]["alcol"])          # bloccate subito (casella già spuntata)
+        at = self.apri(contr_rimanenza="alcol", contr_ritorno="Registri")
+        self.assertTrue(next(n for n in at.number_input if n.label == "Litri idrati").disabled)
+        self.assertFalse(any(b.label == "Salva le rimanenze iniziali" for b in at.button))
+        next(b for b in at.button if b.label == "Sblocca").click().run()
+        self.assertFalse(at.exception)
+        self.assertFalse(self.salvati()["blocchi_iniziali"]["alcol"])
+        self.assertEqual(self.salvati()["iniziali"]["alcol"]["litri"], 60.0)     # sbloccare non cambia i dati
+        at = self.apri(contr_rimanenza="alcol", contr_ritorno="Registri")
+        self.assertFalse(next(n for n in at.number_input if n.label == "Litri idrati").disabled)
+        next(b for b in at.button if b.label == "Blocca senza cambiare").click().run()
+        self.assertTrue(self.salvati()["blocchi_iniziali"]["alcol"])
+
+    def test_per_cominciare_salta_le_bloccate(self):
+        dati = self.salvati()
+        dati["blocchi_iniziali"] = {"alcol": True}
+        self.file.write_text(json.dumps(dati), encoding="utf-8")
+        at = self.apri(contr_iniziali=True, contr_ritorno="Situazione")
+        self.assertTrue(next(n for n in at.number_input if n.label == "Litri idrati").disabled)
+        next(b for b in at.button if b.label == "Salva le rimanenze iniziali").click().run()
+        self.assertFalse(at.exception)
+        self.assertEqual(self.salvati()["iniziali"]["alcol"]["litri"], 25.0)
 
     def test_senza_movimenti_si_scrivono(self):
         dati = self.salvati()

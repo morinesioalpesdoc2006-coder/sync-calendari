@@ -256,7 +256,8 @@ QUADRETTO_MODIFICA_RETTIFICA = (
     "giacenza.</li></ul></div>")
 
 
-def inserisci_a_mano(registro: str, tipo: str, giacenza: bool = True, note: tuple[str, ...] = ()) -> None:
+def inserisci_a_mano(registro: str, tipo: str, giacenza: bool = True, note: tuple[str, ...] = (),
+                     dati: dict | None = None) -> None:
     """In fondo a un registro, le note e i pulsanti per scrivere a mano i suoi dati (quelli che nell'Excel non sono
     formule): la rimanenza iniziale, il movimento del registro, la modifica di quanto inserito e, se il registro
     ha una giacenza, la rettifica (rotture, cali, contrassegni deteriorati o smarriti, conteggio di inventario)."""
@@ -264,10 +265,11 @@ def inserisci_a_mano(registro: str, tipo: str, giacenza: bool = True, note: tupl
     st.markdown("**Note**" + "".join(f"\n- {r}" for r in note))
     st.html(QUADRETTO_MODIFICA_RETTIFICA)
     with st.container(horizontal=True, key=f"inserisci-{registro}"):     # sul telefono uno sotto l'altro
-        if giacenza:   # Ed (10/12/2026): prima la rimanenza iniziale, poi il movimento. Si scrive (o corregge)
-            # sempre da qui, anche dopo aver registrato dei movimenti.
-            st.button("Rimanenza iniziale", key=f"ini-{registro}", icon=":material/edit:", on_click=apri_rimanenza,
-                      args=(registro,), width="stretch")
+        if giacenza:   # Ed (10/12/2026): primo pulsante, sempre presente (anche dopo i movimenti); col lucchetto
+            # se le rimanenze iniziali di questo registro sono bloccate
+            st.button("Rimanenze iniziali", key=f"ini-{registro}",
+                      icon=":material/lock:" if dati is not None and bloccata(dati, registro) else ":material/edit:",
+                      on_click=apri_rimanenza, args=(registro,), width="stretch")
         st.button(c.NOMI_TIPI[tipo], key=f"ins-{registro}", icon=":material/add:", on_click=apri_registra,
                   args=(tipo, "Registri"), width="stretch")
         st.button("Modifica", key=f"mod-{registro}", icon=":material/edit_note:", on_click=apri_modifica,
@@ -317,7 +319,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
             righe["Rettifiche (±)"] = [a["rettifiche"], a["rettifiche_anidri"], ""]
         righe["Rimanenza finale"] = [a["finale"], a["finale_anidri"], "OK" if a["finale"] >= 0 else "Sotto zero"]
         tabelle.append(("Alcol – riepilogo (litri)", tabella_registro(righe, ["Litri idrati", "Litri anidri", "Esito"])))
-        inserisci_a_mano("alcol", c.ACQUISTO_ALCOL, note=(
+        inserisci_a_mano("alcol", dati=dati, tipo=c.ACQUISTO_ALCOL, note=(
             "**Litri idrati** = litri di alcol come acquistato; **Grado** = % di alcol (di solito 96).",
             "**Litri anidri** = litri idrati × grado / 100, calcolati da soli.",))
 
@@ -328,7 +330,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                 ("Rimanenza finale", "finale")]
         tabelle.append(("Bottiglie (pezzi)",
                         tabella_registro({v: [r.bottiglie[f][k] for f in r.formati] for v, k in voci}, F, 0)))
-        inserisci_a_mano("bottiglie", c.CARICO_BOTTIGLIE, note=(
+        inserisci_a_mano("bottiglie", dati=dati, tipo=c.CARICO_BOTTIGLIE, note=(
             "**Scaricate** si compila da solo: sono le bottiglie del registro **Scarichi** (tabella In bottiglie), "
             "stessa capacità, **senza distinguere la gradazione** (si sommano 21% e 36%). Es. 20 bottiglie da 0,5 L "
             "al 21% + 10 al 36% = 30 bottiglie da 0,5 L scaricate.",
@@ -348,7 +350,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                 if k == "acquisti":     # Ed (10/12/2026): la serie degli acquisti, che non entra nei totali
                     righe_g[RIGA_SERIE] = [c.serie_contrassegno(dati, c.kc(f, g)) for f in r.formati]
             tabelle.append((f"Contrassegni {c.etichetta_gradazione(g)} (pezzi)", tabella_registro(righe_g, F, 0)))
-        inserisci_a_mano("contrassegni", c.CARICO_CONTRASSEGNI, note=(
+        inserisci_a_mano("contrassegni", dati=dati, tipo=c.CARICO_CONTRASSEGNI, note=(
             "**Serie** si scrive a mano in **Acquisto contrassegni** (o nella rimanenza iniziale) e qui compare "
             "da sola. Se è sbagliata si corregge con **Modifica**. **Non entra nei totali**: serve per i registri "
             "ufficiali.",
@@ -396,7 +398,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
         tabelle.append(("Prodotto finito (litri)",
                         tabella_registro({v: [r.prodotto[g][k] for g in r.gradazioni] for v, k in voci}, G)))
         # Ed (10/12/2026)
-        inserisci_a_mano("prodotto", c.PRODUZIONE, note=(
+        inserisci_a_mano("prodotto", dati=dati, tipo=c.PRODUZIONE, note=(
             "**di cui litri anidri** = Prodotto × gradazione / 100: l'alcol contenuto nel prodotto finito di "
             "nuova produzione. È una parte del Prodotto, non si somma nel Totale.",
             "L'**Alcol L** del Semilavorato deve essere sempre uguale o maggiore dei **Litri anidri** del Prodotto "
@@ -1196,6 +1198,16 @@ NOTE_IMPOSTAZIONI = (
     "</ul></div>")
 
 
+def bloccata(dati: dict, gruppo: str) -> bool:
+    """Ed (10/12/2026): le rimanenze iniziali di un registro, una volta caricate, si possono bloccare (e sbloccare)
+    per non cancellarle o cambiarle per sbaglio. Stato in `dati["blocchi_iniziali"][gruppo]`."""
+    return bool(dati.get("blocchi_iniziali", {}).get(gruppo))
+
+
+def imposta_blocco(dati: dict, gruppo: str, bloccare: bool) -> None:
+    dati.setdefault("blocchi_iniziali", {})[gruppo] = bloccare
+
+
 def campi_rimanenza(dati: dict, gruppo: str, formati: list[str], gradazioni: list[str], bloccato: bool = False,
                     pre: str = "ini"):
     """Campi della rimanenza iniziale di un registro, già compilati. Restituisce una funzione che, al
@@ -1204,7 +1216,7 @@ def campi_rimanenza(dati: dict, gruppo: str, formati: list[str], gradazioni: lis
     icona, spiegazione = SPIEGAZIONI_RIMANENZA[gruppo]
     with sezione_iniziali(f"{pre}-{gruppo}", icona, GRUPPI_RIMANENZA[gruppo], spiegazione):
         if bloccato:
-            st.caption(f"Bloccata: si corregge solo con «Modifica» nel registro {GRUPPI_RIMANENZA[gruppo]}.")
+            st.caption("Bloccata: per cambiarla tocca «Sblocca» nel registro, alla voce «Rimanenze iniziali».")
         valore = dt.date.fromisoformat(ini["data"]) if ini.get("data") else None
         nome = "prodotto finito" if gruppo == "prodotto" else gruppo
         if gruppo == "alcol":
@@ -1272,21 +1284,40 @@ def campi_rimanenza(dati: dict, gruppo: str, formati: list[str], gradazioni: lis
 
 
 def modulo_rimanenza(dati: dict, gruppo: str) -> None:
-    """La rimanenza iniziale di un registro: dal pulsante «Rimanenza iniziale» del registro o da Modifica. Ed
-    (10/12/2026): si scrive e si corregge sempre, anche dopo aver registrato dei movimenti."""
+    """La rimanenza iniziale di un registro: dal pulsante «Rimanenze iniziali» del registro o da Modifica. Ed
+    (10/12/2026): si scrive e si corregge sempre, anche dopo aver registrato dei movimenti; una volta caricata si
+    può bloccare (campi grigi, niente salvataggio) e sbloccare."""
     formati = [c.kf(f) for f in dati["formati"]]
     gradazioni = [c.kg(g) for g in dati["gradazioni"]]
+    nome = GRUPPI_RIMANENZA[gruppo]
+    if bloccata(dati, gruppo):
+        stile_info = "Rimanenze iniziali **bloccate**: non si possono cambiare né cancellare per sbaglio. Per " \
+                     "correggerle tocca «Sblocca»."
+        st.info(stile_info, icon=":material/lock:")
+        campi_rimanenza(dati, gruppo, formati, gradazioni, bloccato=True, pre="modini")
+        with st.container(key=f"conferma-sblocca-{gruppo}"):
+            if st.button("Sblocca", key=f"sblocca-{gruppo}", icon=":material/lock_open:", width="stretch"):
+                imposta_blocco(dati, gruppo, False)
+                salva(dati, f"Rimanenze iniziali {nome} sbloccate: ora si possono cambiare.")
+        return
     st.info("Cambiando la rimanenza iniziale si ricalcolano tutte le giacenze del registro da quella data. Per "
             "le differenze reali (rotture, cali, contrassegni persi) usa invece «Rettifica».", icon=":material/info:")
     with st.form(f"mod_ini_{gruppo}"):
         costruisci = campi_rimanenza(dati, gruppo, formati, gradazioni, pre="modini")
-        if st.form_submit_button("Salva la rimanenza iniziale", type="primary"):
+        blocca_dopo = st.checkbox("Bloccale dopo il salvataggio (consigliato)", value=True, key=f"modini_blocca_{gruppo}")
+        if st.form_submit_button("Salva le rimanenze iniziali", type="primary"):
             valore, errori, avvisi = costruisci()
             if errori:
                 st.error("\n".join(f"- {e}" for e in errori))
                 return
             dati["iniziali"][gruppo] = valore
-            salva(dati, f"Rimanenza iniziale {GRUPPI_RIMANENZA[gruppo]} salvata." + "".join(f" {a}" for a in avvisi))
+            imposta_blocco(dati, gruppo, blocca_dopo)
+            salva(dati, f"Rimanenze iniziali {nome} salvate" + (" e bloccate." if blocca_dopo else ".")
+                  + "".join(f" {a}" for a in avvisi))
+    if dati["iniziali"][gruppo].get("data"):     # già caricate ma sbloccate: si possono richiudere senza cambiarle
+        if st.button("Blocca senza cambiare", key=f"blocca-{gruppo}", icon=":material/lock:", width="stretch"):
+            imposta_blocco(dati, gruppo, True)
+            salva(dati, f"Rimanenze iniziali {nome} bloccate.")
 
 
 def vista_ditta_formati(dati: dict) -> None:
@@ -1334,17 +1365,24 @@ def vista_rimanenze_iniziali(dati: dict) -> None:
     formati = [c.kf(f) for f in dati["formati"]]
     gradazioni = [c.kg(g) for g in dati["gradazioni"]]
     with st.form("contr_rimanenze_iniziali"):
-        costruisci = {g: campi_rimanenza(dati, g, formati, gradazioni) for g in GRUPPI_RIMANENZA}
+        costruisci = {g: campi_rimanenza(dati, g, formati, gradazioni, bloccato=bloccata(dati, g))
+                      for g in GRUPPI_RIMANENZA}
+        blocca_dopo = st.checkbox("Bloccale dopo il salvataggio (consigliato)", value=True, key="ini_blocca")
         if st.form_submit_button("Salva le rimanenze iniziali", type="primary"):
             nuove, avvisi = {}, []
             for g, fn in costruisci.items():
+                if bloccata(dati, g):          # bloccate: restano come sono
+                    continue
                 valore, errori, attenzione = fn()
                 if errori:
                     st.error(f"{GRUPPI_RIMANENZA[g]}:\n" + "\n".join(f"- {e}" for e in errori))
                     return
                 nuove[g], avvisi = valore, avvisi + attenzione
             dati["iniziali"].update(nuove)
-            salva(dati, "Rimanenze iniziali salvate." + "".join(f" {a}" for a in avvisi))
+            for g in nuove:
+                imposta_blocco(dati, g, blocca_dopo)
+            salva(dati, "Rimanenze iniziali salvate" + (" e bloccate." if blocca_dopo else ".")
+                  + "".join(f" {a}" for a in avvisi))
     st.caption("Formati e gradazioni si scelgono in Registri → Strumenti → «Dati della ditta e formati».")
 
 
@@ -1567,7 +1605,7 @@ def mostra(id_drive: str | None = None, credenziali: str | None = None, copia_ex
             st.subheader("Registra un movimento")
             vista_registra(copy.deepcopy(dati))
         elif (gruppo := st.session_state.get("contr_rimanenza")) in GRUPPI_RIMANENZA:
-            st.subheader(f"Rimanenza iniziale · {GRUPPI_RIMANENZA[gruppo]}")
+            st.subheader(f"Rimanenze iniziali · {GRUPPI_RIMANENZA[gruppo]}")
             modulo_rimanenza(copy.deepcopy(dati), gruppo)
         elif registro := st.session_state.get("contr_modifica"):
             st.subheader(f"Modifica · {NOMI_REGISTRI[registro]}")
