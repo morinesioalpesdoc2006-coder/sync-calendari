@@ -98,7 +98,7 @@ h1 {{ font-size: 2.3rem !important; }}
 .st-key-casa-home .stPageLink a:hover p {{ text-decoration: underline; }}
 .st-key-casa-home {{ margin-bottom: -0.6rem; }}
 /* Lo stesso «← Indietro» come pulsante (dal calendario di una camera all'elenco delle camere; nei Contrassegni
-   da Registra / Modifica / Impostazioni ai registri): contenitori con chiave "indietro-…" */
+   da Registra / Modifica / Rimanenza iniziale ai registri): contenitori con chiave "indietro-…" */
 [class*="st-key-indietro-"] .stButton button[kind="secondary"] {{ min-height: 2.4rem; border: none;
   background: transparent; padding: 0.2rem 0.1rem; width: auto; box-shadow: none; }}
 [class*="st-key-indietro-"] .stButton button p,

@@ -11,7 +11,7 @@ Richiesta di Ed (10/12/2026): oltre ai registri come sono nel cruscotto, scarica
 Il registro Bottiglie non serve.
 
 I modelli (cartella `modelli/`) sono i moduli di Ed senza dati: la ditta, il deposito, il codice ditta e l'anno
-sono segnaposto («DITTA», «DEPOSITO», «CODICE_DITTA», «ANNO») e si riempiono con i dati delle Impostazioni (il
+sono segnaposto («DITTA», «DEPOSITO», «CODICE_DITTA», «ANNO») e si riempiono con i «Dati della ditta e formati» (il
 repository è pubblico: i dati della ditta stanno solo nell'archivio dei Contrassegni).
 """
 from __future__ import annotations
@@ -385,7 +385,7 @@ def righe_contrassegni(dati: dict, anno: int) -> dict[str, list[dict]]:
         quanti = r.contrassegni[k]["iniziale"]
         if quanti:
             f, g = k.split("|")
-            # Serie e numeri delle rimanenze (Impostazioni): solo se i lotti fanno proprio la rimanenza al
+            # Serie e numeri delle rimanenze (Rimanenza iniziale): solo se i lotti fanno proprio la rimanenza al
             # 1° gennaio, cioè se nel frattempo non ne sono stati usati (anni dopo il primo).
             suoi = [x for x in lotti if c.kc(x["formato"], x["gradazione"]) == k]
             if suoi and sum(x["numero_a"] - x["numero_da"] + 1 for x in suoi) == quanti:
@@ -473,13 +473,13 @@ def compila_contrassegni(doc, righe: dict[str, list[dict]]) -> list[str]:
 # --------------------------------------------------------------------------- #
 def dati_mancanti(chiave: str, dati: dict, anno: int) -> list[str]:
     """Ed (10/12/2026): cosa manca per compilare bene il modulo, da dire PRIMA di scaricarlo. Ogni voce dice dove
-    si rimedia (Modifica, Impostazioni)."""
+    si rimedia (Modifica, Rimanenza iniziale, Dati della ditta e formati)."""
     mancano = []
     ditta = dati.get("ditta", {})
     vuoti = [nome for campo, nome in (("nome", "denominazione"), ("deposito", "deposito"), ("codice", "codice ditta"))
              if not ditta.get(campo)]
     if vuoti:
-        mancano.append(f"Dati della ditta: {', '.join(vuoti)} (Strumenti → Impostazioni).")
+        mancano.append(f"Dati della ditta: {', '.join(vuoti)} (Registri → Strumenti → Dati della ditta e formati).")
 
     def acquisti_alcol():
         for m in _movimenti(dati, anno, c.ACQUISTO_ALCOL):
@@ -517,7 +517,7 @@ def dati_mancanti(chiave: str, dati: dict, anno: int) -> list[str]:
             if buchi:
                 quale = ("Rimanenze iniziali" if x.get("documento") == "Rimanenze iniziali"
                          else f"Acquisto del {x['data']}")
-                dove = ("Modifica → Rimanenza iniziale" if quale == "Rimanenze iniziali" else "Modifica")
+                dove = ("pulsante Rimanenza iniziale del registro" if quale == "Rimanenze iniziali" else "Modifica")
                 mancano.append(f"Contrassegni – {quale}, {etichetta}: manca {' e '.join(buchi)} ({dove}).")
         for x in righe["scarico"]:
             buchi = [n for campo, n in (("serie", "serie"), ("da", "numeri dei contrassegni usati"))
@@ -545,7 +545,7 @@ def compila(chiave: str, dati: dict, anno: int) -> tuple[bytes, list[str]]:
         avvisi = (compila_fogli(sezioni["carico"], righe["carico"])
                   + compila_fogli(sezioni["scarico"], righe["scarico"], formati if chiave == "condizionato" else None))
     if not all(ditta.get(v) for v in SEGNAPOSTO.values()):
-        avvisi.append("Mancano i dati della ditta: inseriscili in Registri → Impostazioni.")
+        avvisi.append("Mancano i dati della ditta: inseriscili in Registri → Strumenti → Dati della ditta e formati.")
     doc.core_properties.author = doc.core_properties.last_modified_by = "Alpes d'OC – Cruscotto"
     buffer = io.BytesIO()
     doc.save(buffer)

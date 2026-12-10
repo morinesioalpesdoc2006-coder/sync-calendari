@@ -334,8 +334,8 @@ class TestSerieNelRegistro(unittest.TestCase):
 
 
 class TestRimanenzeBloccate(unittest.TestCase):
-    """Ed (10/12/2026): dopo il primo movimento le Impostazioni non cambiano le rimanenze iniziali; si correggono
-    solo con Modifica nel registro."""
+    """Ed (10/12/2026): le rimanenze iniziali si scrivono nel registro («Rimanenza iniziale», anche dopo i movimenti)
+    o da Modifica; «Dati della ditta e formati» non le tocca."""
 
     def setUp(self):
         self.cartella = tempfile.TemporaryDirectory()
@@ -368,12 +368,12 @@ class TestRimanenzeBloccate(unittest.TestCase):
     def salvati(self):
         return json.loads(self.file.read_text(encoding="utf-8"))
 
-    def test_impostazioni_bloccate(self):
-        at = self.apri(contr_iniziali=True, contr_ritorno="Registri")
-        litri = next(n for n in at.number_input if n.label == "Litri idrati")
-        self.assertTrue(litri.disabled)
-        self.assertTrue(any("non modificano i registri" in h.proto.body for h in at.get("html")))
-        at.text_input[2].set_value("Ditta di prova")     # i dati della ditta si cambiano ancora
+    def test_ditta_e_formati_non_toccano_le_rimanenze(self):
+        """Ed (10/12/2026): «Dati della ditta e formati» (ex Impostazioni) non ha più le rimanenze iniziali."""
+        at = self.apri(vista_contrassegni="Registri")
+        self.assertFalse(any(n.label == "Litri idrati" for n in at.number_input))
+        self.assertTrue(any("Qui non si modificano i registri" in h.proto.body for h in at.get("html")))
+        next(x for x in at.text_input if x.label == "Ditta (denominazione)").set_value("Ditta di prova")
         next(b for b in at.button if b.label == "Salva").click().run()
         self.assertFalse(at.exception)
         salvati = self.salvati()

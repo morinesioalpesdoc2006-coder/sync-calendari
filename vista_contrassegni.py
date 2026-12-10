@@ -1173,31 +1173,27 @@ def lotti_da_tabella(df: pd.DataFrame, formati: list[str], gradazioni: list[str]
     return lotti, errori
 
 
-# Ed (10/12/2026): le Impostazioni non devono modificare i registri. Le rimanenze iniziali si scrivono lì solo
-# all'inizio; appena c'è un movimento qui sono bloccate e si scrivono nel registro ("Rimanenza iniziale").
+# Ed (10/12/2026): «Dati della ditta e formati» (prima "Impostazioni") non modifica i registri. Le rimanenze
+# iniziali si scrivono sempre nel registro ("Rimanenza iniziale") o, all'inizio, tutte insieme da "Per cominciare".
 GRUPPI_RIMANENZA = {"alcol": "Alcol", "bottiglie": "Bottiglie", "contrassegni": "Contrassegni",
                     "prodotto": "Prodotto finito"}
 SPIEGAZIONI_RIMANENZA = {"alcol": ("science", "Litri di alcol in magazzino alla data."),
                          "bottiglie": ("wine_bar", "Bottiglie vuote, per formato."),
                          "contrassegni": ("sell", "Contrassegni non ancora usati, per gradazione e formato."),
                          "prodotto": ("water_drop", "Litri pronti da imbottigliare, per gradazione.")}
+TITOLO_DITTA = "Dati della ditta e formati"
 NOTE_IMPOSTAZIONI = (
     '<div class="note-impostazioni"><strong>Note</strong><ul>'
-    "<li><b>Le Impostazioni non modificano i registri.</b> Qui si scelgono formati e gradazioni e si scrivono i "
-    "dati della ditta per i moduli ufficiali: nessuna di queste cose cambia le quantità.</li>"
+    "<li><b>Qui non si modificano i registri.</b> Si scrivono i dati della ditta per i registri ufficiali e si "
+    "scelgono formati e gradazioni: nessuna di queste cose cambia le quantità.</li>"
     "<li>Le <b>rimanenze iniziali</b> (con serie e numeri dei contrassegni) si scrivono e si correggono "
-    "<b>sempre nel registro</b> (Alcol, Bottiglie, Contrassegni o Prodotto finito) con il pulsante <b>«Rimanenza "
+    "<b>nel registro</b> (Alcol, Bottiglie, Contrassegni o Prodotto finito) con il pulsante <b>«Rimanenza "
     "iniziale»</b>, anche dopo aver registrato dei movimenti: le giacenze del registro si ricalcolano da quella "
-    "data. Qui si possono scrivere tutte insieme solo all'inizio, prima del primo movimento.</li>"
+    "data.</li>"
     "<li>Per le <b>differenze reali</b> (rotture, cali, contrassegni persi o in più, conteggio di inventario) usa "
     "<b>Rettifica</b>: resta scritta nel registro con data e causale.</li>"
     "<li>L'alcol non può mai andare sotto zero, nemmeno correggendo la rimanenza iniziale.</li>"
     "</ul></div>")
-
-
-def rimanenze_bloccate(dati: dict) -> bool:
-    """Le rimanenze iniziali si bloccano (in Impostazioni) appena è registrato un movimento."""
-    return bool(dati["movimenti"])
 
 
 def campi_rimanenza(dati: dict, gruppo: str, formati: list[str], gradazioni: list[str], bloccato: bool = False,
@@ -1293,15 +1289,20 @@ def modulo_rimanenza(dati: dict, gruppo: str) -> None:
             salva(dati, f"Rimanenza iniziale {GRUPPI_RIMANENZA[gruppo]} salvata." + "".join(f" {a}" for a in avvisi))
 
 
-def vista_impostazioni(dati: dict) -> None:
-    ini = dati["iniziali"]
-    if rimanenze_bloccate(dati):
-        st.caption("Formati, gradazioni e dati della ditta. Le rimanenze iniziali si scrivono nel registro, con il "
-                   "pulsante «Rimanenza iniziale» (vedi le note in fondo).")
-    else:
-        st.caption("Rimanenze da cui partono i registri. Gli acquisti, le lavorazioni e gli scarichi successivi si "
-                   "registrano come movimenti.")
+def vista_ditta_formati(dati: dict) -> None:
+    """«Dati della ditta e formati» (Ed, 10/12/2026: prima "Impostazioni", con dentro anche le rimanenze iniziali,
+    che ora stanno solo nei registri): dati della ditta per i registri ufficiali, formati e gradazioni."""
+    st.caption("I dati della ditta per i registri ufficiali e i formati e le gradazioni che usi. Le rimanenze "
+               "iniziali si scrivono nei registri (vedi le note in fondo).")
     with st.form("contr_impostazioni"):
+        ditta = dati.get("ditta", {})
+        with sezione_iniziali("ditta", "badge", "Dati della ditta", "Per i registri ufficiali compilati (copertina e "
+                              "piè di pagina di ogni foglio)."):
+            nome_ditta = st.text_input("Ditta (denominazione)", ditta.get("nome", ""))
+            c1, c2 = st.columns([2, 1])
+            deposito = c1.text_input("Deposito sito in", ditta.get("deposito", ""),
+                                     placeholder="Comune (provincia) – via e numero")
+            codice = c2.text_input("Codice ditta", ditta.get("codice", ""))
         with sezione_iniziali("impostazioni", "tune", "Formati e gradazioni",
                               "Le capienze delle bottiglie e le gradazioni che usi."):
             c1, c2 = st.columns(2)
@@ -1309,21 +1310,6 @@ def vista_impostazioni(dati: dict) -> None:
                                         "; ".join(c.numero(f, 3) for f in dati["formati"]))
             grad_txt = c2.text_input("Gradazioni del prodotto finito (%, separate da ;)",
                                      "; ".join(c.numero(g) for g in dati["gradazioni"]))
-        formati = [c.kf(f) for f in dati["formati"]]
-        gradazioni = [c.kg(g) for g in dati["gradazioni"]]
-
-        bloccate = rimanenze_bloccate(dati)
-        costruisci = {g: campi_rimanenza(dati, g, formati, gradazioni, bloccato=bloccate) for g in GRUPPI_RIMANENZA}
-
-        ditta = dati.get("ditta", {})
-        with sezione_iniziali("ditta", "badge", "Dati della ditta", "Per i moduli ufficiali compilati (copertina e "
-                              "piè di pagina di ogni foglio)."):
-            nome_ditta = st.text_input("Ditta (denominazione)", ditta.get("nome", ""))
-            c1, c2 = st.columns([2, 1])
-            deposito = c1.text_input("Deposito sito in", ditta.get("deposito", ""),
-                                     placeholder="Comune (provincia) – via e numero")
-            codice = c2.text_input("Codice ditta", ditta.get("codice", ""))
-
         if st.form_submit_button("Salva", type="primary"):
             try:
                 nuovi_formati, nuove_grad = leggi_numeri(formati_txt), leggi_numeri(grad_txt)
@@ -1333,21 +1319,33 @@ def vista_impostazioni(dati: dict) -> None:
             if not nuovi_formati or not nuove_grad:
                 st.error("Serve almeno un formato e una gradazione.")
                 return
-            nuove, avvisi = {}, []
-            if not bloccate:          # bloccate: le rimanenze restano come sono, si cambiano solo con Modifica
-                for g, fn in costruisci.items():
-                    valore, errori, attenzione = fn()
-                    if errori:
-                        st.error(f"{GRUPPI_RIMANENZA[g]}:\n" + "\n".join(f"- {e}" for e in errori))
-                        return
-                    nuove[g], avvisi = valore, avvisi + attenzione
             dati["formati"], dati["gradazioni"] = sorted(nuovi_formati), sorted(nuove_grad)
             dati["ditta"] = {"nome": nome_ditta.strip(), "deposito": deposito.strip(), "codice": codice.strip().upper()}
-            dati["iniziali"].update(nuove)
-            salva(dati, ("Impostazioni salvate." if bloccate else "Rimanenze iniziali e impostazioni salvate.")
-                  + "".join(f" {a}" for a in avvisi))
+            salva(dati, "Dati della ditta e formati salvati.")
     st.html(NOTE_IMPOSTAZIONI)
     st.caption(f"I dati sono salvati {archivio().descrizione}.")
+
+
+def vista_rimanenze_iniziali(dati: dict) -> None:
+    """«Per cominciare»: tutte le rimanenze iniziali insieme (alcol, bottiglie, contrassegni, prodotto finito). Le
+    stesse si scrivono e si correggono anche una per una dal registro («Rimanenza iniziale»)."""
+    st.caption("Le rimanenze da cui partono i registri. Poi registra acquisti, lavorazioni e scarichi come "
+               "movimenti. Puoi sempre cambiarle dal registro, con il pulsante «Rimanenza iniziale».")
+    formati = [c.kf(f) for f in dati["formati"]]
+    gradazioni = [c.kg(g) for g in dati["gradazioni"]]
+    with st.form("contr_rimanenze_iniziali"):
+        costruisci = {g: campi_rimanenza(dati, g, formati, gradazioni) for g in GRUPPI_RIMANENZA}
+        if st.form_submit_button("Salva le rimanenze iniziali", type="primary"):
+            nuove, avvisi = {}, []
+            for g, fn in costruisci.items():
+                valore, errori, attenzione = fn()
+                if errori:
+                    st.error(f"{GRUPPI_RIMANENZA[g]}:\n" + "\n".join(f"- {e}" for e in errori))
+                    return
+                nuove[g], avvisi = valore, avvisi + attenzione
+            dati["iniziali"].update(nuove)
+            salva(dati, "Rimanenze iniziali salvate." + "".join(f" {a}" for a in avvisi))
+    st.caption("Formati e gradazioni si scelgono in Registri → Strumenti → «Dati della ditta e formati».")
 
 
 # --------------------------------------------------------------------------- #
@@ -1399,7 +1397,7 @@ def apri_rimanenza(gruppo: str) -> None:
 
 
 def apri_iniziali(ritorno: str = "Situazione") -> None:
-    """Apre le rimanenze iniziali (le stesse di Registri → Strumenti → Impostazioni) a schermo intero."""
+    """«Per cominciare»: tutte le rimanenze iniziali insieme, a schermo intero."""
     st.session_state.update(contr_iniziali=True, contr_ritorno=ritorno, contr_in_cima=True)
 
 
@@ -1576,7 +1574,7 @@ def mostra(id_drive: str | None = None, credenziali: str | None = None, copia_ex
             vista_modifica(copy.deepcopy(dati), registro)
         else:
             st.subheader("Rimanenze iniziali")
-            vista_impostazioni(copy.deepcopy(dati))
+            vista_rimanenze_iniziali(copy.deepcopy(dati))
         return
 
     if dopo := st.session_state.pop("contr_vista_dopo", None):   # dopo un salvataggio: la vista di partenza
@@ -1601,5 +1599,5 @@ def mostra(id_drive: str | None = None, credenziali: str | None = None, copia_ex
             st.html('<div class="cs-sezione">Strumenti</div>')
             with st.expander("**Andamento % alcol** dell'alcolato", icon=":material/show_chart:"):
                 vista_percentuale(dati)
-            with st.expander("**Impostazioni** · rimanenze iniziali, formati, gradazioni", icon=":material/tune:"):
-                vista_impostazioni(copy.deepcopy(dati))
+            with st.expander(f"**{TITOLO_DITTA}** · anagrafica, formati, gradazioni", icon=":material/badge:"):
+                vista_ditta_formati(copy.deepcopy(dati))
