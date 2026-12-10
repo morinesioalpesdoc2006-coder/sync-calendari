@@ -287,7 +287,8 @@ def _app_contrassegni():
 
 
 class TestSerieNelRegistro(unittest.TestCase):
-    """Ed (10/12/2026): nel registro Contrassegni una riga Serie, scritta a mano nella tabella, fuori dai totali."""
+    """Ed (10/12/2026): nel registro Contrassegni una riga Serie fuori dai totali, solo da leggere: la serie si
+    scrive in Acquisto contrassegni e si corregge con Modifica."""
 
     def setUp(self):
         self.dati = c.dati_vuoti()
@@ -299,8 +300,8 @@ class TestSerieNelRegistro(unittest.TestCase):
         self.dati["movimenti"].append(c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2026, 3, 1), formato=0.5,
                                                         gradazione=36, quantita=20, serie="AAH"))
         self.assertEqual(c.serie_contrassegno(self.dati, "0.5|36"), "AAH")         # dall'ultimo acquisto
-        self.dati["serie_contrassegni"] = {"0.5|36": "ACX"}
-        self.assertEqual(c.serie_contrassegno(self.dati, "0.5|36"), "ACX")         # scritta nel registro
+        self.dati["movimenti"][0]["serie"] = "ACX"                                  # corretta con Modifica
+        self.assertEqual(c.serie_contrassegno(self.dati, "0.5|36"), "ACX")
         self.assertEqual(c.serie_contrassegno(self.dati, "1|21"), "")
 
     def test_riga_nella_tabella(self):
@@ -309,33 +310,24 @@ class TestSerieNelRegistro(unittest.TestCase):
         def app():
             import vista_contrassegni as v
             df = v.tabella({"Acquisti": [5, 0], "Serie": ["AAH", ""], "Totale": [5, 0]}, ["L 0,5", "L 1"], 0,
-                           segna=True, campi={"L 0,5": "0.5|36", "L 1": "1|36"}, chiave="serie-36")
+                           segna=True)
             import streamlit as st
             st.session_state["righe"] = df.to_dict("records")
         at = AppTest.from_function(app, default_timeout=60)
         at.run()
         self.assertFalse(at.exception)
         self.assertEqual(at.session_state["righe"][1], {"Voce": "Serie", "L 0,5": "AAH", "L 1": ""})
-
-    def test_salvataggio(self):
-        import vista_contrassegni as v
-        salvati = {}
-        originale = v.salva
-        v.salva = lambda d, messaggio, in_cima=True: salvati.update(d=d, messaggio=messaggio)  # noqa: E731
-        try:
-            with mock.patch.object(v.st, "session_state", {}):
-                v.salva_serie(self.dati, {"k": "0.5|36", "valore": " aah "})
-        finally:
-            v.salva = originale
-        self.assertEqual(salvati["d"]["serie_contrassegni"], {"0.5|36": "AAH"})
-        self.assertEqual(self.dati["serie_contrassegni"], {})     # i dati mostrati non cambiano finché non salva
+        codice = "".join(x.proto.body for x in at.get("html"))
+        self.assertNotIn("<input", codice)                        # niente caselle: si legge soltanto
+        self.assertIn('<th scope="row" class="mano">Serie', codice.replace('<span class="r1" title="Serie">', ''))
 
     def test_nel_modulo_ufficiale(self):
         import io
         import moduli
         from docx import Document
         self.dati["iniziali"]["contrassegni"]["lotti"] = []
-        self.dati["serie_contrassegni"] = {"0.5|36": "ACX"}
+        self.dati["movimenti"].append(c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2026, 3, 1), formato=0.5,
+                                                        gradazione=36, quantita=20, serie="ACX"))
         doc = Document(io.BytesIO(moduli.compila("contrassegni", self.dati, 2026)[0]))
         riga = [x.text.strip() for x in moduli.celle(moduli.tabelle_dati(doc)[0].rows[3]).values() if x.text.strip()]
         self.assertEqual(riga, ["1", "01/01/2026", "Rimanenze iniziali", "ACX", "10"])

@@ -26,20 +26,20 @@ COLORI: dict[str, str] = {
     "ambra": "#E8A317", "ambra_chiaro": "#FFF1CC", "ambra_scuro": "#5C3D00",
     "rosso": "#A61B1B", "rosso_chiaro": "#FBE3E1", "rosso_scuro": "#7A1010",
     # Pulsante Modifica, tra Conferma e Rifiuta (richiesta di Ed, 7/12/2026): giallo ocra
-    "ocra": "#D4A02A",
-    # Un colore per alloggio (Ed, 10/12/2026: camere e appartamenti più facili da distinguere nel calendario).
-    # Tinte lontane tra loro (verde, blu, viola, arancio, rosa, verde acqua, vinaccia, senape), tutte scure
-    # abbastanza da reggere il nome scritto in bianco. Seguono l'ordine degli alloggi nella configurazione.
-    "alloggio_1": "#3D6B1F",    # verde prato     – Regina delle Alpi
-    "alloggio_2": "#1F5A99",    # blu             – Annalisa
-    "alloggio_3": "#6B3A8C",    # viola           – Isotta
-    "alloggio_4": "#A64B00",    # arancio         – Isabella
-    "alloggio_5": "#B0226E",    # rosa fucsia     – Panorama
-    "alloggio_6": "#00707A",    # verde acqua     – Anemone
-    "alloggio_7": "#8C2F39",    # vinaccia        – Rododendro
-    "alloggio_8": "#7A5C00",    # senape          – Bucaneve
-    "alloggio_9": "#2B2B2B",    # antracite
-    "alloggio_10": "#4A5560",   # ardesia
+    "ocra": "#946B00",          # scuro abbastanza per la scritta bianca (Ed, 10/12/2026: bianca come Conferma)
+    # Un colore per alloggio (Ed, 10/12/2026: camere e appartamenti facili da distinguere nel calendario; vuole
+    # colori vivi, anche rosso, giallo e arancione: nel calendario ci sono solo le confermate, niente semaforo).
+    # Seguono l'ordine degli alloggi nella configurazione. Sui chiari il nome è scritto in marrone (TESTO_ALLOGGI).
+    "alloggio_1": "#C62828",    # rosso           – Regina delle Alpi
+    "alloggio_2": "#1565C0",    # blu             – Annalisa
+    "alloggio_3": "#FDD835",    # giallo          – Isotta
+    "alloggio_4": "#2E7D32",    # verde           – Isabella
+    "alloggio_5": "#FB8C00",    # arancione       – Panorama
+    "alloggio_6": "#6A1B9A",    # viola           – Anemone
+    "alloggio_7": "#D81B60",    # rosa            – Rododendro
+    "alloggio_8": "#4FC3F7",    # azzurro         – Bucaneve
+    "alloggio_9": "#6D4C41",    # marrone
+    "alloggio_10": "#546E7A",   # grigio ardesia
     # Marchio di WhatsApp (solo per il suo pulsante)
     "whatsapp": "#25D366", "whatsapp_scuro": "#0B3D1E",
 }
@@ -48,6 +48,9 @@ FONT_TITOLI = "Playfair Display"
 FONT_TESTO = "Geist"
 
 # Coppie (testo, sfondo) che le schermate usano: devono restare leggibili.
+# Alloggi dal colore chiaro: il nome sulla barra in marrone invece che in bianco
+TESTO_ALLOGGI = {"alloggio_3": "marrone", "alloggio_5": "marrone", "alloggio_8": "marrone"}
+
 COPPIE_LEGGIBILI = [
     ("marrone", "crema"), ("terra", "crema"), ("marrone", "crema_chiara"), ("terra", "bianco"),
     ("bianco", "prenotazioni"), ("bianco", "contrassegni"), ("crema", "marrone"), ("oro", "marrone"),
@@ -58,9 +61,9 @@ COPPIE_LEGGIBILI = [
     ("marrone", "pietra"), ("marrone", "sabbia"),
     # Calendario (sabato e domenica) e provenienza delle richieste
     ("festivo", "bianco"), ("marrone", "bianco"),
-    ("marrone", "ocra"),
+    ("bianco", "ocra"),
     # Barre del calendario: il nome dell'alloggio o dell'ospite in bianco sul colore dell'alloggio
-    *[("bianco", f"alloggio_{i}") for i in range(1, 11)],
+    *[(TESTO_ALLOGGI.get(f"alloggio_{i}", "bianco"), f"alloggio_{i}") for i in range(1, 11)],
 ]
 
 COLORI_ALLOGGI = [f"alloggio_{i}" for i in range(1, 11)]

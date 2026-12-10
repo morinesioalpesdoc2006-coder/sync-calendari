@@ -13,7 +13,6 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
-import streamlit.components.v2  # noqa: F401  (st.components.v2)
 
 import contrassegni as c
 import esporta
@@ -112,8 +111,7 @@ def leggi_numeri(testo: str) -> list[float]:
 
 
 def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2, prima: str = "Voce",
-            fisse: bool = False, segna: bool = False, campi: dict[str, str] | None = None,
-            chiave: str | None = None, al_cambio=None) -> pd.DataFrame:
+            fisse: bool = False, segna: bool = False) -> pd.DataFrame:
     """Mostra la tabella e la restituisce (con la prima colonna `prima`) per le esportazioni. `fisse`: colonne di
     larghezza fissa, così due tabelle una sotto l'altra con le stesse colonne restano allineate."""
     def testo(x):
@@ -123,30 +121,14 @@ def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2, prima
 
     df = pd.DataFrame.from_dict({k: [testo(x) for x in v] for k, v in righe.items()}, orient="index",
                                 columns=colonne)
-    tabella_html(df, testa_indice="" if prima == "Voce" else prima, fisse=fisse, segna=segna, campi=campi,
-                 chiave=chiave, al_cambio=al_cambio)
+    tabella_html(df, testa_indice="" if prima == "Voce" else prima, fisse=fisse, segna=segna)
     return df.reset_index(names=prima)
 
 
 RIGHE_FORTI = ("Totale", "Rimanenza finale")
-RIGA_SERIE = "Serie"          # Ed (10/12/2026): nel registro Contrassegni, scritta a mano, fuori dai totali
-# Tabella con caselle da scrivere (la riga Serie): stesso HTML e stesso stile delle altre tabelle (isolate_styles
-# False), più le caselle; quando Ed cambia una casella (Invio o uscendo) il valore torna a Python.
-TABELLA_CON_CAMPI = st.components.v2.component("alpesdoc_tabella_campi", isolate_styles=False, js="""
-export default function (component) {
-  const { data, setTriggerValue, parentElement } = component;
-  let box = parentElement.querySelector(':scope > .tabella-campi');
-  if (!box) { box = document.createElement('div'); box.className = 'tabella-campi'; parentElement.appendChild(box); }
-  if (box.dataset.html !== data.html) { box.innerHTML = data.html; box.dataset.html = data.html; }
-  box.querySelectorAll('input.serie-campo').forEach((campo) => {
-    campo.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); campo.blur(); } };
-    campo.onchange = () => {
-      campo.value = campo.value.trim().toUpperCase();
-      setTriggerValue('serie', { k: campo.dataset.k, valore: campo.value });
-    };
-  });
-}
-""")
+# Ed (10/12/2026): nel registro Contrassegni la serie degli acquisti, fuori dai totali. È un dato scritto a mano
+# (colore «Da scrivere a mano»), ma in «Acquisto contrassegni»: nella tabella non si cambia, si corregge con Modifica.
+RIGA_SERIE = "Serie"
 RIGA_RETTIFICHE = "Rettifiche (±)"
 # Intestazioni più corte solo sullo schermo (Excel e PDF tengono quelle complete)
 BREVI = {"Alcol scaricato L": "Alcol usato L", "Totale scarico": "Totale", "Gradazione": "Grado"}
@@ -164,8 +146,7 @@ LEGENDA_CELLE = ('<div class="legenda-celle">'
 
 
 def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", fisse: bool = False,
-                 segna: bool = False, campi: dict[str, str] | None = None, chiave: str | None = None,
-                 al_cambio=None) -> None:
+                 segna: bool = False) -> None:
     """Tabella che sta nello schermo del telefono: il testo va a capo, i numeri sono allineati a destra,
     totali e rimanenze finali in grassetto, valori sotto zero in rosso. Niente scorrimento laterale."""
     colonne = [col for col in df.columns if any(str(x).strip() for x in df[col])]   # niente colonne vuote
@@ -188,14 +169,8 @@ def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", 
 
     def cella(x, col, riga) -> str:
         testo = str(x)
-        if str(riga) == RIGA_SERIE:      # la riga Serie: si scrive a mano dentro la tabella
-            valore = html.escape(testo)
-            if campi and col in campi:
-                return (f'<td class="campo-serie"><input type="text" class="serie-campo" maxlength="10" '
-                        f'data-k="{html.escape(campi[col])}" value="{valore}" placeholder="—" '
-                        f'autocapitalize="characters" autocomplete="off" aria-label="Serie {html.escape(str(col))}">'
-                        "</td>")
-            return f"<td>{r1(testo or '—')}</td>"
+        if str(riga) == RIGA_SERIE:      # la serie (lettere): a destra come i numeri della colonna
+            return f'<td class="num">{r1(testo or "—")}</td>'
         classi = ["num"] if numeriche[col] else []
         if automatica(col, riga):
             classi.append("auto")
@@ -229,11 +204,6 @@ def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", 
     densa += " fisse" if fisse else ""
     codice = (f'<div class="tabella-box"><table class="tabella{densa}" lang="it"><thead><tr>{testa}</tr></thead>'
               f'<tbody>{"".join(corpo)}</tbody></table></div>')
-    if campi and chiave:      # con caselle da scrivere: componente che rimanda a Python il valore scritto
-        esito = TABELLA_CON_CAMPI(data={"html": codice}, key=chiave, on_serie_change=lambda: None)
-        if esito.serie and al_cambio:
-            al_cambio(esito.serie)
-        return
     st.html(codice)
 
 
@@ -376,14 +346,13 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
             righe_g = {}
             for v, k in voci:
                 righe_g[v] = [r.contrassegni[c.kc(f, g)][k] for f in r.formati]
-                if k == "acquisti":     # Ed (10/12/2026): la serie, scritta a mano, che non entra nei totali
+                if k == "acquisti":     # Ed (10/12/2026): la serie degli acquisti, che non entra nei totali
                     righe_g[RIGA_SERIE] = [c.serie_contrassegno(dati, c.kc(f, g)) for f in r.formati]
-            tabelle.append((f"Contrassegni {c.etichetta_gradazione(g)} (pezzi)", tabella_registro(
-                righe_g, F, 0, campi={e: c.kc(f, g) for e, f in zip(F, r.formati)}, chiave=f"serie-{g}",
-                al_cambio=lambda valore, d=dati: salva_serie(d, valore))))
+            tabelle.append((f"Contrassegni {c.etichetta_gradazione(g)} (pezzi)", tabella_registro(righe_g, F, 0)))
         inserisci_a_mano("contrassegni", c.CARICO_CONTRASSEGNI, note=(
-            "**Serie** si scrive a mano direttamente nella tabella: tocca la casella della riga Serie sotto il "
-            "formato, scrivi (es. AAH) e premi Invio. **Non entra nei totali**: serve per i registri ufficiali.",
+            "**Serie** si scrive a mano in **Acquisto contrassegni** (o nella rimanenza iniziale) e qui compare "
+            "da sola. Se è sbagliata si corregge con **Modifica**. **Non entra nei totali**: serve per i registri "
+            "ufficiali.",
             "**Utilizzati** si compila da solo: è lo scarico di bottiglie del registro **Scarichi** (tabella In "
             "bottiglie), stessa capacità e stessa gradazione. Es. 20 bottiglie da 0,5 L al 21% scaricate = 20 "
             "contrassegni da 0,5 L al 21% utilizzati.",
@@ -467,21 +436,6 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                   intestazione="**1 · Registri del cruscotto** — le tabelle che vedi qui sopra, per consultarle, "
                                "stamparle o inviarle")
     moduli_ufficiali(dati)
-
-
-def salva_serie(dati: dict, valore: dict) -> None:
-    """La serie scritta nella riga Serie del registro Contrassegni (vuota = si torna a quella degli acquisti)."""
-    k, serie = str(valore.get("k", "")), str(valore.get("valore", "")).strip().upper()[:10]
-    if "|" not in k:
-        return
-    dati = copy.deepcopy(dati)
-    tutte = dati.setdefault("serie_contrassegni", {})
-    if serie:
-        tutte[k] = serie
-    else:
-        tutte.pop(k, None)
-    st.session_state["contr_ritorno"] = "Registri"
-    salva(dati, f"Serie dei contrassegni {c.etichetta_contrassegno(k)} salvata: {serie or 'tolta'}.", in_cima=False)
 
 
 def moduli_ufficiali(dati: dict) -> None:

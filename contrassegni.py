@@ -95,11 +95,9 @@ def ultimo_numero(numero_da, quantita) -> int | None:
 
 
 def serie_contrassegno(dati: dict, chiave_c: str) -> str:
-    """Serie di un tipo di contrassegno ("formato|gradazione"): quella scritta da Ed nella riga Serie del
-    registro; se manca, quella dell'ultimo acquisto di quel tipo che la indica, o dei lotti in rimanenza."""
-    scritta = dati.get("serie_contrassegni", {}).get(chiave_c)
-    if scritta is not None:
-        return scritta
+    """Serie di un tipo di contrassegno ("formato|gradazione"): quella dell'ultimo acquisto di quel tipo che la
+    indica, se no quella dei lotti in rimanenza. Ed (10/12/2026): la serie si scrive solo in «Acquisto
+    contrassegni» (o nella Rimanenza iniziale) e si corregge con Modifica; nel registro si legge soltanto."""
     for m in reversed(ordina(dati["movimenti"])):
         if m["tipo"] == CARICO_CONTRASSEGNI and kc(kf(m["formato"]), kg(m["gradazione"])) == chiave_c \
                 and m.get("serie"):
@@ -220,7 +218,6 @@ def dati_vuoti() -> dict:
             "prodotto": {"data": None, "litri": {}},
         },
         "movimenti": [],
-        "serie_contrassegni": {},     # Ed (10/12/2026): serie per tipo di contrassegno "formato|gradazione"
     }
 
 

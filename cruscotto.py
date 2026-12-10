@@ -421,9 +421,18 @@ def nome_breve(alloggio: str) -> str:
 def colore_alloggio(alloggio: str) -> str:
     """Il colore dell'alloggio come variabile CSS (Ed, 10/12/2026). Segue l'ordine degli alloggi nella
     configurazione, così ogni camera e appartamento ha sempre lo stesso colore."""
+    return "var(--" + nome_colore_alloggio(alloggio).replace("_", "-") + ")"
+
+
+def nome_colore_alloggio(alloggio: str) -> str:
     nomi = [a["nome"] for a in CTX.alloggi]
     i = nomi.index(alloggio) if alloggio in nomi else len(nomi)
-    return "var(--" + tema.COLORI_ALLOGGI[i % len(tema.COLORI_ALLOGGI)].replace("_", "-") + ")"
+    return tema.COLORI_ALLOGGI[i % len(tema.COLORI_ALLOGGI)]
+
+
+def testo_alloggio(alloggio: str) -> str:
+    """Colore della scritta sul colore dell'alloggio: bianco, o marrone sui colori chiari (giallo, arancione…)."""
+    return "var(--" + tema.TESTO_ALLOGGI.get(nome_colore_alloggio(alloggio), "bianco").replace("_", "-") + ")"
 
 
 def stato_leggibile(v: pr.Voce) -> str:
@@ -1109,7 +1118,8 @@ def mese_html(primo: dt.date, ultimo: dt.date, alloggio: str | None = None) -> s
                     etichetta = (f'<em style="width: calc({tratto} * 100% - 0.5rem)">{e(nome)}</em>')
                 titolo = (f"{nome_breve(v.alloggio)} · {v.ospite} · {stile.data_breve(v.inizio)} → "
                           f"{stile.data_breve(v.fine)} · {stato_leggibile(v)}")
-                barre.append(f'<span class="cm-barra {" ".join(classi)}" style="--c: {colore_alloggio(v.alloggio)}" '
+                barre.append(f'<span class="cm-barra {" ".join(classi)}" style="--c: {colore_alloggio(v.alloggio)}; '
+                             f'--t: {testo_alloggio(v.alloggio)}" '
                              f'title="{e(titolo)}">{etichetta}</span>')
             classi_giorno = " ".join(c for c in ("we" if g.weekday() >= 5 else "",
                                                  "oggi" if g == CTX.oggi else "") if c)
