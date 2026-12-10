@@ -44,7 +44,7 @@ import streamlit as st
 # Per questo, prima di usarli, ricarico ogni modulo del progetto il cui file è cambiato da quando l'ho visto
 # l'ultima volta (la prima volta lo ricarico comunque: non so se quello in memoria è aggiornato).
 MODULI_PROGETTO = ("tema", "stile", "esporta", "rete_google", "sync_calendari", "prenotazioni", "contrassegni",
-                   "vista_contrassegni", "notifiche", "accesso", "assistente")
+                   "moduli", "vista_contrassegni", "notifiche", "accesso", "assistente")
 
 
 @st.cache_resource

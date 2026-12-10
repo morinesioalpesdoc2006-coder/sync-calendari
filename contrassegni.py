@@ -82,6 +82,31 @@ CAUSALI_RETTIFICA = {
 GRADO_ALCOL = 96.0
 TIPOLOGIA_ALCOL = "Alcol etilico"
 TIPI_DOCUMENTO = ["Fatt.", "DDT", "Altro"]
+# Ed (10/12/2026): documento dello scarico, come nei moduli ufficiali ("Nota di consegna" nel registro Contrassegni)
+TIPI_DOCUMENTO_SCARICO = ["Nota di consegna", "DDT", "Fatt.", "Scontrino", "Altro"]
+
+
+def ultimo_numero(numero_da, quantita) -> int | None:
+    """Numero dell'ultimo contrassegno di un lotto: da + quantità − 1 (None se il primo numero manca)."""
+    try:
+        return int(numero_da) + int(quantita) - 1 if numero_da not in (None, "") and int(quantita) > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def testo_lotto(lotto: dict | None) -> str:
+    """"serie AAH n. 320091–320880" (vuoto se non indicato)."""
+    if not lotto or not (lotto.get("serie") or lotto.get("numero_da")):
+        return ""
+    numeri = (f" n. {lotto['numero_da']}–{lotto['numero_a']}" if lotto.get("numero_a") is not None
+              else (f" dal n. {lotto['numero_da']}" if lotto.get("numero_da") else ""))
+    return (f"serie {lotto['serie']}" if lotto.get("serie") else "contrassegni") + numeri
+
+
+def documento_scarico(mov: dict) -> str:
+    parti = [mov.get("doc_tipo") or "", f"n. {mov['doc_numero']}" if mov.get("doc_numero") else "",
+             f"del {data_it(mov['doc_data'])}" if mov.get("doc_data") else ""]
+    return " ".join(p for p in parti if p) if mov.get("doc_numero") else ""
 COLONNE_CARICO_ALCOL = ["Data", "Tipo", "Numero", "Data documento", "Mittente", "Tipologia del prodotto",
                         "Litri idrati", "Grado", "Litri anidri", "Note"]
 
@@ -429,8 +454,9 @@ def descrivi(mov: dict) -> str:
     if t == CARICO_BOTTIGLIE:
         return f"{numero(mov['quantita'], 0)} bottiglie {etichetta_formato(mov['formato'])} ({mov['causale']}){doc}"
     if t == CARICO_CONTRASSEGNI:
+        lotto = testo_lotto(mov)
         return (f"{numero(mov['quantita'], 0)} contrassegni {etichetta_formato(mov['formato'])} · "
-                f"{etichetta_gradazione(mov['gradazione'])}{doc}")
+                f"{etichetta_gradazione(mov['gradazione'])}" + (f" ({lotto})" if lotto else "") + doc)
     if t == LAVORAZIONE:
         if mov.get("alcolato_litri") is None:
             return f"{numero(mov['alcol_litri'])} L di alcol a {numero(grado_alcol(mov))}° → alcolato non ancora indicato"
@@ -441,8 +467,9 @@ def descrivi(mov: dict) -> str:
         return " + ".join(f"{numero(l)} L al {etichetta_gradazione(g)}" for g, l in mov["litri"].items() if l)
     if t == SCARICO:
         parti = [f"{numero(n, 0)} × {etichetta_formato(f)}" for f, n in mov["bottiglie"].items() if n]
+        documento = documento_scarico(mov)
         return (f"{etichetta_gradazione(mov['gradazione'])}: " + ", ".join(parti) +
-                f" = {numero(sum(litri_scarico(mov).values()))} L")
+                f" = {numero(sum(litri_scarico(mov).values()))} L" + (f" – {documento}" if documento else ""))
     if t == RETTIFICA:
         return f"{voce_rettifica(mov)}: {quantita_rettifica(mov)} ({mov.get('causale', '')})"
     return ""

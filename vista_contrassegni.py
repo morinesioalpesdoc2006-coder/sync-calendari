@@ -16,6 +16,7 @@ import streamlit as st
 
 import contrassegni as c
 import esporta
+import moduli
 import stile
 
 MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre",
@@ -133,8 +134,8 @@ AUTO_RIGHE = {"Totale", "Totale acquisti", "Scaricato in lavorazione", "Scaricat
 AUTO_COLONNE = {"Litri anidri", "Esito", "Alcol usato L anidri", "Alcol L", "Totale",
                 "Litri scaricati (bottiglie × capacità)"}
 LEGENDA_CELLE = ('<div class="legenda-celle">'
-                 '<span class="lc-mano"><span class="ico" aria-hidden="true">edit</span> Da scrivere a mano</span>'
-                 '<span class="lc-auto"><span class="ico" aria-hidden="true">lock</span> Si compila da solo</span>'
+                 '<span class="lc-mano">Da scrivere a mano</span>'
+                 '<span class="lc-auto">Si compila da solo</span>'
                  '</div>')
 
 
@@ -156,8 +157,8 @@ def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", 
         testo = html.escape(testo)
         return f'<span class="r1" title="{testo}">{testo}</span>'
 
-    lucchetto = '<span class="ico lucchetto" aria-hidden="true">lock</span>'
-    matita = '<span class="ico matita" aria-hidden="true">edit</span>'
+    # Ed (10/12/2026): niente lucchetti e matite accanto al testo, bastano il colore e la legenda
+    lucchetto = matita = ""
 
     def cella(x, col, riga) -> str:
         testo = str(x)
@@ -411,6 +412,38 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
     periodo = f"Periodo: dal {r.da:%d/%m/%Y} al {r.a:%d/%m/%Y}" if r.da and r.a else "Periodo: tutto il registro"
     esporta.barra("Registri contrassegni", tabelle, sottotitolo=periodo, chiave="registri",
                   excel_pronto=c.esporta_excel(dati, r), whatsapp_pronto=testo_whatsapp_registri(r, periodo))
+    moduli_ufficiali(dati)
+
+
+def moduli_ufficiali(dati: dict) -> None:
+    """Ed (10/12/2026): i suoi 5 moduli Word dell'Agenzia delle Dogane compilati con i dati dei registri, per anno
+    (esercizio). Il registro Bottiglie non serve."""
+    with st.container(key="barra-moduli"):
+        st.markdown("**Moduli ufficiali compilati** (Word, uno per registro)")
+        anni = sorted({int(m["data"][:4]) for m in dati["movimenti"]} | {dt.date.today().year}, reverse=True)
+        anno = st.selectbox("Esercizio (anno)", anni, key="moduli_anno")
+        avvisi = []
+        with st.container(horizontal=True, key="moduli-pulsanti"):
+            for chiave in moduli.MODELLI:
+                try:
+                    documento, avvisi_modulo = moduli.compila(chiave, dati, anno)
+                except Exception as e:          # un modulo che non si compila non blocca gli altri
+                    st.error(f"{moduli.NOMI[chiave]}: non sono riuscito a compilarlo ({e}).")
+                    continue
+                avvisi += [f"{moduli.NOMI[chiave]}: {a}" for a in avvisi_modulo if "ditta" not in a]
+                st.download_button(moduli.NOMI[chiave], documento, file_name=moduli.nome_file(chiave, anno),
+                                   mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                   key=f"modulo-{chiave}", on_click="ignore", icon=":material/description:",
+                                   width="stretch")
+        if not all(dati.get("ditta", {}).get(k) for k in ("nome", "deposito", "codice")):
+            st.html(stile.info("Mancano i <b>dati della ditta</b> (denominazione, deposito, codice ditta): "
+                               "scrivili una volta in <b>Strumenti → Impostazioni</b>, poi i moduli escono completi.",
+                               "badge"))
+        for a in avvisi:
+            st.caption(a)
+        st.caption("Compilati con i movimenti dell'anno scelto: rimanenze al 1° gennaio, acquisti, lavorazioni, "
+                   "produzioni e scarichi, con Riporti e Progressivi di ogni foglio. Le date di vidimazione e le "
+                   "firme restano da completare a mano.")
 
 
 def testo_whatsapp_registri(r: c.Riepilogo, periodo: str) -> str:
@@ -496,6 +529,45 @@ def campi_acquisto_alcol(k, data: dt.date, m: dict | None = None) -> dict:
     return campi
 
 
+def campi_lotto(k, quantita: int, m: dict | None = None, titolo: str = "") -> dict:
+    """Serie e primo numero dei contrassegni (Ed, 10/12/2026: servono nel modulo ufficiale dei Contrassegni);
+    l'ultimo numero si calcola da solo: primo + quantità − 1."""
+    m = m or {}
+    c1, c2, c3 = st.columns(3)
+    serie = c1.text_input(f"Serie{titolo}", m.get("serie", ""), key=k("se"), placeholder="es. AAH")
+    da = c2.text_input(f"Dal numero{titolo}", "" if m.get("numero_da") is None else str(m["numero_da"]),
+                       key=k("da"), placeholder="es. 320091")
+    da = "".join(ch for ch in da if ch.isdigit())
+    a = c.ultimo_numero(da, quantita)
+    c3.text_input(f"Al numero{titolo} (da solo)", "" if a is None else str(a), key=k(f"a{a}"), disabled=True)
+    return {"serie": serie.strip().upper(), "numero_da": int(da) if da else None, "numero_a": a}
+
+
+def campi_documento_scarico(k, data: dt.date, m: dict | None = None) -> dict:
+    """Documento dello scarico (es. Nota di consegna n. …), come nei moduli ufficiali (Ed, 10/12/2026)."""
+    m = m or {}
+    d1, d2, d3 = st.columns(3)
+    tipi = c.TIPI_DOCUMENTO_SCARICO
+    doc_tipo = d1.selectbox("Tipo documento", tipi, key=k("t"),
+                            index=tipi.index(m["doc_tipo"]) if m.get("doc_tipo") in tipi else 0)
+    doc_numero = d2.text_input("Numero documento", m.get("doc_numero", ""), key=k("nu"))
+    doc_data = d3.date_input("Data documento", dt.date.fromisoformat(m["doc_data"]) if m.get("doc_data") else data,
+                             format="DD/MM/YYYY", key=k("dd"))
+    return {"doc_tipo": doc_tipo, "doc_numero": doc_numero.strip(),
+            "doc_data": doc_data.isoformat() if doc_data else None}
+
+
+def lotti_scarico(k, bottiglie: dict, m: dict | None = None) -> dict:
+    """Per ogni formato scaricato, la serie e i numeri dei contrassegni messi sulle bottiglie."""
+    lotti = {}
+    vecchi = (m or {}).get("lotti", {})
+    for f, n in bottiglie.items():
+        if n:
+            st.markdown(f"Contrassegni usati sulle bottiglie **{c.etichetta_formato(f)}** ({n})")
+            lotti[f] = campi_lotto(lambda nome, f=f: k(f"{nome}_{f}"), n, vecchi.get(f))
+    return lotti
+
+
 def campo_note(chiave_campo: str, esempio: str = "facoltative") -> str:
     return st.text_area("Note", key=chiave(chiave_campo), height=80, placeholder=esempio).strip()
 
@@ -552,7 +624,8 @@ def vista_registra(dati: dict) -> None:
         formato = c1.selectbox("Formato", formati, format_func=c.etichetta_formato, key=chiave("co_f"))
         gradazione = c2.selectbox("Gradazione", gradazioni, format_func=c.etichetta_gradazione, key=chiave("co_g"))
         quantita = campo_numero(c3, "Contrassegni", chiave("co_q"), intero=True)
-        documento = st.text_input("Documento", key=chiave("co_d"))
+        lotto = campi_lotto(lambda nome: chiave(f"co_{nome}"), quantita)
+        documento = st.text_input("Documento di carico", key=chiave("co_d"))
         note = campo_note("co_n")
         if st.button("Salva acquisto", type="primary", key=chiave("co_salva")):
             if quantita <= 0:
@@ -560,7 +633,7 @@ def vista_registra(dati: dict) -> None:
                 return
             dati["movimenti"].append(c.nuovo_movimento(tipo, data, formato=float(formato),
                                                        gradazione=float(gradazione), quantita=int(quantita),
-                                                       documento=documento.strip(), note=note))
+                                                       documento=documento.strip(), **lotto, note=note))
             salva(dati, f"Registrati {quantita} contrassegni {c.etichetta_formato(formato)} · "
                         f"{c.etichetta_gradazione(gradazione)}.")
 
@@ -622,6 +695,8 @@ def vista_registra(dati: dict) -> None:
         colonne = st.columns(len(formati))
         bottiglie = {f: campo_numero(col, f"Bottiglie {c.etichetta_formato(f)}", chiave(f"sc_{f}"), intero=True)
                      for f, col in zip(formati, colonne)}
+        documento = campi_documento_scarico(lambda nome: chiave(f"sc_doc_{nome}"), data)
+        lotti = lotti_scarico(lambda nome: chiave(f"sc_lo_{nome}"), bottiglie)
         note = campo_note("sc_n")
         litri = sum(float(f) * n for f, n in bottiglie.items())
         disp_prodotto = attuale.prodotto.get(gradazione, {}).get("finale", 0.0)
@@ -651,7 +726,7 @@ def vista_registra(dati: dict) -> None:
                 return
             dati["movimenti"].append(c.nuovo_movimento(tipo, data, gradazione=float(gradazione),
                                                        bottiglie={f: int(n) for f, n in bottiglie.items() if n},
-                                                       note=note))
+                                                       **documento, lotti=lotti, note=note))
             salva(dati, f"Registrato lo scarico di {c.numero(litri)} L al {c.etichetta_gradazione(gradazione)}.")
 
     elif tipo == c.RETTIFICA:
@@ -863,7 +938,8 @@ def modulo_modifica(dati: dict, m: dict) -> None:
         nuovo["gradazione"] = float(scegli(c2, "Gradazione", gradazioni, c.kg(m["gradazione"]),
                                            c.etichetta_gradazione, "co_g"))
         nuovo["quantita"] = numero(c3, "Contrassegni", m["quantita"], "co_q", intero=True)
-        nuovo["documento"] = st.text_input("Documento", m.get("documento", ""), key=k("co_d")).strip()
+        nuovo.update(campi_lotto(lambda nome: k(f"co_{nome}"), nuovo["quantita"], m))
+        nuovo["documento"] = st.text_input("Documento di carico", m.get("documento", ""), key=k("co_d")).strip()
         problema = "" if nuovo["quantita"] > 0 else "Scrivi quanti contrassegni hai acquistato."
 
     elif t == c.LAVORAZIONE:
@@ -901,6 +977,9 @@ def modulo_modifica(dati: dict, m: dict) -> None:
         bottiglie = {f: numero(col, f"Bottiglie {c.etichetta_formato(f)}", m["bottiglie"].get(f, 0), f"sc_{f}",
                                intero=True) for f, col in zip(formati, colonne)}
         nuovo["bottiglie"] = {f: n for f, n in bottiglie.items() if n}
+        nuovo.update(campi_documento_scarico(lambda nome: k(f"sc_doc_{nome}"),
+                                             dt.date.fromisoformat(nuovo["data"]), m))
+        nuovo["lotti"] = lotti_scarico(lambda nome: k(f"sc_lo_{nome}"), nuovo["bottiglie"], m)
         problema = "" if nuovo["bottiglie"] else "Scrivi quante bottiglie hai scaricato."
 
     elif t == c.RETTIFICA:
@@ -1062,6 +1141,15 @@ def vista_impostazioni(dati: dict) -> None:
                                         value=float(ini["prodotto"]["litri"].get(g, 0)), key=f"ini_p{g}")
                     for g, col in zip(gradazioni, colonne)}
 
+        ditta = dati.get("ditta", {})
+        with sezione_iniziali("ditta", "badge", "Dati della ditta", "Per i moduli ufficiali compilati (copertina e "
+                              "piè di pagina di ogni foglio)."):
+            nome_ditta = st.text_input("Ditta (denominazione)", ditta.get("nome", ""))
+            c1, c2 = st.columns([2, 1])
+            deposito = c1.text_input("Deposito sito in", ditta.get("deposito", ""),
+                                     placeholder="Comune (provincia) – via e numero")
+            codice = c2.text_input("Codice ditta", ditta.get("codice", ""))
+
         if st.form_submit_button("Salva", type="primary"):
             try:
                 nuovi_formati, nuove_grad = leggi_numeri(formati_txt), leggi_numeri(grad_txt)
@@ -1072,6 +1160,7 @@ def vista_impostazioni(dati: dict) -> None:
                 st.error("Serve almeno un formato e una gradazione.")
                 return
             dati["formati"], dati["gradazioni"] = sorted(nuovi_formati), sorted(nuove_grad)
+            dati["ditta"] = {"nome": nome_ditta.strip(), "deposito": deposito.strip(), "codice": codice.strip().upper()}
             iso = lambda d: d.isoformat() if d else None  # noqa: E731
             dati["iniziali"] = {
                 "alcol": {"data": iso(d_alcol), "litri": alcol, "grado": grado_ini},
