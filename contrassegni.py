@@ -94,6 +94,22 @@ def ultimo_numero(numero_da, quantita) -> int | None:
         return None
 
 
+def serie_contrassegno(dati: dict, chiave_c: str) -> str:
+    """Serie di un tipo di contrassegno ("formato|gradazione"): quella scritta da Ed nella riga Serie del
+    registro; se manca, quella dell'ultimo acquisto di quel tipo che la indica, o dei lotti in rimanenza."""
+    scritta = dati.get("serie_contrassegni", {}).get(chiave_c)
+    if scritta is not None:
+        return scritta
+    for m in reversed(ordina(dati["movimenti"])):
+        if m["tipo"] == CARICO_CONTRASSEGNI and kc(kf(m["formato"]), kg(m["gradazione"])) == chiave_c \
+                and m.get("serie"):
+            return m["serie"]
+    for x in dati["iniziali"]["contrassegni"].get("lotti", []):
+        if kc(x["formato"], x["gradazione"]) == chiave_c and x.get("serie"):
+            return x["serie"]
+    return ""
+
+
 def testo_lotto(lotto: dict | None) -> str:
     """"serie AAH n. 320091–320880" (vuoto se non indicato)."""
     if not lotto or not (lotto.get("serie") or lotto.get("numero_da")):
@@ -204,6 +220,7 @@ def dati_vuoti() -> dict:
             "prodotto": {"data": None, "litri": {}},
         },
         "movimenti": [],
+        "serie_contrassegni": {},     # Ed (10/12/2026): serie per tipo di contrassegno "formato|gradazione"
     }
 
 
@@ -864,6 +881,8 @@ def esporta_excel(dati: dict, r: Riepilogo) -> bytes:
             continue
         scrivi([nome] + [r.contrassegni[c][chiave] for c in r.contrassegni_chiavi],
                grassetto if chiave in ("totale", "finale") else None)
+        if chiave == "acquisti":     # Ed (10/12/2026): la serie, che non entra nei totali
+            scrivi(["Serie"] + [serie_contrassegno(dati, c) for c in r.contrassegni_chiavi])
 
     sezione("PRODOTTO SEMILAVORATO (processo produttivo)")
     scrivi(["Data", "Alcol usato L idrati", "Grado", "Alcol usato L anidri", "Alcolato L", "Alcol L", "% alcol",

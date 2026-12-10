@@ -112,7 +112,7 @@ class TestModuli(unittest.TestCase):
         self.dati["iniziali"]["contrassegni"]["lotti"].pop()
         doc, _ = self.apri("contrassegni")
         r = [x.text.strip() for x in moduli.celle(moduli.tabelle_dati(doc)[0].rows[3]).values() if x.text.strip()]
-        self.assertEqual(r, ["1", "01/01/2026", "Rimanenze iniziali", "10"])
+        self.assertEqual(r, ["1", "01/01/2026", "Rimanenze iniziali", "AFP", "10"])   # la serie del registro
 
     def test_lotti_dalla_tabella(self):
         import pandas as pd

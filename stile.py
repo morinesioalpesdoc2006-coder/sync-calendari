@@ -294,6 +294,13 @@ h1 {{ font-size: 2.3rem !important; }}
 /* Ed (10/12/2026): riga "di cui" (parte della riga sopra, fuori dal totale): rientrata, corsiva, più piccola */
 .tabella tr.dicui > * {{ font-style: italic; font-size: 0.9em; color: var(--terra); border-top: 1px dashed var(--pietra); }}
 .tabella tr.dicui > th {{ padding-left: 1.6rem; }}
+/* Riga Serie del registro Contrassegni: caselle da scrivere dentro la tabella (Ed, 10/12/2026) */
+.tabella td.campo-serie {{ padding: 0.15rem 0.3rem; background: var(--bianco); }}
+.tabella input.serie-campo {{ width: 100%; min-width: 3.2rem; box-sizing: border-box; font: inherit;
+  font-style: normal; font-weight: 600; color: var(--marrone); text-align: right; text-transform: uppercase;
+  background: var(--bianco); border: 1px solid var(--contrassegni); border-radius: 0.4rem; padding: 0.25rem 0.4rem; }}
+.tabella input.serie-campo:focus {{ outline: 2px solid var(--contrassegni); outline-offset: 1px; }}
+.tabella input.serie-campo::placeholder {{ color: var(--terra); font-weight: 400; }}
 .tabella .neg {{ color: var(--rosso); font-weight: 700; }}
 /* Ed (10/12/2026): ogni cella su una riga sola, con i puntini se il testo non ci sta */
 .tabella th, .tabella td {{ white-space: nowrap; }}

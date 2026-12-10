@@ -421,7 +421,8 @@ def _nome_file(testo: str) -> str:
 
 def barra(titolo: str, tabelle: Tabelle, sottotitolo: str = "", chiave: str = "esporta",
           excel_pronto: bytes | None = None, pdf_pronto: bytes | None = None,
-          tabelle_whatsapp: Tabelle | None = None, whatsapp_pronto: str | None = None) -> None:
+          tabelle_whatsapp: Tabelle | None = None, whatsapp_pronto: str | None = None,
+          intestazione: str = "**Scarica o invia questo elenco**") -> None:
     """Quattro pulsanti: Excel, Word, PDF, WhatsApp.
 
     `excel_pronto` / `pdf_pronto` sostituiscono i file generici (es. registri, calendario del mese);
@@ -433,7 +434,7 @@ def barra(titolo: str, tabelle: Tabelle, sottotitolo: str = "", chiave: str = "e
     nome = f"{_nome_file(titolo)}-{dt.date.today():%Y%m%d}"
     documento = pdf_pronto or pdf(titolo, tabelle, sottotitolo)
     with st.container(key=f"barra-{chiave}"):
-        st.markdown("**Scarica o invia questo elenco**")
+        st.markdown(intestazione)
         c1, c4, c2, c3 = st.columns(4)
         c1.download_button("Excel", excel_pronto or excel(tabelle), file_name=f"{nome}.xlsx", width="stretch",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

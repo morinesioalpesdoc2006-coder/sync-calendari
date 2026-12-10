@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import contrassegni as c
@@ -286,65 +287,58 @@ def _app_contrassegni():
 
 
 class TestSerieNelRegistro(unittest.TestCase):
-    """Ed (10/12/2026): nel registro Contrassegni le serie e i numeri si scrivono a mano in righe modificabili."""
+    """Ed (10/12/2026): nel registro Contrassegni una riga Serie, scritta a mano nella tabella, fuori dai totali."""
 
     def setUp(self):
-        self.cartella = tempfile.TemporaryDirectory()
-        self.file = Path(self.cartella.name) / "contrassegni.json"
-        dati = c.dati_vuoti()
-        dati["iniziali"]["contrassegni"] = {"data": "2026-01-01", "quantita": {"0.5|36": 10}, "lotti": [
+        self.dati = c.dati_vuoti()
+        self.dati["iniziali"]["contrassegni"] = {"data": "2026-01-01", "quantita": {"0.5|36": 10}, "lotti": [
             {"formato": "0.5", "gradazione": "36", "serie": "AFP", "numero_da": 100, "numero_a": 109}]}
-        dati["iniziali"]["bottiglie"] = {"data": "2026-01-01", "quantita": {"0.5": 50}}
-        dati["iniziali"]["prodotto"] = {"data": "2026-01-01", "litri": {"36": 100.0}}
-        self.acquisto = c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2026, 3, 1), formato=0.5, gradazione=36,
-                                          quantita=20, documento="DDT 5")
-        self.scarico = c.nuovo_movimento(c.SCARICO, D(2026, 4, 1), gradazione=36, bottiglie={"0.5": 4})
-        dati["movimenti"] = [self.acquisto, self.scarico]
-        self.file.write_text(json.dumps(dati), encoding="utf-8")
-        self._prima = os.environ.get("CONTRASSEGNI_FILE")
-        os.environ["CONTRASSEGNI_FILE"] = str(self.file)
-        import vista_contrassegni as v
-        v._apri.clear()
 
-    def tearDown(self):
-        if self._prima is None:
-            os.environ.pop("CONTRASSEGNI_FILE", None)
-        else:
-            os.environ["CONTRASSEGNI_FILE"] = self._prima
-        self.cartella.cleanup()
+    def test_serie_del_tipo(self):
+        self.assertEqual(c.serie_contrassegno(self.dati, "0.5|36"), "AFP")         # dai lotti in rimanenza
+        self.dati["movimenti"].append(c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2026, 3, 1), formato=0.5,
+                                                        gradazione=36, quantita=20, serie="AAH"))
+        self.assertEqual(c.serie_contrassegno(self.dati, "0.5|36"), "AAH")         # dall'ultimo acquisto
+        self.dati["serie_contrassegni"] = {"0.5|36": "ACX"}
+        self.assertEqual(c.serie_contrassegno(self.dati, "0.5|36"), "ACX")         # scritta nel registro
+        self.assertEqual(c.serie_contrassegno(self.dati, "1|21"), "")
 
-    def test_righe_e_salvataggio(self):
-        import pandas as pd
-        import vista_contrassegni as v
-        dati = json.loads(self.file.read_text(encoding="utf-8"))
-        r = c.riepiloga(c.completa(dati))
-        rimanenze, carico, scarico = v.righe_serie(c.completa(dati), r)
-        self.assertEqual(rimanenze.iloc[0]["Serie"], "AFP")
-        self.assertEqual(list(carico.index), [self.acquisto["id"]])
-        self.assertEqual(list(scarico.index), [f"{self.scarico['id']}|0.5"])
-        carico.loc[self.acquisto["id"], ["Serie", "Dal numero"]] = ["aah", 320091]
-        scarico.loc[f"{self.scarico['id']}|0.5", ["Serie", "Dal numero"]] = ["AFP", 100]
-        salvati = {}
-        v.salva = lambda d, messaggio: salvati.update(d=d, messaggio=messaggio)   # noqa: E731
-        try:
-            v.salva_serie(dati, carico, scarico)
-        finally:
-            import importlib
-            importlib.reload(v)
-        mov = {m["id"]: m for m in salvati["d"]["movimenti"]}
-        self.assertEqual((mov[self.acquisto["id"]]["serie"], mov[self.acquisto["id"]]["numero_a"]), ("AAH", 320110))
-        self.assertEqual(mov[self.scarico["id"]]["lotti"]["0.5"], {"serie": "AFP", "numero_da": 100, "numero_a": 103})
-        self.assertIn("2 righe", salvati["messaggio"])
-        self.assertTrue(pd.isna(carico.iloc[0]["Al numero"]))   # in tabella non cambia finché non si salva
-
-    def test_registro_a_schermo(self):
+    def test_riga_nella_tabella(self):
         from streamlit.testing.v1 import AppTest
-        at = AppTest.from_function(_app_contrassegni, default_timeout=60)
-        at.session_state["vista_contrassegni"] = "Registri"
+
+        def app():
+            import vista_contrassegni as v
+            df = v.tabella({"Acquisti": [5, 0], "Serie": ["AAH", ""], "Totale": [5, 0]}, ["L 0,5", "L 1"], 0,
+                           segna=True, campi={"L 0,5": "0.5|36", "L 1": "1|36"}, chiave="serie-36")
+            import streamlit as st
+            st.session_state["righe"] = df.to_dict("records")
+        at = AppTest.from_function(app, default_timeout=60)
         at.run()
         self.assertFalse(at.exception)
-        self.assertTrue(any(b.label.startswith("Registro ufficiale") for b in at.get("download_button")))
-        self.assertTrue(any(b.label == "Salva serie e numeri" for b in at.button))
+        self.assertEqual(at.session_state["righe"][1], {"Voce": "Serie", "L 0,5": "AAH", "L 1": ""})
+
+    def test_salvataggio(self):
+        import vista_contrassegni as v
+        salvati = {}
+        originale = v.salva
+        v.salva = lambda d, messaggio, in_cima=True: salvati.update(d=d, messaggio=messaggio)  # noqa: E731
+        try:
+            with mock.patch.object(v.st, "session_state", {}):
+                v.salva_serie(self.dati, {"k": "0.5|36", "valore": " aah "})
+        finally:
+            v.salva = originale
+        self.assertEqual(salvati["d"]["serie_contrassegni"], {"0.5|36": "AAH"})
+        self.assertEqual(self.dati["serie_contrassegni"], {})     # i dati mostrati non cambiano finché non salva
+
+    def test_nel_modulo_ufficiale(self):
+        import io
+        import moduli
+        from docx import Document
+        self.dati["iniziali"]["contrassegni"]["lotti"] = []
+        self.dati["serie_contrassegni"] = {"0.5|36": "ACX"}
+        doc = Document(io.BytesIO(moduli.compila("contrassegni", self.dati, 2026)[0]))
+        riga = [x.text.strip() for x in moduli.celle(moduli.tabelle_dati(doc)[0].rows[3]).values() if x.text.strip()]
+        self.assertEqual(riga, ["1", "01/01/2026", "Rimanenze iniziali", "ACX", "10"])
 
 
 class TestRimanenzeBloccate(unittest.TestCase):

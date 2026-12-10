@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v2  # noqa: F401  (st.components.v2)
 
 import contrassegni as c
 import esporta
@@ -37,7 +38,7 @@ def archivio():
     return _apri(_SORGENTE.get("id_drive"), _SORGENTE.get("credenziali"), versione=id(c.completa))
 
 
-def salva(dati: dict, messaggio: str) -> None:
+def salva(dati: dict, messaggio: str, in_cima: bool = True) -> None:
     """Salva solo se l'alcol usato non supera mai quello disponibile; altrimenti mostra l'errore e non salva.
     Più persone insieme (9/12/2026): `c.salva_unendo` rilegge i dati appena prima di scrivere e tiene anche ciò che
     altri hanno salvato nel frattempo (prima veniva sovrascritto)."""
@@ -56,8 +57,11 @@ def salva(dati: dict, messaggio: str) -> None:
     if ritorno := st.session_state.get("contr_ritorno"):    # dopo una registrazione si torna da dove si era
         st.session_state["contr_vista_dopo"] = ritorno       # partiti (Situazione o Registri)
     lascia_vista()
-    st.session_state["contr_in_cima"] = True                 # il messaggio di conferma è in cima: si vede
-    st.session_state["contr_avviso"] = messaggio
+    if in_cima:
+        st.session_state["contr_in_cima"] = True             # il messaggio di conferma è in cima: si vede
+        st.session_state["contr_avviso"] = messaggio
+    else:                     # si resta dove si era (es. la riga Serie): conferma in un avviso a comparsa
+        st.session_state["contr_toast"] = messaggio
     st.session_state["contr_versione"] = st.session_state.get("contr_versione", 0) + 1   # svuota i campi
     st.rerun()
 
@@ -108,7 +112,8 @@ def leggi_numeri(testo: str) -> list[float]:
 
 
 def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2, prima: str = "Voce",
-            fisse: bool = False, segna: bool = False) -> pd.DataFrame:
+            fisse: bool = False, segna: bool = False, campi: dict[str, str] | None = None,
+            chiave: str | None = None, al_cambio=None) -> pd.DataFrame:
     """Mostra la tabella e la restituisce (con la prima colonna `prima`) per le esportazioni. `fisse`: colonne di
     larghezza fissa, così due tabelle una sotto l'altra con le stesse colonne restano allineate."""
     def testo(x):
@@ -118,11 +123,30 @@ def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2, prima
 
     df = pd.DataFrame.from_dict({k: [testo(x) for x in v] for k, v in righe.items()}, orient="index",
                                 columns=colonne)
-    tabella_html(df, testa_indice="" if prima == "Voce" else prima, fisse=fisse, segna=segna)
+    tabella_html(df, testa_indice="" if prima == "Voce" else prima, fisse=fisse, segna=segna, campi=campi,
+                 chiave=chiave, al_cambio=al_cambio)
     return df.reset_index(names=prima)
 
 
 RIGHE_FORTI = ("Totale", "Rimanenza finale")
+RIGA_SERIE = "Serie"          # Ed (10/12/2026): nel registro Contrassegni, scritta a mano, fuori dai totali
+# Tabella con caselle da scrivere (la riga Serie): stesso HTML e stesso stile delle altre tabelle (isolate_styles
+# False), più le caselle; quando Ed cambia una casella (Invio o uscendo) il valore torna a Python.
+TABELLA_CON_CAMPI = st.components.v2.component("alpesdoc_tabella_campi", isolate_styles=False, js="""
+export default function (component) {
+  const { data, setTriggerValue, parentElement } = component;
+  let box = parentElement.querySelector(':scope > .tabella-campi');
+  if (!box) { box = document.createElement('div'); box.className = 'tabella-campi'; parentElement.appendChild(box); }
+  if (box.dataset.html !== data.html) { box.innerHTML = data.html; box.dataset.html = data.html; }
+  box.querySelectorAll('input.serie-campo').forEach((campo) => {
+    campo.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); campo.blur(); } };
+    campo.onchange = () => {
+      campo.value = campo.value.trim().toUpperCase();
+      setTriggerValue('serie', { k: campo.dataset.k, valore: campo.value });
+    };
+  });
+}
+""")
 RIGA_RETTIFICHE = "Rettifiche (±)"
 # Intestazioni più corte solo sullo schermo (Excel e PDF tengono quelle complete)
 BREVI = {"Alcol scaricato L": "Alcol usato L", "Totale scarico": "Totale", "Gradazione": "Grado"}
@@ -140,11 +164,13 @@ LEGENDA_CELLE = ('<div class="legenda-celle">'
 
 
 def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", fisse: bool = False,
-                 segna: bool = False) -> None:
+                 segna: bool = False, campi: dict[str, str] | None = None, chiave: str | None = None,
+                 al_cambio=None) -> None:
     """Tabella che sta nello schermo del telefono: il testo va a capo, i numeri sono allineati a destra,
     totali e rimanenze finali in grassetto, valori sotto zero in rosso. Niente scorrimento laterale."""
     colonne = [col for col in df.columns if any(str(x).strip() for x in df[col])]   # niente colonne vuote
-    numeriche = {col: all(NUMERO.fullmatch(str(x)) for x in df[col]) for col in colonne}
+    numeriche = {col: all(NUMERO.fullmatch(str(x)) for nome, x in df[col].items() if str(nome) != RIGA_SERIE)
+                 for col in colonne}
 
     def attributo(classi: list[str]) -> str:
         return ' class="' + " ".join(classi) + '"' if classi else ""
@@ -162,6 +188,14 @@ def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", 
 
     def cella(x, col, riga) -> str:
         testo = str(x)
+        if str(riga) == RIGA_SERIE:      # la riga Serie: si scrive a mano dentro la tabella
+            valore = html.escape(testo)
+            if campi and col in campi:
+                return (f'<td class="campo-serie"><input type="text" class="serie-campo" maxlength="10" '
+                        f'data-k="{html.escape(campi[col])}" value="{valore}" placeholder="—" '
+                        f'autocapitalize="characters" autocomplete="off" aria-label="Serie {html.escape(str(col))}">'
+                        "</td>")
+            return f"<td>{r1(testo or '—')}</td>"
         classi = ["num"] if numeriche[col] else []
         if automatica(col, riga):
             classi.append("auto")
@@ -180,7 +214,7 @@ def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", 
     corpo = []
     for nome, riga in df.iterrows():
         forte = ' class="forte"' if indice and str(nome) in RIGHE_FORTI else ""
-        if indice and str(nome).startswith("di cui"):      # parte di una riga sopra: non entra nei totali
+        if indice and (str(nome).startswith("di cui") or str(nome) == RIGA_SERIE):   # non entra nei totali
             forte = ' class="dicui"'
         inizio = ""
         if indice:
@@ -193,8 +227,14 @@ def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", 
         corpo.append(f"<tr{forte}>{inizio}{''.join(cella(riga[col], col, nome) for col in colonne)}</tr>")
     densa = " densa" if len(colonne) + indice >= 5 else ""      # tante colonne: più compatta sul telefono
     densa += " fisse" if fisse else ""
-    st.html(f'<div class="tabella-box"><table class="tabella{densa}" lang="it"><thead><tr>{testa}</tr></thead>'
-            f'<tbody>{"".join(corpo)}</tbody></table></div>')
+    codice = (f'<div class="tabella-box"><table class="tabella{densa}" lang="it"><thead><tr>{testa}</tr></thead>'
+              f'<tbody>{"".join(corpo)}</tbody></table></div>')
+    if campi and chiave:      # con caselle da scrivere: componente che rimanda a Python il valore scritto
+        esito = TABELLA_CON_CAMPI(data={"html": codice}, key=chiave, on_serie_change=lambda: None)
+        if esito.serie and al_cambio:
+            al_cambio(esito.serie)
+        return
+    st.html(codice)
 
 
 # --------------------------------------------------------------------------- #
@@ -333,13 +373,17 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
         # sarebbe troppo larga per il telefono)
         for g in r.gradazioni:
             st.markdown(f"**Gradazione {c.etichetta_gradazione(g)}**")
+            righe_g = {}
+            for v, k in voci:
+                righe_g[v] = [r.contrassegni[c.kc(f, g)][k] for f in r.formati]
+                if k == "acquisti":     # Ed (10/12/2026): la serie, scritta a mano, che non entra nei totali
+                    righe_g[RIGA_SERIE] = [c.serie_contrassegno(dati, c.kc(f, g)) for f in r.formati]
             tabelle.append((f"Contrassegni {c.etichetta_gradazione(g)} (pezzi)", tabella_registro(
-                {v: [r.contrassegni[c.kc(f, g)][k] for f in r.formati] for v, k in voci}, F, 0)))
-        tabelle += serie_e_numeri(dati, r)
+                righe_g, F, 0, campi={e: c.kc(f, g) for e, f in zip(F, r.formati)}, chiave=f"serie-{g}",
+                al_cambio=lambda valore, d=dati: salva_serie(d, valore))))
         inserisci_a_mano("contrassegni", c.CARICO_CONTRASSEGNI, note=(
-            "**Serie e numeri**: nelle righe di carico e scarico si scrivono a mano la **Serie** e il **Dal "
-            "numero**; l'**Al numero** si calcola da solo (primo + quantità − 1) quando salvi. Quelli delle "
-            "rimanenze iniziali si correggono con **Modifica** → Rimanenza iniziale.",
+            "**Serie** si scrive a mano direttamente nella tabella: tocca la casella della riga Serie sotto il "
+            "formato, scrivi (es. AAH) e premi Invio. **Non entra nei totali**: serve per i registri ufficiali.",
             "**Utilizzati** si compila da solo: è lo scarico di bottiglie del registro **Scarichi** (tabella In "
             "bottiglie), stessa capacità e stessa gradazione. Es. 20 bottiglie da 0,5 L al 21% scaricate = 20 "
             "contrassegni da 0,5 L al 21% utilizzati.",
@@ -416,171 +460,36 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
 
     st.write("")
     periodo = f"Periodo: dal {r.da:%d/%m/%Y} al {r.a:%d/%m/%Y}" if r.da and r.a else "Periodo: tutto il registro"
+    # Ed (10/12/2026): due tipi di registri da scaricare, da distinguere bene, chiamati entrambi "registri"
+    st.markdown("#### Scarica i registri")
     esporta.barra("Registri contrassegni", tabelle, sottotitolo=periodo, chiave="registri",
-                  excel_pronto=c.esporta_excel(dati, r), whatsapp_pronto=testo_whatsapp_registri(r, periodo))
+                  excel_pronto=c.esporta_excel(dati, r), whatsapp_pronto=testo_whatsapp_registri(r, periodo),
+                  intestazione="**1 · Registri del cruscotto** — le tabelle che vedi qui sopra, per consultarle, "
+                               "stamparle o inviarle")
     moduli_ufficiali(dati)
 
 
-# --------------------------------------------------------------------------- #
-# Serie e numeri dei contrassegni nel registro (Ed, 10/12/2026): righe modificabili a mano, come nel modulo
-# ufficiale "Registro di carico/scarico dei contrassegni di Stato".
-COLONNE_SERIE = ["Data", "Documento", "Contrassegno", "Quantità", "Serie", "Dal numero", "Al numero"]
-
-
-def _nel_periodo(data: str, r: c.Riepilogo) -> bool:
-    giorno = dt.date.fromisoformat(data[:10])
-    return (r.da is None or giorno >= r.da) and (r.a is None or giorno <= r.a)
-
-
-def righe_serie(dati: dict, r: c.Riepilogo) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """(rimanenze iniziali, carico, scarico) del periodo. Indice di carico "id", di scarico "id|formato"."""
-    ini = dati["iniziali"]["contrassegni"]
-    rimanenze = []
-    if ini.get("data") and (r.da is None or r.da <= dt.date.fromisoformat(ini["data"])):
-        rimanenze = [[c.data_it(ini["data"]), "Rimanenze iniziali",
-                      c.etichetta_contrassegno(c.kc(x["formato"], x["gradazione"])),
-                      x["numero_a"] - x["numero_da"] + 1, x.get("serie", ""), x["numero_da"], x["numero_a"]]
-                     for x in ini.get("lotti", [])]
-    carico, indice_c, scarico, indice_s = [], [], [], []
-    for m in c.ordina(dati["movimenti"]):
-        if not _nel_periodo(m["data"], r):
-            continue
-        if m["tipo"] == c.CARICO_CONTRASSEGNI:
-            carico.append([c.data_it(m["data"]), m.get("documento") or "Acquisto",
-                           c.etichetta_contrassegno(c.kc(c.kf(m["formato"]), c.kg(m["gradazione"]))),
-                           int(m["quantita"]), m.get("serie", ""), m.get("numero_da"), m.get("numero_a")])
-            indice_c.append(m["id"])
-        elif m["tipo"] == c.SCARICO:
-            documento = " ".join(x for x in (m.get("doc_tipo", ""), m.get("doc_numero", "")) if x) \
-                if m.get("doc_numero") else "Scarico bottiglie"
-            for f, n in m["bottiglie"].items():
-                if not n:
-                    continue
-                lotto = m.get("lotti", {}).get(f, {})
-                scarico.append([c.data_it(m["data"]), documento,
-                                c.etichetta_contrassegno(c.kc(c.kf(f), c.kg(m["gradazione"]))), int(n),
-                                lotto.get("serie", ""), lotto.get("numero_da"), lotto.get("numero_a")])
-                indice_s.append(f"{m['id']}|{f}")
-
-    def tabella_serie(righe, indice=None):
-        df = pd.DataFrame(righe, columns=COLONNE_SERIE, index=indice)
-        for col in ("Dal numero", "Al numero"):
-            df[col] = pd.array([None if v in (None, "") else int(v) for v in df[col]], dtype="Int64")
-        return df
-    return tabella_serie(rimanenze), tabella_serie(carico, indice_c), tabella_serie(scarico, indice_s)
-
-
-def _leggi_lotto(riga, quantita: int) -> tuple[dict, str | None]:
-    """Serie e primo numero scritti in una riga → {serie, numero_da, numero_a}; oppure un errore."""
-    serie = riga["Serie"]
-    serie = "" if serie is None or (isinstance(serie, float) and pd.isna(serie)) else str(serie).strip().upper()
-    da = riga["Dal numero"]
-    if da is None or pd.isna(da) or str(da).strip() == "":
-        da = None
+def salva_serie(dati: dict, valore: dict) -> None:
+    """La serie scritta nella riga Serie del registro Contrassegni (vuota = si torna a quella degli acquisti)."""
+    k, serie = str(valore.get("k", "")), str(valore.get("valore", "")).strip().upper()[:10]
+    if "|" not in k:
+        return
+    dati = copy.deepcopy(dati)
+    tutte = dati.setdefault("serie_contrassegni", {})
+    if serie:
+        tutte[k] = serie
     else:
-        try:
-            da = int(float(str(da).replace(".", "").replace(",", ".")) if isinstance(da, str) else da)
-        except ValueError:
-            return {}, "il «Dal numero» deve essere un numero"
-        if da <= 0:
-            return {}, "il «Dal numero» deve essere maggiore di zero"
-    return {"serie": serie, "numero_da": da, "numero_a": c.ultimo_numero(da, quantita)}, None
-
-
-def salva_serie(dati: dict, carico: pd.DataFrame, scarico: pd.DataFrame) -> None:
-    per_id = {m["id"]: m for m in dati["movimenti"]}
-    errori, cambiati = [], 0
-    for mid, riga in carico.iterrows():
-        m = per_id.get(mid)
-        if not m:
-            continue
-        lotto, errore = _leggi_lotto(riga, int(m["quantita"]))
-        if errore:
-            errori.append(f"Carico del {riga['Data']}: {errore}.")
-        elif any(m.get(k) != v for k, v in lotto.items()):
-            m.update(lotto)
-            cambiati += 1
-    for chiave_riga, riga in scarico.iterrows():
-        mid, f = chiave_riga.split("|", 1)
-        m = per_id.get(mid)
-        if not m:
-            continue
-        lotto, errore = _leggi_lotto(riga, int(m["bottiglie"].get(f, 0)))
-        if errore:
-            errori.append(f"Scarico del {riga['Data']} ({riga['Contrassegno']}): {errore}.")
-            continue
-        lotti = m.setdefault("lotti", {})
-        vuoto = not lotto["serie"] and lotto["numero_da"] is None
-        if vuoto and f in lotti:
-            del lotti[f]
-            cambiati += 1
-        elif not vuoto and lotti.get(f) != lotto:
-            lotti[f] = lotto
-            cambiati += 1
-    if errori:
-        st.error("**Non salvato.**\n" + "\n".join(f"- {e}" for e in errori))
-    elif not cambiati:
-        st.info("Nessuna serie o numero cambiato.")
-    else:
-        st.session_state["contr_ritorno"] = "Registri"
-        salva(dati, f"Serie e numeri salvati ({cambiati} righe).")
-
-
-def serie_e_numeri(dati: dict, r: c.Riepilogo) -> list[tuple[str, pd.DataFrame]]:
-    """Le righe "Serie e numeri" del registro Contrassegni, modificabili a mano, e il modulo ufficiale in Word.
-    Restituisce le tabelle per i file scaricati (Excel, PDF, Word)."""
-    rimanenze, carico, scarico = righe_serie(dati, r)
-    st.markdown("**Serie e numeri**")
-    if len(rimanenze):
-        st.caption("Rimanenze iniziali (si correggono con Modifica → Rimanenza iniziale)")
-        tabella_html(rimanenze.astype(object).where(rimanenze.notna(), ""), indice=False)
-    config = {"Serie": st.column_config.TextColumn("Serie", max_chars=10, help="Scrivi la serie, es. AAH"),
-              "Dal numero": st.column_config.NumberColumn("Dal numero", min_value=1, step=1, format="%d",
-                                                          help="Il numero del primo contrassegno"),
-              "Al numero": st.column_config.NumberColumn("Al numero", format="%d",
-                                                         help="Si calcola da solo: primo + quantità − 1")}
-    bloccate = ["Data", "Documento", "Contrassegno", "Quantità", "Al numero"]
-    # sul telefono le colonne da scrivere (Serie, Dal numero) devono vedersi senza scorrere di lato
-    ordine = ["Data", "Contrassegno", "Serie", "Dal numero", "Al numero", "Quantità", "Documento"]
-    if not len(carico) and not len(scarico):
-        st.caption("Nel periodo non ci sono acquisti né scarichi di contrassegni.")
-    else:
-        with st.form("serie_numeri", border=False):
-            st.caption("Carico (acquisti)")
-            nuovo_c = st.data_editor(carico, hide_index=True, width="stretch", num_rows="fixed", disabled=bloccate,
-                                     column_config=config, column_order=ordine,
-                                     key="serie_carico") if len(carico) else carico
-            if not len(carico):
-                st.caption("Nessun acquisto nel periodo.")
-            st.caption("Scarico (contrassegni messi sulle bottiglie)")
-            nuovo_s = st.data_editor(scarico, hide_index=True, width="stretch", num_rows="fixed", disabled=bloccate,
-                                     column_config=config, column_order=ordine,
-                                     key="serie_scarico") if len(scarico) else scarico
-            if not len(scarico):
-                st.caption("Nessuno scarico nel periodo.")
-            if st.form_submit_button("Salva serie e numeri", icon=":material/save:"):
-                salva_serie(dati, nuovo_c, nuovo_s)
-    anno = (r.a or dt.date.today()).year
-    try:
-        documento, _ = moduli.compila("contrassegni", dati, anno)
-        st.download_button(f"Registro ufficiale {anno} (Word)", documento, file_name=moduli.nome_file(
-            "contrassegni", anno), mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            key="registro-ufficiale-contrassegni", on_click="ignore", icon=":material/description:")
-        st.caption("Il modulo dell'Agenzia delle Dogane che hai caricato, compilato con questo registro (anno "
-                   f"{anno}). Per un altro anno: «Moduli ufficiali compilati» in fondo ai registri.")
-    except Exception as e:  # noqa: BLE001
-        st.error(f"Registro ufficiale: non sono riuscito a compilarlo ({e}).")
-    tutto = pd.concat([rimanenze, carico.reset_index(drop=True)], ignore_index=True)
-    return [("Contrassegni – serie e numeri, carico", tutto.astype(object).where(tutto.notna(), "")),
-            ("Contrassegni – serie e numeri, scarico",
-             scarico.reset_index(drop=True).astype(object).where(scarico.reset_index(drop=True).notna(), ""))]
+        tutte.pop(k, None)
+    st.session_state["contr_ritorno"] = "Registri"
+    salva(dati, f"Serie dei contrassegni {c.etichetta_contrassegno(k)} salvata: {serie or 'tolta'}.", in_cima=False)
 
 
 def moduli_ufficiali(dati: dict) -> None:
     """Ed (10/12/2026): i suoi 5 moduli Word dell'Agenzia delle Dogane compilati con i dati dei registri, per anno
     (esercizio). Il registro Bottiglie non serve."""
     with st.container(key="barra-moduli"):
-        st.markdown("**Moduli ufficiali compilati** (Word, uno per registro)")
+        st.markdown("**2 · Registri ufficiali** — i tuoi moduli dell'Agenzia delle Dogane compilati con questi "
+                    "dati (Word, uno per registro), da stampare, firmare e far vidimare")
         anni = sorted({int(m["data"][:4]) for m in dati["movimenti"]} | {dt.date.today().year}, reverse=True)
         anno = st.selectbox("Esercizio (anno)", anni, key="moduli_anno")
         avvisi = []
@@ -602,9 +511,10 @@ def moduli_ufficiali(dati: dict) -> None:
                                "badge"))
         for a in avvisi:
             st.caption(a)
-        st.caption("Compilati con i movimenti dell'anno scelto: rimanenze al 1° gennaio, acquisti, lavorazioni, "
-                   "produzioni e scarichi, con Riporti e Progressivi di ogni foglio. Le date di vidimazione e le "
-                   "firme restano da completare a mano.")
+        st.caption("Uguali ai modelli che hai caricato, compilati con i movimenti dell'anno scelto: rimanenze al "
+                   "1° gennaio, acquisti, lavorazioni, produzioni e scarichi (con serie e numeri dei contrassegni), "
+                   "Riporti e Progressivi di ogni foglio. Le date di vidimazione e le firme restano da completare "
+                   "a mano.")
 
 
 def testo_whatsapp_registri(r: c.Riepilogo, periodo: str) -> str:
@@ -1662,6 +1572,8 @@ def mostra(id_drive: str | None = None, credenziali: str | None = None, copia_ex
     torna_in_cima()
     if messaggio := st.session_state.pop("contr_avviso", None):
         st.success(messaggio)
+    if messaggio := st.session_state.pop("contr_toast", None):
+        st.toast(messaggio, icon=":material/check_circle:")
 
     if (st.session_state.get("contr_registra") or st.session_state.get("contr_iniziali")
             or st.session_state.get("contr_modifica") in TIPI_REGISTRO):
