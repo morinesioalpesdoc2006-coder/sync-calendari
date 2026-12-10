@@ -291,6 +291,9 @@ h1 {{ font-size: 2.3rem !important; }}
 .tabella thead th.num {{ white-space: normal; }}
 .tabella tr.forte {{ background: var(--crema-chiara); }}
 .tabella tr.forte > * {{ font-weight: 700; }}
+/* Ed (10/12/2026): riga "di cui" (parte della riga sopra, fuori dal totale): rientrata, corsiva, più piccola */
+.tabella tr.dicui > * {{ font-style: italic; font-size: 0.9em; color: var(--terra); border-top: 1px dashed var(--pietra); }}
+.tabella tr.dicui > th {{ padding-left: 1.6rem; }}
 .tabella .neg {{ color: var(--rosso); font-weight: 700; }}
 .tabella tr:last-child > * {{ border-bottom: none; }}
 /* Colonne di larghezza fissa: tabelle una sotto l'altra con le colonne allineate (Scarichi) */

@@ -151,6 +151,8 @@ def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", 
     corpo = []
     for nome, riga in df.iterrows():
         forte = ' class="forte"' if indice and str(nome) in RIGHE_FORTI else ""
+        if indice and str(nome).startswith("di cui"):      # parte di una riga sopra: non entra nei totali
+            forte = ' class="dicui"'
         inizio = f'<th scope="row">{html.escape(str(nome))}</th>' if indice else ""
         corpo.append(f"<tr{forte}>{inizio}{''.join(cella(riga[col], col, nome) for col in colonne)}</tr>")
     densa = " densa" if len(colonne) + indice >= 5 else ""      # tante colonne: più compatta sul telefono
@@ -320,15 +322,15 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
 
     finito = sum(r.prodotto[g]["finale"] for g in r.gradazioni)
     with st.expander(f"**Prodotto finito** · rimanenza {n(finito)} L", icon=":material/water_drop:"):
-        voci = [("Rimanenza iniziale", "iniziale"), ("Prodotto", "prodotto"), ("Litri anidri", "prodotto_anidri"),
+        voci = [("Rimanenza iniziale", "iniziale"), ("Prodotto", "prodotto"), ("di cui litri anidri", "prodotto_anidri"),
                 ("Totale", "totale"), ("Scaricato", "scaricato"), *rettifiche(r.prodotto),
                 ("Rimanenza finale", "finale")]
         tabelle.append(("Prodotto finito (litri)",
                         tabella({v: [r.prodotto[g][k] for g in r.gradazioni] for v, k in voci}, G)))
         # Ed (10/12/2026)
         inserisci_a_mano("prodotto", c.PRODUZIONE, note=(
-            "**Litri anidri** = Prodotto × gradazione / 100 (alcol contenuto nel prodotto finito di nuova "
-            "produzione).",
+            "**di cui litri anidri** = Prodotto × gradazione / 100: l'alcol contenuto nel prodotto finito di "
+            "nuova produzione. È una parte del Prodotto, non si somma nel Totale.",
             "L'**Alcol L** del Semilavorato deve essere sempre uguale o maggiore dei **Litri anidri** del Prodotto "
             "finito.",))
 

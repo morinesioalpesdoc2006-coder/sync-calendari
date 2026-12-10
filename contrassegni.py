@@ -851,7 +851,7 @@ def esporta_excel(dati: dict, r: Riepilogo) -> bytes:
     sezione("PRODOTTO FINITO (litri)")
     scrivi([""] + [etichetta_gradazione(g) for g in r.gradazioni], grassetto, sfondo)
     for nome, chiave in (("Rimanenza iniziale", "iniziale"), ("Prodotto", "prodotto"),
-                         ("Litri anidri (Prodotto × gradazione)", "prodotto_anidri"), ("Totale", "totale"),
+                         ("  di cui litri anidri (Prodotto × gradazione, non nel totale)", "prodotto_anidri"), ("Totale", "totale"),
                          ("Scaricato", "scaricato"), ("Rettifiche (±)", "rettifiche"),
                          ("Rimanenza finale", "finale")):
         if chiave == "rettifiche" and not any(r.prodotto[g][chiave] for g in r.gradazioni):
