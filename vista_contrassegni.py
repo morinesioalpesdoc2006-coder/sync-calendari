@@ -326,8 +326,8 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
         inserisci_a_mano("prodotto", c.PRODUZIONE, note=(
             "**Litri anidri** = Prodotto × gradazione / 100 (alcol contenuto nel prodotto finito di nuova "
             "produzione).",
-            "L'**Alcol L** del Semilavorato deve essere sempre uguale o superiore all'alcol contenuto nei prodotti "
-            "finiti di nuova produzione (litri × gradazione).",))
+            "L'**Alcol L** del Semilavorato deve essere sempre uguale o maggiore dei **Litri anidri** del Prodotto "
+            "finito.",))
 
     scaricate = sum(r.scarico[g]["bottiglie"][f] for g in r.gradazioni for f in r.formati)
     with st.expander(f"**Scarichi** · {n(scaricate, 0)} bottiglie", icon=":material/local_shipping:"):
