@@ -107,7 +107,7 @@ def leggi_numeri(testo: str) -> list[float]:
 
 
 def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2, prima: str = "Voce",
-            fisse: bool = False) -> pd.DataFrame:
+            fisse: bool = False, segna: bool = False) -> pd.DataFrame:
     """Mostra la tabella e la restituisce (con la prima colonna `prima`) per le esportazioni. `fisse`: colonne di
     larghezza fissa, così due tabelle una sotto l'altra con le stesse colonne restano allineate."""
     def testo(x):
@@ -117,7 +117,7 @@ def tabella(righe: dict[str, list], colonne: list[str], decimali: int = 2, prima
 
     df = pd.DataFrame.from_dict({k: [testo(x) for x in v] for k, v in righe.items()}, orient="index",
                                 columns=colonne)
-    tabella_html(df, testa_indice="" if prima == "Voce" else prima, fisse=fisse)
+    tabella_html(df, testa_indice="" if prima == "Voce" else prima, fisse=fisse, segna=segna)
     return df.reset_index(names=prima)
 
 
@@ -126,9 +126,20 @@ RIGA_RETTIFICHE = "Rettifiche (±)"
 # Intestazioni più corte solo sullo schermo (Excel e PDF tengono quelle complete)
 BREVI = {"Alcol scaricato L": "Alcol usato L", "Totale scarico": "Totale", "Gradazione": "Grado"}
 NUMERO = re.compile(r"-?[\d.]+(,\d+)?%?|—|")
+# Ed (10/12/2026): nei registri si distingue a colpo d'occhio ciò che si scrive a mano (bianco, matita) da ciò che
+# il cruscotto calcola da solo (grigio, lucchetto). Righe e colonne calcolate:
+AUTO_RIGHE = {"Totale", "Totale acquisti", "Scaricato in lavorazione", "Scaricate", "Utilizzati", "Scaricato",
+              "Rimanenza finale", "di cui litri anidri"}
+AUTO_COLONNE = {"Litri anidri", "Esito", "Alcol usato L anidri", "Alcol L", "Totale",
+                "Litri scaricati (bottiglie × capacità)"}
+LEGENDA_CELLE = ('<div class="legenda-celle">'
+                 '<span class="lc-mano"><span class="ico" aria-hidden="true">edit</span> Da scrivere a mano</span>'
+                 '<span class="lc-auto"><span class="ico" aria-hidden="true">lock</span> Si compila da solo</span>'
+                 '</div>')
 
 
-def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", fisse: bool = False) -> None:
+def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", fisse: bool = False,
+                 segna: bool = False) -> None:
     """Tabella che sta nello schermo del telefono: il testo va a capo, i numeri sono allineati a destra,
     totali e rimanenze finali in grassetto, valori sotto zero in rosso. Niente scorrimento laterale."""
     colonne = [col for col in df.columns if any(str(x).strip() for x in df[col])]   # niente colonne vuote
@@ -137,23 +148,42 @@ def tabella_html(df: pd.DataFrame, indice: bool = True, testa_indice: str = "", 
     def attributo(classi: list[str]) -> str:
         return ' class="' + " ".join(classi) + '"' if classi else ""
 
+    def automatica(col, riga) -> bool:
+        return segna and (str(col) in AUTO_COLONNE or str(riga) in AUTO_RIGHE)
+
+    lucchetto = '<span class="ico lucchetto" aria-hidden="true">lock</span>'
+    matita = '<span class="ico matita" aria-hidden="true">edit</span>'
+
     def cella(x, col, riga) -> str:
         testo = str(x)
         classi = ["num"] if numeriche[col] else []
+        if automatica(col, riga):
+            classi.append("auto")
         # In rosso solo le giacenze sotto zero: una rettifica in meno (−3 bottiglie rotte) non è un errore.
         if (testo.startswith("-") and str(riga) != RIGA_RETTIFICHE) or testo == "Sotto zero":
             classi.append("neg")
         return f"<td{attributo(classi)}>{html.escape(testo)}</td>"
 
+    def testa_colonna(col) -> str:
+        classi = (["num"] if numeriche[col] else []) + (["auto"] if segna and str(col) in AUTO_COLONNE else [])
+        segno = lucchetto if "auto" in classi else ""
+        return f"<th{attributo(classi)}>{html.escape(BREVI.get(str(col), str(col)))}{segno}</th>"
+
     testa = (f"<th>{html.escape(BREVI.get(testa_indice, testa_indice))}</th>" if indice else "") + "".join(
-        f"<th{attributo(['num'] if numeriche[col] else [])}>{html.escape(BREVI.get(str(col), str(col)))}</th>"
-        for col in colonne)
+        testa_colonna(col) for col in colonne)
     corpo = []
     for nome, riga in df.iterrows():
         forte = ' class="forte"' if indice and str(nome) in RIGHE_FORTI else ""
         if indice and str(nome).startswith("di cui"):      # parte di una riga sopra: non entra nei totali
             forte = ' class="dicui"'
-        inizio = f'<th scope="row">{html.escape(str(nome))}</th>' if indice else ""
+        inizio = ""
+        if indice:
+            if segna:      # riga tutta calcolata → grigia col lucchetto; altrimenti si scrive a mano → matita
+                tutta = all(automatica(col, nome) for col in colonne)
+                segno, classe = (lucchetto, ' class="auto"') if tutta else (matita, ' class="mano"')
+            else:
+                segno, classe = "", ""
+            inizio = f'<th scope="row"{classe}>{html.escape(str(nome))}{segno}</th>'
         corpo.append(f"<tr{forte}>{inizio}{''.join(cella(riga[col], col, nome) for col in colonne)}</tr>")
     densa = " densa" if len(colonne) + indice >= 5 else ""      # tante colonne: più compatta sul telefono
     densa += " fisse" if fisse else ""
@@ -214,6 +244,7 @@ def inserisci_a_mano(registro: str, tipo: str, giacenza: bool = True, note: tupl
     """In fondo a un registro, le note e i pulsanti per scrivere a mano i suoi dati (quelli che nell'Excel non sono
     formule): la rimanenza iniziale, il movimento del registro, la modifica di quanto inserito e, se il registro
     ha una giacenza, la rettifica (rotture, cali, contrassegni deteriorati o smarriti, conteggio di inventario)."""
+    st.html(LEGENDA_CELLE)
     st.markdown("**Note**" + "".join(f"\n- {r}" for r in note))
     st.html(QUADRETTO_MODIFICA_RETTIFICA)
     with st.container(horizontal=True, key=f"inserisci-{registro}"):     # sul telefono uno sotto l'altro
@@ -232,6 +263,11 @@ def inserisci_a_mano(registro: str, tipo: str, giacenza: bool = True, note: tupl
 def rettifiche(registro: dict[str, dict]) -> list[tuple[str, str]]:
     """La riga "Rettifiche (±)" di un registro, solo se nel periodo c'è almeno una rettifica."""
     return [("Rettifiche (±)", "rettifiche")] if any(v["rettifiche"] for v in registro.values()) else []
+
+
+def tabella_registro(*args, **kw) -> pd.DataFrame:
+    """Tabella di un registro: celle da scrivere a mano e celle calcolate distinte (vedi AUTO_RIGHE)."""
+    return tabella(*args, segna=True, **kw)
 
 
 def vista_registri(dati: dict, r: c.Riepilogo) -> None:
@@ -254,7 +290,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                 nome, k = f"{valori[0]} ({k})", k + 1
             righe[nome] = ["" if v is None else v for v in valori[1:]]
         tabelle.append(("Alcol – materie prime (carico)",
-                        tabella(righe, c.COLONNE_CARICO_ALCOL[1:], prima=c.COLONNE_CARICO_ALCOL[0])))
+                        tabella_registro(righe, c.COLONNE_CARICO_ALCOL[1:], prima=c.COLONNE_CARICO_ALCOL[0])))
         st.markdown("**Riepilogo**")
         righe = {"Rimanenza iniziale": [a["iniziale"], a["iniziale_anidri"], ""],
                  "Totale acquisti": [a["totale_acquisti"], a["totale_acquisti_anidri"], ""],
@@ -263,7 +299,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
         if a["rettifiche"]:
             righe["Rettifiche (±)"] = [a["rettifiche"], a["rettifiche_anidri"], ""]
         righe["Rimanenza finale"] = [a["finale"], a["finale_anidri"], "OK" if a["finale"] >= 0 else "Sotto zero"]
-        tabelle.append(("Alcol – riepilogo (litri)", tabella(righe, ["Litri idrati", "Litri anidri", "Esito"])))
+        tabelle.append(("Alcol – riepilogo (litri)", tabella_registro(righe, ["Litri idrati", "Litri anidri", "Esito"])))
         inserisci_a_mano("alcol", c.ACQUISTO_ALCOL, note=(
             "**Litri idrati** = litri di alcol come acquistato; **Grado** = % di alcol (di solito 96).",
             "**Litri anidri** = litri idrati × grado / 100, calcolati da soli.",))
@@ -274,7 +310,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                 ("Totale", "totale"), ("Scaricate", "scaricate"), *rettifiche(r.bottiglie),
                 ("Rimanenza finale", "finale")]
         tabelle.append(("Bottiglie (pezzi)",
-                        tabella({v: [r.bottiglie[f][k] for f in r.formati] for v, k in voci}, F, 0)))
+                        tabella_registro({v: [r.bottiglie[f][k] for f in r.formati] for v, k in voci}, F, 0)))
         inserisci_a_mano("bottiglie", c.CARICO_BOTTIGLIE, note=(
             "**Scaricate** si compila da solo: sono le bottiglie del registro **Scarichi** (tabella In bottiglie), "
             "stessa capacità, **senza distinguere la gradazione** (si sommano 21% e 36%). Es. 20 bottiglie da 0,5 L "
@@ -289,7 +325,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
         # sarebbe troppo larga per il telefono)
         for g in r.gradazioni:
             st.markdown(f"**Gradazione {c.etichetta_gradazione(g)}**")
-            tabelle.append((f"Contrassegni {c.etichetta_gradazione(g)} (pezzi)", tabella(
+            tabelle.append((f"Contrassegni {c.etichetta_gradazione(g)} (pezzi)", tabella_registro(
                 {v: [r.contrassegni[c.kc(f, g)][k] for f in r.formati] for v, k in voci}, F, 0)))
         inserisci_a_mano("contrassegni", c.CARICO_CONTRASSEGNI, note=(
             "**Utilizzati** si compila da solo: è lo scarico di bottiglie del registro **Scarichi** (tabella In "
@@ -313,7 +349,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
             s = r.semilavorato
             righe["Totale"] = [s["alcol_litri"], "", s["alcol_anidri"], s["alcolato_litri"], s["anidro_alcolato"],
                                s["percentuale_media"], ""]
-            tabelle.append(("Prodotto semilavorato", tabella(
+            tabelle.append(("Prodotto semilavorato", tabella_registro(
                 righe, ["Alcol usato L idrati", "Grado", "Alcol usato L anidri", "Alcolato L", "Alcol L", "% alcol",
                         "Note"], prima="Lavorazione")))
             st.caption(f"Alcol L nell'alcolato: {n(s['anidro_alcolato'])} L · nel prodotto finito del periodo: "
@@ -334,7 +370,7 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
                 ("Totale", "totale"), ("Scaricato", "scaricato"), *rettifiche(r.prodotto),
                 ("Rimanenza finale", "finale")]
         tabelle.append(("Prodotto finito (litri)",
-                        tabella({v: [r.prodotto[g][k] for g in r.gradazioni] for v, k in voci}, G)))
+                        tabella_registro({v: [r.prodotto[g][k] for g in r.gradazioni] for v, k in voci}, G)))
         # Ed (10/12/2026)
         inserisci_a_mano("prodotto", c.PRODUZIONE, note=(
             "**di cui litri anidri** = Prodotto × gradazione / 100: l'alcol contenuto nel prodotto finito di "
@@ -351,11 +387,11 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
         # Ed (10/12/2026): prima i litri di prodotto finito scaricati (senza suddivisione per bottiglia), poi in
         # quali bottiglie sono stati messi
         st.markdown("**In litri**")
-        tabelle.append(("Scarico prodotto finito in litri", tabella(
+        tabelle.append(("Scarico prodotto finito in litri", tabella_registro(
             {c.etichetta_gradazione(g): [r.scarico[g]["totale_litri"]] for g in r.gradazioni},
             ["Litri scaricati (bottiglie × capacità)"], prima="Gradazione")))
         st.markdown("**In bottiglie**")
-        tabelle.append(("Scarico prodotto in bottiglie", tabella(
+        tabelle.append(("Scarico prodotto in bottiglie", tabella_registro(
             {c.etichetta_gradazione(g): [r.scarico[g]["bottiglie"][f] for f in r.formati]
              + [sum(r.scarico[g]["bottiglie"].values())] for g in r.gradazioni},
             F + ["Totale"], 0, prima="Gradazione")))

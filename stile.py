@@ -295,6 +295,20 @@ h1 {{ font-size: 2.3rem !important; }}
 .tabella tr.dicui > * {{ font-style: italic; font-size: 0.9em; color: var(--terra); border-top: 1px dashed var(--pietra); }}
 .tabella tr.dicui > th {{ padding-left: 1.6rem; }}
 .tabella .neg {{ color: var(--rosso); font-weight: 700; }}
+/* Ed (10/12/2026): celle calcolate dal cruscotto = grigie, bloccate, col lucchetto; da scrivere a mano = bianche */
+.tabella .auto {{ background: var(--pietra); color: var(--terra); cursor: not-allowed; }}
+.tabella tr.forte > .auto {{ background: var(--pietra); color: var(--marrone); }}
+.tabella thead th.auto {{ background: var(--pietra); }}
+.tabella th.mano {{ background: var(--bianco); box-shadow: inset 4px 0 0 var(--contrassegni); }}
+.tabella .lucchetto, .tabella .matita {{ font-size: 0.95em; margin-left: 0.3rem; vertical-align: -0.12em; }}
+.tabella .lucchetto {{ color: var(--terra); }}
+.tabella .matita {{ color: var(--contrassegni); }}
+.legenda-celle {{ display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.2rem 0 0.4rem; font-size: 0.9rem; }}
+.legenda-celle > span {{ display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.25rem 0.6rem;
+  border-radius: 0.5rem; border: 1px solid var(--pietra); }}
+.legenda-celle .lc-mano {{ background: var(--bianco); box-shadow: inset 4px 0 0 var(--contrassegni); }}
+.legenda-celle .lc-mano .ico {{ color: var(--contrassegni); }}
+.legenda-celle .lc-auto {{ background: var(--pietra); color: var(--terra); }}
 .tabella tr:last-child > * {{ border-bottom: none; }}
 /* Colonne di larghezza fissa: tabelle una sotto l'altra con le colonne allineate (Scarichi) */
 .tabella.fisse {{ table-layout: fixed; }}
