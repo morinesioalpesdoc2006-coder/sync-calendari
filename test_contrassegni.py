@@ -2,6 +2,8 @@
 # Il foglio del 2023 scriveva 23%, ma la gradazione giusta è sempre 21% (Ed, 9/12/2026).
 import copy
 import datetime as dt
+import json
+import os
 import tempfile
 import threading
 import time
@@ -276,6 +278,116 @@ class TestFormatiNuovi(unittest.TestCase):
         self.assertIn('aria-label="Contrassegni 0,7 L 36%: 12 pezzi"', v.griglie_html(r))
         self.assertIn("0,02 L", v.griglie_html(r))
         self.assertTrue(c.esporta_excel(dati, r))
+
+
+def _app_contrassegni():
+    import vista_contrassegni as v
+    v.mostra()
+
+
+class TestModifica(unittest.TestCase):
+    """Ed (10/12/2026): in ogni registro "Modifica" per correggere quanto inserito prima (diverso da Rettifica)."""
+
+    def setUp(self):
+        self.cartella = tempfile.TemporaryDirectory()
+        self.file = Path(self.cartella.name) / "contrassegni.json"
+        dati = c.dati_vuoti()
+        dati["movimenti"] = [
+            c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2026, 12, 1), litri=100.0, documento="Ft 1"),
+            c.nuovo_movimento(c.CARICO_BOTTIGLIE, D(2026, 12, 2), formato=0.5, quantita=10, causale="acquisto"),
+            c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2026, 12, 2), formato=0.5, gradazione=36, quantita=10),
+            c.nuovo_movimento(c.LAVORAZIONE, D(2026, 12, 3), alcol_litri=50.0, alcolato_litri=None,
+                              percentuale=None),
+            c.nuovo_movimento(c.PRODUZIONE, D(2026, 12, 4), litri={"36": 20.0}),
+            c.nuovo_movimento(c.SCARICO, D(2026, 12, 5), gradazione=36, bottiglie={"0.5": 4}),
+            c.nuovo_movimento(c.RETTIFICA, D(2026, 12, 6), registro="bottiglie", formato=0.5, quantita=-1,
+                              causale="rottura")]
+        self.dati = dati
+        self.file.write_text(json.dumps(dati), encoding="utf-8")
+        self._prima = os.environ.get("CONTRASSEGNI_FILE")
+        os.environ["CONTRASSEGNI_FILE"] = str(self.file)
+        import vista_contrassegni as v
+        v._apri.clear()          # l'archivio in memoria punta al file del test precedente
+
+    def tearDown(self):
+        if self._prima is None:
+            os.environ.pop("CONTRASSEGNI_FILE", None)
+        else:
+            os.environ["CONTRASSEGNI_FILE"] = self._prima
+        self.cartella.cleanup()
+
+    def apri(self, registro):
+        from streamlit.testing.v1 import AppTest
+        at = AppTest.from_function(_app_contrassegni, default_timeout=60)
+        at.session_state["contr_modifica"] = registro
+        at.session_state["contr_ritorno"] = "Registri"
+        at.run()
+        self.assertFalse(at.exception)
+        return at
+
+    def salvati(self):
+        return {m["id"]: m for m in json.loads(self.file.read_text(encoding="utf-8"))["movimenti"]}
+
+    def campo(self, at, etichetta):
+        return next(n for n in at.number_input if n.label == etichetta)
+
+    def salva(self, at):
+        next(b for b in at.button if b.label == "Salva modifiche").click()
+        at.run()
+        self.assertFalse(at.exception)
+
+    def test_ogni_registro_si_apre_con_i_valori_salvati(self):
+        for registro in ("alcol", "bottiglie", "contrassegni", "semilavorato", "prodotto", "scarichi"):
+            with self.subTest(registro=registro):
+                at = self.apri(registro)
+                self.assertTrue(any(b.label == "Salva modifiche" for b in at.button))
+        self.assertEqual(self.campo(self.apri("alcol"), "Litri di alcol").value, 100.0)
+
+    def test_corregge_lo_stesso_movimento(self):
+        at = self.apri("alcol")
+        self.campo(at, "Litri di alcol").set_value(120.0)
+        at.run()
+        self.salva(at)
+        acquisto = self.salvati()[self.dati["movimenti"][0]["id"]]
+        self.assertEqual(acquisto["litri"], 120.0)
+        self.assertEqual(acquisto["documento"], "Ft 1")
+        self.assertEqual(len(self.salvati()), 7)            # nessun movimento nuovo
+
+    def test_completa_la_lavorazione(self):
+        at = self.apri("semilavorato")
+        self.campo(at, "Alcolato ottenuto (litri)").set_value(80.0)
+        self.campo(at, "% alcol").set_value(51.2)
+        at.run()
+        self.salva(at)
+        lav = self.salvati()[self.dati["movimenti"][3]["id"]]
+        self.assertEqual((lav["alcolato_litri"], lav["percentuale"]), (80.0, 51.2))
+
+    def test_rettifica_tra_i_dati_del_registro(self):
+        at = self.apri("bottiglie")
+        voci = at.selectbox[0].options                       # dal più recente: prima la rettifica, poi il carico
+        self.assertEqual(len(voci), 2)
+        self.assertIn("Rettifica", voci[0])
+        self.assertIn("Carico bottiglie", voci[1])
+
+    def test_sotto_zero_chiede_conferma(self):
+        at = self.apri("scarichi")
+        self.campo(at, "Bottiglie L 0,5").set_value(30)
+        at.run()
+        self.assertTrue(at.warning)
+        self.salva(at)
+        self.assertEqual(self.salvati()[self.dati["movimenti"][5]["id"]]["bottiglie"], {"0.5": 4})   # non salvato
+        next(x for x in at.checkbox if x.label.startswith("Salva lo stesso")).check()
+        at.run()
+        self.salva(at)
+        self.assertEqual(self.salvati()[self.dati["movimenti"][5]["id"]]["bottiglie"], {"0.5": 30})
+
+    def test_note_e_pulsante_in_ogni_registro(self):
+        import vista_contrassegni as v
+        self.assertEqual(set(v.TIPI_REGISTRO), {"alcol", "bottiglie", "contrassegni", "semilavorato", "prodotto",
+                                                 "scarichi"})
+        sorgente = Path(v.__file__).read_text(encoding="utf-8")
+        self.assertIn('"Modifica", key=f"mod-{registro}"', sorgente)
+        self.assertIn("non legate al consumo", sorgente)
 
 
 class TestCopiaExcel(unittest.TestCase):

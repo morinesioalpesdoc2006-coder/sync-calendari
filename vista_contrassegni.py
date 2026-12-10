@@ -195,16 +195,25 @@ def mostra_controlli(r: c.Riepilogo) -> None:
 # --------------------------------------------------------------------------- #
 # Schede
 # --------------------------------------------------------------------------- #
-def inserisci_a_mano(registro: str, tipo: str, giacenza: bool = True) -> None:
-    """In fondo a un registro, i pulsanti per scrivere a mano i suoi dati (quelli che nell'Excel non sono
-    formule): il movimento del registro e, se il registro ha una giacenza, la rimanenza iniziale e la rettifica
-    (rotture, cali, contrassegni deteriorati o smarriti, conteggio di inventario)."""
+def inserisci_a_mano(registro: str, tipo: str, giacenza: bool = True, note: tuple[str, ...] = ()) -> None:
+    """In fondo a un registro, le note e i pulsanti per scrivere a mano i suoi dati (quelli che nell'Excel non sono
+    formule): la rimanenza iniziale, il movimento del registro, la modifica di quanto inserito e, se il registro
+    ha una giacenza, la rettifica (rotture, cali, contrassegni deteriorati o smarriti, conteggio di inventario)."""
+    # Ed (10/12/2026): Modifica corregge quanto inserito prima, Rettifica sono variazioni non legate al consumo
+    righe = [*note, "**Modifica** = per correggere o eliminare un dato inserito in precedenza (data, quantità, "
+                    "note…), per esempio un errore di battitura."]
+    if giacenza:
+        righe.append("**Rettifica** = per le variazioni della giacenza non legate al consumo: rotture, cali, "
+                     "smarrimenti, contrassegni deteriorati, conteggio di inventario.")
+    st.markdown("**Note**\n" + "\n".join(f"- {r}" for r in righe))
     with st.container(horizontal=True, key=f"inserisci-{registro}"):     # sul telefono uno sotto l'altro
         if giacenza:     # Ed (10/12/2026): prima, a sinistra, la rimanenza iniziale; alla sua destra il movimento
             st.button("Rimanenza iniziale", key=f"ini-{registro}", icon=":material/edit:", on_click=apri_iniziali,
                       args=("Registri",), width="stretch")
         st.button(c.NOMI_TIPI[tipo], key=f"ins-{registro}", icon=":material/add:", on_click=apri_registra,
                   args=(tipo, "Registri"), width="stretch")
+        st.button("Modifica", key=f"mod-{registro}", icon=":material/edit_note:", on_click=apri_modifica,
+                  args=(registro,), width="stretch")
         if giacenza:
             st.button("Rettifica", key=f"ret-{registro}", icon=":material/exposure:", on_click=apri_registra,
                       args=(c.RETTIFICA, "Registri", registro), width="stretch")
@@ -281,12 +290,11 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
         else:
             st.caption("Nessuna lavorazione nel periodo.")
         # Note richieste da Ed (10/12/2026): da dove viene ogni colonna
-        st.markdown("**Note**\n"
-                    "- **Alcol usato L** = scarico di alcol del registro Alcol.\n"
-                    "- **Alcolato L** inserito a mano.\n"
-                    "- **Alcol puro L** calcolato di conseguenza (Alcolato × % alcol), dal momento che la "
-                    "**% alcol** è il rapporto tra Alcol puro e Alcolato.")
-        inserisci_a_mano("semilavorato", c.LAVORAZIONE, giacenza=False)
+        inserisci_a_mano("semilavorato", c.LAVORAZIONE, giacenza=False, note=(
+            "**Alcol usato L** = scarico di alcol del registro Alcol.",
+            "**Alcolato L** inserito a mano.",
+            "**Alcol puro L** calcolato di conseguenza (Alcolato × % alcol), dal momento che la **% alcol** è il "
+            "rapporto tra Alcol puro e Alcolato."))
 
     finito = sum(r.prodotto[g]["finale"] for g in r.gradazioni)
     with st.expander(f"**Prodotto finito** · rimanenza {n(finito)} L", icon=":material/water_drop:"):
@@ -654,27 +662,7 @@ def modifica_movimento(dati: dict, scelti: list[dict]) -> None:
                           format_func=etichette.get, index=scelti.index(next(
                               m for m in scelti if m["id"] == da_completare[0])) if da_completare else 0)
     m = next(x for x in dati["movimenti"] if x["id"] == scelta)
-
-    if m["tipo"] == c.LAVORAZIONE:
-        st.markdown("**Completa o correggi la lavorazione**")
-        c1, c2, c3 = st.columns(3)
-        alcol = c1.number_input("Alcol scaricato (litri)", min_value=0.0, step=1.0, value=float(m["alcol_litri"]),
-                                key=f"ed_a{scelta}")
-        alcolato = c2.number_input("Alcolato ottenuto (litri)", min_value=0.0, step=1.0,
-                                   value=float(m.get("alcolato_litri") or 0), key=f"ed_l{scelta}")
-        perc = c3.number_input("% alcol", min_value=0.0, max_value=100.0, step=0.01, format="%.2f",
-                               value=float(m.get("percentuale") or 0), key=f"ed_p{scelta}")
-        senza = dict(dati, movimenti=[x for x in dati["movimenti"] if x["id"] != scelta])
-        disponibile = c.alcol_disponibile(senza, dt.date.fromisoformat(m["data"]))
-        st.caption(f"Alcol disponibile al {c.data_it(m['data'])}: {c.numero(disponibile)} L")
-        if st.button("Salva modifiche", type="primary", key=f"ed_salva{scelta}"):
-            if alcol <= 0 or alcolato <= 0 or perc <= 0:
-                manca("Scrivi alcol scaricato, alcolato ottenuto e % di alcol.")
-                return
-            m.update(alcol_litri=alcol, alcolato_litri=alcolato, percentuale=perc)
-            salva(dati, "Lavorazione aggiornata.")
-    else:
-        st.caption("Per correggere questo movimento eliminalo e registralo di nuovo.")
+    modulo_modifica(dati, m)
 
     if st.button("Elimina movimento", key=f"cancella-del{scelta}", icon=":material/delete:"):
         st.session_state["contr_elimina"] = scelta
@@ -684,6 +672,164 @@ def modifica_movimento(dati: dict, scelti: list[dict]) -> None:
             dati["movimenti"] = [x for x in dati["movimenti"] if x["id"] != scelta]
             st.session_state.pop("contr_elimina", None)
             salva(dati, "Movimento eliminato.")
+
+
+def _con_extra(valori: list[str], extra, chiave_fn) -> list[str]:
+    """Valori impostati più quelli del movimento (un formato tolto dalle impostazioni resta modificabile)."""
+    return sorted(set(valori) | {chiave_fn(x) for x in extra}, key=float)
+
+
+def modulo_modifica(dati: dict, m: dict) -> None:
+    """Correzione di un dato inserito in precedenza (Ed, 10/12/2026): gli stessi campi della registrazione, già
+    compilati con i valori salvati. Il movimento resta lo stesso (stesso riferimento), cambiano solo i valori."""
+    t = m["tipo"]
+
+    def k(nome: str) -> str:
+        return chiave(f"mod_{nome}_{m['id']}")
+
+    formati = _con_extra([c.kf(f) for f in dati["formati"]],
+                         ([m["formato"]] if "formato" in m else []) + list(m.get("bottiglie", {})), c.kf)
+    gradazioni = _con_extra([c.kg(g) for g in dati["gradazioni"]],
+                            ([m["gradazione"]] if "gradazione" in m else [])
+                            + (list(m["litri"]) if t == c.PRODUZIONE else []), c.kg)
+    nuovo = copy.deepcopy(m)
+    problema = ""
+    st.markdown(f"**Modifica: {c.NOMI_TIPI[t].lower()}**")
+    nuovo["data"] = st.date_input("Data", dt.date.fromisoformat(m["data"]), format="DD/MM/YYYY",
+                                  key=k("data")).isoformat()
+
+    def numero(dove, etichetta, valore, nome, intero=False, **altri):
+        if intero:
+            return int(dove.number_input(etichetta, min_value=0, step=1, value=int(valore or 0), key=k(nome),
+                                         **altri))
+        return float(dove.number_input(etichetta, min_value=0.0, step=1.0, value=float(valore or 0), key=k(nome),
+                                       **altri))
+
+    def scegli(dove, etichetta, valori, attuale, etichetta_fn, nome):
+        return dove.selectbox(etichetta, valori, format_func=etichetta_fn, key=k(nome),
+                              index=valori.index(attuale) if attuale in valori else 0)
+
+    if t == c.ACQUISTO_ALCOL:
+        c1, c2 = st.columns(2)
+        nuovo["litri"] = numero(c1, "Litri di alcol", m["litri"], "al_l")
+        nuovo["documento"] = c2.text_input("Fattura / documento", m.get("documento", ""), key=k("al_d")).strip()
+        problema = "" if nuovo["litri"] > 0 else "Scrivi i litri di alcol acquistati."
+
+    elif t == c.CARICO_BOTTIGLIE:
+        c1, c2, c3 = st.columns(3)
+        nuovo["formato"] = float(scegli(c1, "Formato", formati, c.kf(m["formato"]), c.etichetta_formato, "bo_f"))
+        nuovo["quantita"] = numero(c2, "Bottiglie", m["quantita"], "bo_q", intero=True)
+        causali = [c.CAUSALE_ACQUISTO, c.CAUSALE_RIUTILIZZO]
+        nuovo["causale"] = scegli(c3, "Causale", causali, m.get("causale"), str, "bo_c")
+        nuovo["documento"] = st.text_input("Fattura / documento", m.get("documento", ""), key=k("bo_d")).strip()
+        problema = "" if nuovo["quantita"] > 0 else "Scrivi quante bottiglie hai caricato."
+
+    elif t == c.CARICO_CONTRASSEGNI:
+        c1, c2, c3 = st.columns(3)
+        nuovo["formato"] = float(scegli(c1, "Formato", formati, c.kf(m["formato"]), c.etichetta_formato, "co_f"))
+        nuovo["gradazione"] = float(scegli(c2, "Gradazione", gradazioni, c.kg(m["gradazione"]),
+                                           c.etichetta_gradazione, "co_g"))
+        nuovo["quantita"] = numero(c3, "Contrassegni", m["quantita"], "co_q", intero=True)
+        nuovo["documento"] = st.text_input("Documento", m.get("documento", ""), key=k("co_d")).strip()
+        problema = "" if nuovo["quantita"] > 0 else "Scrivi quanti contrassegni hai acquistato."
+
+    elif t == c.LAVORAZIONE:
+        c1, c2, c3 = st.columns(3)
+        nuovo["alcol_litri"] = numero(c1, "Alcol scaricato (litri)", m["alcol_litri"], "la_a")
+        alcolato = numero(c2, "Alcolato ottenuto (litri)", m.get("alcolato_litri"), "la_l")
+        perc = float(c3.number_input("% alcol", min_value=0.0, max_value=100.0, step=0.01, format="%.2f",
+                                     value=float(m.get("percentuale") or 0), key=k("la_p")))
+        if alcolato or perc:            # tutti e due a zero: la lavorazione resta da completare
+            nuovo["alcolato_litri"], nuovo["percentuale"] = alcolato, perc
+        else:
+            nuovo["alcolato_litri"], nuovo["percentuale"] = None, None
+        senza = dict(dati, movimenti=[x for x in dati["movimenti"] if x["id"] != m["id"]])
+        disponibile = c.alcol_disponibile(senza, dt.date.fromisoformat(nuovo["data"]))
+        st.caption(f"Alcol disponibile al {c.data_it(nuovo['data'])}: {c.numero(disponibile)} L"
+                   + (f" · alcol puro nell'alcolato: {c.numero(alcolato * perc / 100)} L" if alcolato and perc
+                      else ""))
+        if nuovo["alcol_litri"] <= 0:
+            problema = "Scrivi i litri di alcol scaricati."
+        elif (alcolato or perc) and not (alcolato and perc):
+            problema = "Scrivi sia i litri di alcolato sia la sua % di alcol (oppure lasciali tutti e due a 0)."
+
+    elif t == c.PRODUZIONE:
+        colonne = st.columns(len(gradazioni))
+        litri = {g: numero(col, f"Litri al {c.etichetta_gradazione(g)}", m["litri"].get(g, 0), f"pr_{g}")
+                 for g, col in zip(gradazioni, colonne)}
+        nuovo["litri"] = {g: l for g, l in litri.items() if l}
+        problema = "" if nuovo["litri"] else "Scrivi i litri di prodotto finito di almeno una gradazione."
+
+    elif t == c.SCARICO:
+        nuovo["gradazione"] = float(scegli(st, "Gradazione", gradazioni, c.kg(m["gradazione"]),
+                                           c.etichetta_gradazione, "sc_g"))
+        colonne = st.columns(len(formati))
+        bottiglie = {f: numero(col, f"Bottiglie {c.etichetta_formato(f)}", m["bottiglie"].get(f, 0), f"sc_{f}",
+                               intero=True) for f, col in zip(formati, colonne)}
+        nuovo["bottiglie"] = {f: n for f, n in bottiglie.items() if n}
+        problema = "" if nuovo["bottiglie"] else "Scrivi quante bottiglie hai scaricato."
+
+    elif t == c.RETTIFICA:
+        registro = m["registro"]
+        litri = registro in ("alcol", "prodotto")
+        st.caption(f"Cosa corregge: {c.voce_rettifica(m)}")
+        verso = st.segmented_control("Correzione", ["Tolgo", "Aggiungo"], key=k("re_v"),
+                                     default="Tolgo" if float(m["quantita"]) < 0 else "Aggiungo") or "Tolgo"
+        c1, c2 = st.columns(2)
+        quanto = numero(c1, f"Quantità ({'litri' if litri else 'pezzi'})", abs(float(m["quantita"])), "re_q",
+                        intero=not litri)
+        nuovo["causale"] = scegli(c2, "Causale", c.CAUSALI_RETTIFICA[registro], m.get("causale"), str, "re_c")
+        nuovo["quantita"] = quanto * (-1 if verso == "Tolgo" else 1)
+        problema = "" if quanto > 0 else "Scrivi la quantità da correggere."
+
+    nuovo["note"] = st.text_area("Note", m.get("note", ""), key=k("note"), height=80).strip()
+    if not nuovo["note"] and "note" not in m:
+        nuovo.pop("note")
+
+    # Se la modifica fa andare sotto zero una giacenza lo si dice prima, come per lo scarico.
+    prova = dict(dati, movimenti=[nuovo if x["id"] == m["id"] else x for x in dati["movimenti"]])
+    prima = {x.messaggio for x in c.riepiloga(dati).controlli if x.livello == "errore"}
+    nuovi = [x.messaggio for x in c.riepiloga(prova).controlli if x.livello == "errore" and x.messaggio not in prima]
+    if nuovi:
+        st.warning("Con questa modifica i registri non quadrerebbero:\n" + "\n".join(f"- {x}" for x in nuovi))
+    forza = bool(nuovi) and st.checkbox("Salva lo stesso (sistemerò gli altri dati)", key=k("forza"))
+    if st.button("Salva modifiche", type="primary", key=k("salva"), icon=":material/check:"):
+        if problema:
+            manca(problema)
+            return
+        if nuovo == m:
+            st.info("Non hai cambiato nulla.")
+            return
+        if nuovi and not forza:
+            manca("Sistema i dati o spunta «Salva lo stesso».")
+            return
+        m.clear()
+        m.update(nuovo)
+        salva(dati, f"Modifica salvata: {c.NOMI_TIPI[t].lower()} del {c.data_it(nuovo['data'])}.")
+
+
+# Ed (10/12/2026): da ogni registro, "Modifica" apre i dati inseriti a mano in quel registro
+TIPI_REGISTRO = {"alcol": (c.ACQUISTO_ALCOL,), "bottiglie": (c.CARICO_BOTTIGLIE,),
+                 "contrassegni": (c.CARICO_CONTRASSEGNI,), "semilavorato": (c.LAVORAZIONE,),
+                 "prodotto": (c.PRODUZIONE,), "scarichi": (c.SCARICO,)}
+NOMI_REGISTRI = {"alcol": "Alcol", "bottiglie": "Bottiglie", "contrassegni": "Contrassegni",
+                 "semilavorato": "Semilavorato", "prodotto": "Prodotto finito", "scarichi": "Scarichi"}
+
+
+def movimenti_del_registro(dati: dict, registro: str) -> list[dict]:
+    """Movimenti inseriti in un registro (con le sue rettifiche), dal più recente."""
+    return [m for m in reversed(c.ordina(dati["movimenti"]))
+            if m["tipo"] in TIPI_REGISTRO[registro] or (m["tipo"] == c.RETTIFICA and m.get("registro") == registro)]
+
+
+def vista_modifica(dati: dict, registro: str) -> None:
+    st.caption("Scegli il dato da correggere: i campi si aprono già compilati. La rimanenza iniziale si corregge "
+               "con il pulsante «Rimanenza iniziale» del registro.")
+    scelti = movimenti_del_registro(dati, registro)
+    if not scelti:
+        st.info(f"Nel registro {NOMI_REGISTRI[registro]} non c'è ancora nessun dato inserito da modificare.")
+        return
+    modifica_movimento(dati, scelti)
 
 
 def vista_percentuale(dati: dict) -> None:
@@ -821,7 +967,7 @@ def vai_a(vista: str) -> None:
 
 
 def lascia_vista() -> None:
-    for nome in ("contr_registra", "contr_iniziali", "contr_ritorno", "contr_completa"):
+    for nome in ("contr_registra", "contr_iniziali", "contr_modifica", "contr_ritorno", "contr_completa"):
         st.session_state.pop(nome, None)
 
 
@@ -835,6 +981,12 @@ def apri_registra(tipo: str | None = None, ritorno: str = "Situazione", registro
     salvato o annullato, si torna a `ritorno`."""
     st.session_state.update(contr_registra=True, contr_ritorno=ritorno, contr_in_cima=True,
                             contr_tipo=tipo or list(c.NOMI_TIPI)[0], contr_rett_registro=registro)
+
+
+def apri_modifica(registro: str) -> None:
+    """Apre a schermo intero la modifica dei dati inseriti in un registro; salvato o annullato, si torna ai Registri."""
+    st.session_state.update(contr_modifica=registro, contr_ritorno="Registri", contr_in_cima=True)
+    st.session_state.pop("contr_elimina", None)
 
 
 def apri_iniziali(ritorno: str = "Situazione") -> None:
@@ -994,13 +1146,17 @@ def mostra(id_drive: str | None = None, credenziali: str | None = None, copia_ex
     if messaggio := st.session_state.pop("contr_avviso", None):
         st.success(messaggio)
 
-    if st.session_state.get("contr_registra") or st.session_state.get("contr_iniziali"):
+    if (st.session_state.get("contr_registra") or st.session_state.get("contr_iniziali")
+            or st.session_state.get("contr_modifica") in TIPI_REGISTRO):
         ritorno = st.session_state.get("contr_ritorno", "Situazione")
         st.button("Torna ai registri" if ritorno == "Registri" else "Torna alla situazione", key="contr-indietro",
                   icon=":material/arrow_back:", on_click=vai_a, args=(ritorno,))
         if st.session_state.get("contr_registra"):
             st.subheader("Registra un movimento")
             vista_registra(copy.deepcopy(dati))
+        elif registro := st.session_state.get("contr_modifica"):
+            st.subheader(f"Modifica · {NOMI_REGISTRI[registro]}")
+            vista_modifica(copy.deepcopy(dati), registro)
         else:
             st.subheader("Rimanenze iniziali")
             vista_impostazioni(copy.deepcopy(dati))
