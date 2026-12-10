@@ -1144,10 +1144,52 @@ def sezione_iniziali(chiave_sezione: str, icona: str, titolo: str, spiegazione: 
 COLONNE_LOTTI = ["Formato", "Gradazione", "Serie", "Dal numero", "Al numero"]
 
 
-def tabella_lotti(lotti: list[dict]) -> pd.DataFrame:
-    return pd.DataFrame([{"Formato": c.etichetta_formato(x["formato"]), "Gradazione": c.etichetta_gradazione(
-        x["gradazione"]), "Serie": x.get("serie", ""), "Dal numero": x.get("numero_da"), "Al numero": x.get("numero_a")}
-        for x in lotti], columns=COLONNE_LOTTI)
+def campi_lotti_iniziali(lotti: list[dict], formati: list[str], gradazioni: list[str], pre: str,
+                         bloccato: bool) -> pd.DataFrame:
+    """Serie e numeri dei contrassegni in rimanenza: un riquadro per lotto (formato, gradazione, serie, primo e
+    ultimo numero), con «Aggiungi un lotto» e «Togli». Restituisce le righe nella forma di `lotti_da_tabella`."""
+    chiave = f"{pre}_righe_lotti"
+    if chiave not in st.session_state:          # righe: numeri progressivi; i primi sono i lotti già salvati
+        st.session_state[chiave] = list(range(max(len(lotti), 1)))
+    righe = st.session_state[chiave]
+    nomi_f = [c.etichetta_formato(f) for f in formati]
+    nomi_g = [c.etichetta_gradazione(g) for g in gradazioni]
+    st.markdown("**Serie e numeri dei contrassegni**")
+    if not bloccato:
+        st.caption("Un riquadro per ogni lotto, es. serie AAH dal 320091 al 320880. I pezzi si contano da soli "
+                   "(ultimo − primo + 1) e in tutto devono fare la rimanenza scritta sopra. Se non li hai, lascia "
+                   "vuoto.")
+    valori = []
+    for n, r in enumerate(righe, start=1):
+        x = lotti[r] if r < len(lotti) else {}
+        k = lambda nome: f"{pre}_lot_{r}_{nome}"  # noqa: E731
+        with st.container(border=True, key=f"lotto-{pre}-{r}"):
+            st.html(f'<div class="lotto-tit">Lotto {n}</div>')
+            c1, c2 = st.columns(2)
+            f_att = c.etichetta_formato(x["formato"]) if x.get("formato") else None
+            g_att = c.etichetta_gradazione(x["gradazione"]) if x.get("gradazione") else None
+            formato = c1.selectbox("Formato", nomi_f, index=nomi_f.index(f_att) if f_att in nomi_f else None,
+                                   placeholder="Scegli", key=k("f"), disabled=bloccato)
+            grado = c2.selectbox("Gradazione", nomi_g, index=nomi_g.index(g_att) if g_att in nomi_g else None,
+                                 placeholder="Scegli", key=k("g"), disabled=bloccato)
+            c3, c4, c5 = st.columns(3)
+            serie = c3.text_input("Serie", x.get("serie", ""), placeholder="es. AAH", key=k("s"), disabled=bloccato)
+            da = c4.text_input("Dal numero", "" if x.get("numero_da") is None else str(x["numero_da"]),
+                               placeholder="es. 320091", key=k("da"), disabled=bloccato)
+            a = c5.text_input("Al numero", "" if x.get("numero_a") is None else str(x["numero_a"]),
+                              placeholder="es. 320880", key=k("a"), disabled=bloccato)
+            da = int("".join(ch for ch in da if ch.isdigit()) or 0) or None
+            a = int("".join(ch for ch in a if ch.isdigit()) or 0) or None
+            if da and a and a >= da:
+                st.caption(f"{c.numero(a - da + 1, 0)} contrassegni")
+            if not bloccato and len(righe) > 1:
+                st.button("Togli questo lotto", key=f"cancella-lotto-{pre}-{r}", icon=":material/delete:",
+                          on_click=lambda r=r: st.session_state[chiave].remove(r))
+        valori.append({"Formato": formato, "Gradazione": grado, "Serie": serie, "Dal numero": da, "Al numero": a})
+    if not bloccato:
+        st.button("Aggiungi un lotto", key=f"{pre}_aggiungi_lotto", icon=":material/add:",
+                  on_click=lambda: st.session_state[chiave].append(max(st.session_state[chiave], default=-1) + 1))
+    return pd.DataFrame(valori, columns=COLONNE_LOTTI)
 
 
 def lotti_da_tabella(df: pd.DataFrame, formati: list[str], gradazioni: list[str]) -> tuple[list[dict], list[str]]:
@@ -1244,21 +1286,10 @@ def campi_rimanenza(dati: dict, gruppo: str, formati: list[str], gradazioni: lis
                     q[k] = col.number_input(c.etichetta_contrassegno(k), min_value=0, step=1,
                                             value=int(ini["quantita"].get(k, 0)), key=f"{pre}_c{k}",
                                             disabled=bloccato)
-            # Ed (10/12/2026): serie e numeri dei contrassegni in rimanenza, per il modulo ufficiale
-            st.markdown("**Serie e numeri** (una riga per lotto: es. serie AAH dal 320091 al 320880)")
-            tabella_l = st.data_editor(
-                tabella_lotti(ini.get("lotti", [])), num_rows="fixed" if bloccato else "dynamic", hide_index=True,
-                width="stretch", key=f"{pre}_lotti", disabled=bloccato, column_config={
-                    "Formato": st.column_config.SelectboxColumn(
-                        options=[c.etichetta_formato(f) for f in formati], required=True),
-                    "Gradazione": st.column_config.SelectboxColumn(
-                        options=[c.etichetta_gradazione(g) for g in gradazioni], required=True),
-                    "Serie": st.column_config.TextColumn(max_chars=10),
-                    "Dal numero": st.column_config.NumberColumn(min_value=0, step=1, format="%d"),
-                    "Al numero": st.column_config.NumberColumn(min_value=0, step=1, format="%d")})
-            if not bloccato:
-                st.caption("I pezzi di ogni lotto si contano da soli (ultimo − primo + 1); in tutto devono fare la "
-                           "rimanenza scritta sopra per quel formato e quella gradazione.")
+            # Ed (10/12/2026): serie e numeri dei contrassegni in rimanenza, per il modulo ufficiale. Prima una
+            # tabella modificabile (st.data_editor): Ed: "non sembra modificabile" → un riquadro per lotto con
+            # campi normali, «Aggiungi un lotto» e «Togli».
+            tabella_l = campi_lotti_iniziali(ini.get("lotti", []), formati, gradazioni, pre, bloccato)
         elif gruppo == "prodotto":
             q = {g: col.number_input(f"Litri al {c.etichetta_gradazione(g)}", min_value=0.0, step=1.0,
                                      value=float(ini["litri"].get(g, 0)), key=f"{pre}_p{g}", disabled=bloccato)
@@ -1302,22 +1333,18 @@ def modulo_rimanenza(dati: dict, gruppo: str) -> None:
         return
     st.info("Cambiando la rimanenza iniziale si ricalcolano tutte le giacenze del registro da quella data. Per "
             "le differenze reali (rotture, cali, contrassegni persi) usa invece «Rettifica».", icon=":material/info:")
-    with st.form(f"mod_ini_{gruppo}"):
-        costruisci = campi_rimanenza(dati, gruppo, formati, gradazioni, pre="modini")
-        blocca_dopo = st.checkbox("Bloccale dopo il salvataggio (consigliato)", value=True, key=f"modini_blocca_{gruppo}")
-        if st.form_submit_button("Salva le rimanenze iniziali", type="primary"):
-            valore, errori, avvisi = costruisci()
-            if errori:
-                st.error("\n".join(f"- {e}" for e in errori))
-                return
-            dati["iniziali"][gruppo] = valore
-            imposta_blocco(dati, gruppo, blocca_dopo)
-            salva(dati, f"Rimanenze iniziali {nome} salvate" + (" e bloccate." if blocca_dopo else ".")
-                  + "".join(f" {a}" for a in avvisi))
-    if dati["iniziali"][gruppo].get("data"):     # già caricate ma sbloccate: si possono richiudere senza cambiarle
-        if st.button("Blocca senza cambiare", key=f"blocca-{gruppo}", icon=":material/lock:", width="stretch"):
-            imposta_blocco(dati, gruppo, True)
-            salva(dati, f"Rimanenze iniziali {nome} bloccate.")
+    # Senza st.form: «Aggiungi un lotto» deve poter aggiungere subito un riquadro (in un form non si può)
+    costruisci = campi_rimanenza(dati, gruppo, formati, gradazioni, pre="modini")
+    blocca_dopo = st.checkbox("Bloccale dopo il salvataggio (consigliato)", value=True, key=f"modini_blocca_{gruppo}")
+    if st.button("Salva le rimanenze iniziali", type="primary", key=f"salva-ini-{gruppo}"):
+        valore, errori, avvisi = costruisci()
+        if errori:
+            st.error("\n".join(f"- {e}" for e in errori))
+            return
+        dati["iniziali"][gruppo] = valore
+        imposta_blocco(dati, gruppo, blocca_dopo)
+        salva(dati, f"Rimanenze iniziali {nome} salvate" + (" e bloccate." if blocca_dopo else ".")
+              + "".join(f" {a}" for a in avvisi))
 
 
 def vista_ditta_formati(dati: dict) -> None:
@@ -1364,25 +1391,24 @@ def vista_rimanenze_iniziali(dati: dict) -> None:
                "movimenti. Puoi sempre cambiarle dal registro, con il pulsante «Rimanenza iniziale».")
     formati = [c.kf(f) for f in dati["formati"]]
     gradazioni = [c.kg(g) for g in dati["gradazioni"]]
-    with st.form("contr_rimanenze_iniziali"):
-        costruisci = {g: campi_rimanenza(dati, g, formati, gradazioni, bloccato=bloccata(dati, g))
-                      for g in GRUPPI_RIMANENZA}
-        blocca_dopo = st.checkbox("Bloccale dopo il salvataggio (consigliato)", value=True, key="ini_blocca")
-        if st.form_submit_button("Salva le rimanenze iniziali", type="primary"):
-            nuove, avvisi = {}, []
-            for g, fn in costruisci.items():
-                if bloccata(dati, g):          # bloccate: restano come sono
-                    continue
-                valore, errori, attenzione = fn()
-                if errori:
-                    st.error(f"{GRUPPI_RIMANENZA[g]}:\n" + "\n".join(f"- {e}" for e in errori))
-                    return
-                nuove[g], avvisi = valore, avvisi + attenzione
-            dati["iniziali"].update(nuove)
-            for g in nuove:
-                imposta_blocco(dati, g, blocca_dopo)
-            salva(dati, "Rimanenze iniziali salvate" + (" e bloccate." if blocca_dopo else ".")
-                  + "".join(f" {a}" for a in avvisi))
+    costruisci = {g: campi_rimanenza(dati, g, formati, gradazioni, bloccato=bloccata(dati, g))
+                  for g in GRUPPI_RIMANENZA}
+    blocca_dopo = st.checkbox("Bloccale dopo il salvataggio (consigliato)", value=True, key="ini_blocca")
+    if st.button("Salva le rimanenze iniziali", type="primary", key="salva-ini-tutte"):
+        nuove, avvisi = {}, []
+        for g, fn in costruisci.items():
+            if bloccata(dati, g):          # bloccate: restano come sono
+                continue
+            valore, errori, attenzione = fn()
+            if errori:
+                st.error(f"{GRUPPI_RIMANENZA[g]}:\n" + "\n".join(f"- {e}" for e in errori))
+                return
+            nuove[g], avvisi = valore, avvisi + attenzione
+        dati["iniziali"].update(nuove)
+        for g in nuove:
+            imposta_blocco(dati, g, blocca_dopo)
+        salva(dati, "Rimanenze iniziali salvate" + (" e bloccate." if blocca_dopo else ".")
+              + "".join(f" {a}" for a in avvisi))
     st.caption("Formati e gradazioni si scelgono in Registri → Strumenti → «Dati della ditta e formati».")
 
 
@@ -1409,6 +1435,8 @@ def lascia_vista() -> None:
     for nome in ("contr_registra", "contr_iniziali", "contr_rimanenza", "contr_modifica", "contr_ritorno",
                  "contr_completa"):
         st.session_state.pop(nome, None)
+    for nome in [k for k in st.session_state if str(k).endswith("_righe_lotti")]:   # riquadri dei lotti: si
+        st.session_state.pop(nome, None)                                              # ripartirà dai dati salvati
 
 
 def completa_dato() -> None:

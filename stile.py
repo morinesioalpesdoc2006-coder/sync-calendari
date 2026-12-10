@@ -406,6 +406,9 @@ h1 {{ font-size: 2.3rem !important; }}
 .ini-tit {{ display: flex; align-items: center; gap: 0.5rem; font-family: var(--font-titoli); font-size: 1.35rem;
   font-weight: 700; color: var(--marrone); }}
 .ini-tit .ico {{ font-size: 1.6rem; color: var(--contrassegni); margin: 0; }}
+/* Lotti dei contrassegni in rimanenza (Ed: la tabella "non sembrava modificabile"): un riquadro crema per lotto */
+[class*="st-key-lotto-"] {{ background: var(--crema-chiara); border-color: var(--sabbia) !important; }}
+.lotto-tit {{ font-weight: 700; color: var(--marrone); font-size: 1.05rem; }}
 .ini-sotto {{ font-size: 0.98rem; color: var(--terra); margin: 0.1rem 0 0.2rem 0; }}
 .note-impostazioni {{ background: var(--bianco); border: 1px solid var(--pietra); border-left: 4px solid var(--contrassegni);
   border-radius: 0.8rem; padding: 0.8rem 1rem; margin-top: 1rem; color: var(--marrone); }}

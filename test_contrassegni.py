@@ -420,8 +420,30 @@ class TestRimanenzeBloccate(unittest.TestCase):
         self.assertEqual(self.salvati()["iniziali"]["alcol"]["litri"], 60.0)     # sbloccare non cambia i dati
         at = self.apri(contr_rimanenza="alcol", contr_ritorno="Registri")
         self.assertFalse(next(n for n in at.number_input if n.label == "Litri idrati").disabled)
-        next(b for b in at.button if b.label == "Blocca senza cambiare").click().run()
+        self.assertFalse(any(b.label == "Blocca senza cambiare" for b in at.button))   # tolto: basta la casella
+        next(b for b in at.button if b.label == "Salva le rimanenze iniziali").click().run()
         self.assertTrue(self.salvati()["blocchi_iniziali"]["alcol"])
+
+    def test_lotti_a_riquadri(self):
+        """Ed (10/12/2026): serie e numeri in campi normali (prima una tabella che non sembrava modificabile)."""
+        at = self.apri(contr_rimanenza="contrassegni", contr_ritorno="Registri")
+        self.assertEqual(len([x for x in at.text_input if x.label == "Serie"]), 1)
+        next(b for b in at.button if b.label == "Aggiungi un lotto").click().run()
+        self.assertEqual(len([x for x in at.text_input if x.label == "Serie"]), 2)
+        next(b for b in at.button if b.label == "Togli questo lotto").click().run()
+        self.assertEqual(len([x for x in at.text_input if x.label == "Serie"]), 1)
+        campo = next(n for n in at.number_input if " · " in n.label)       # prima casella formato · gradazione
+        campo.set_value(10)
+        formato, grado = campo.label.split(" · ")
+        next(s for s in at.selectbox if s.label == "Formato").set_value(formato)
+        next(s for s in at.selectbox if s.label == "Gradazione").set_value(grado)
+        next(x for x in at.text_input if x.label == "Serie").set_value("aah")
+        next(x for x in at.text_input if x.label == "Dal numero").set_value("320091")
+        next(x for x in at.text_input if x.label == "Al numero").set_value("320100")
+        next(b for b in at.button if b.label == "Salva le rimanenze iniziali").click().run()
+        self.assertFalse(at.exception)
+        lotti = self.salvati()["iniziali"]["contrassegni"]["lotti"]
+        self.assertEqual([(x["serie"], x["numero_da"], x["numero_a"]) for x in lotti], [("AAH", 320091, 320100)])
 
     def test_per_cominciare_salta_le_bloccate(self):
         dati = self.salvati()
