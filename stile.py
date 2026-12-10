@@ -90,13 +90,12 @@ h1 {{ font-size: 2.3rem !important; }}
 .st-key-indietro .stPageLink a p, .st-key-indietro .stPageLink a [data-testid="stIconMaterial"] {{
   color: var(--prenotazioni); font-weight: 700; font-size: 1.1rem; }}
 .st-key-indietro {{ margin-bottom: -0.6rem; }}
-/* Verso la Home (Ed, 10/12/2026): solo la casetta, stesso colore della freccia; la scritta "Home" resta per i
-   lettori di schermo */
-.st-key-casa-home .stPageLink a {{ min-height: 2.6rem; border: none; background: transparent; padding: 0.1rem 0.1rem;
-  width: auto; }}
-.st-key-casa-home .stPageLink a p {{ position: absolute; width: 1px; height: 1px; overflow: hidden;
-  clip: rect(0 0 0 0); }}
-.st-key-casa-home .stPageLink a [data-testid="stIconMaterial"] {{ color: var(--prenotazioni); font-size: 2.1rem; }}
+/* Verso la Home (Ed, 10/12/2026): casetta grande + "Home", stesso colore della freccia, zona da toccare ampia */
+.st-key-casa-home .stPageLink a {{ min-height: 3rem; border: none; background: transparent; padding: 0.2rem 0.6rem 0.2rem 0;
+  width: auto; gap: 0.45rem; align-items: center; }}
+.st-key-casa-home .stPageLink a p {{ color: var(--prenotazioni); font-weight: 700; font-size: 1.15rem; }}
+.st-key-casa-home .stPageLink a [data-testid="stIconMaterial"] {{ color: var(--prenotazioni); font-size: 1.9rem; }}
+.st-key-casa-home .stPageLink a:hover p {{ text-decoration: underline; }}
 .st-key-casa-home {{ margin-bottom: -0.6rem; }}
 /* Lo stesso «← Indietro» come pulsante (dal calendario di una camera all'elenco delle camere; nei Contrassegni
    da Registra / Modifica / Impostazioni ai registri): contenitori con chiave "indietro-…" */
