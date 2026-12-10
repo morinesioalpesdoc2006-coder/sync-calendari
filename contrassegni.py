@@ -859,16 +859,17 @@ def esporta_excel(dati: dict, r: Riepilogo) -> bytes:
         scrivi([nome] + [r.prodotto[g][chiave] for g in r.gradazioni],
                grassetto if chiave in ("totale", "finale") else None)
 
-    sezione("SCARICO PRODOTTO IN BOTTIGLIE (pezzi)")
-    scrivi(["Gradazione"] + [etichetta_formato(f) for f in r.formati], grassetto, sfondo)
+    # Ed (10/12/2026): prima i litri di prodotto finito scaricati (senza suddivisione), poi le bottiglie
+    sezione("SCARICO PRODOTTO FINITO IN LITRI")
+    scrivi(["Gradazione", "Litri scaricati"], grassetto, sfondo)
     for g in r.gradazioni:
-        scrivi([etichetta_gradazione(g)] + [r.scarico[g]["bottiglie"][f] for f in r.formati])
+        scrivi([etichetta_gradazione(g), r.scarico[g]["totale_litri"]])
 
-    sezione("SCARICO PRODOTTO IN LITRI")
-    scrivi(["Gradazione"] + [etichetta_formato(f) for f in r.formati] + ["Totale scarico litri"], grassetto, sfondo)
+    sezione("SCARICO PRODOTTO IN BOTTIGLIE (pezzi)")
+    scrivi(["Gradazione"] + [etichetta_formato(f) for f in r.formati] + ["Totale"], grassetto, sfondo)
     for g in r.gradazioni:
-        scrivi([etichetta_gradazione(g)] + [r.scarico[g]["litri"][f] for f in r.formati]
-               + [r.scarico[g]["totale_litri"]])
+        scrivi([etichetta_gradazione(g)] + [r.scarico[g]["bottiglie"][f] for f in r.formati]
+               + [sum(r.scarico[g]["bottiglie"].values())])
 
     ws.column_dimensions["A"].width = 30
     for col in "BCDEFGHIJ":

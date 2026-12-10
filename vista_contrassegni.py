@@ -334,18 +334,20 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
 
     scaricate = sum(r.scarico[g]["bottiglie"][f] for g in r.gradazioni for f in r.formati)
     with st.expander(f"**Scarichi** · {n(scaricate, 0)} bottiglie", icon=":material/local_shipping:"):
-        # Ed (10/12/2026): le due tabelle con le colonne allineate in verticale (stesse colonne, larghezze fisse)
+        # Ed (10/12/2026): prima i litri di prodotto finito scaricati (senza suddivisione per bottiglia), poi in
+        # quali bottiglie sono stati messi
+        st.markdown("**In litri**")
+        tabelle.append(("Scarico prodotto finito in litri", tabella(
+            {c.etichetta_gradazione(g): [r.scarico[g]["totale_litri"]] for g in r.gradazioni},
+            ["Litri scaricati"], prima="Gradazione")))
         st.markdown("**In bottiglie**")
         tabelle.append(("Scarico prodotto in bottiglie", tabella(
             {c.etichetta_gradazione(g): [r.scarico[g]["bottiglie"][f] for f in r.formati]
              + [sum(r.scarico[g]["bottiglie"].values())] for g in r.gradazioni},
-            F + ["Totale"], 0, prima="Gradazione", fisse=True)))
-        st.markdown("**In litri**")
-        tabelle.append(("Scarico prodotto in litri", tabella(
-            {c.etichetta_gradazione(g): [r.scarico[g]["litri"][f] for f in r.formati]
-             + [r.scarico[g]["totale_litri"]] for g in r.gradazioni}, F + ["Totale scarico"], prima="Gradazione",
-            fisse=True)))
-        inserisci_a_mano("scarichi", c.SCARICO, giacenza=False)
+            F + ["Totale"], 0, prima="Gradazione")))
+        inserisci_a_mano("scarichi", c.SCARICO, giacenza=False, note=(
+            "**In litri** = parte dei litri del Prodotto finito che vengono scaricati e poi imbottigliati.",
+            "**In bottiglie** = in quali bottiglie (e quante) è stato messo il prodotto scaricato.",))
 
     st.write("")
     periodo = f"Periodo: dal {r.da:%d/%m/%Y} al {r.a:%d/%m/%Y}" if r.da and r.a else "Periodo: tutto il registro"
