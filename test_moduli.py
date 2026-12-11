@@ -117,11 +117,10 @@ class TestModuli(unittest.TestCase):
     def test_lotti_dalla_tabella(self):
         import pandas as pd
         import vista_contrassegni as v
-        df = pd.DataFrame([["L 0,5", "36%", "aah", 320091, 320880], [None, None, "", None, None],
-                           ["L 0,5", "36%", "X", 10, 5]], columns=v.COLONNE_LOTTI)
+        df = pd.DataFrame([["L 0,5", "aah", 320091, 320880], [None, "", None, None],
+                           ["L 0,5", "X", 10, 5]], columns=v.COLONNE_LOTTI)
         lotti, errori = v.lotti_da_tabella(df, ["0.5"], ["36"])
-        self.assertEqual(lotti, [{"formato": "0.5", "gradazione": "36", "serie": "AAH", "numero_da": 320091,
-                                  "numero_a": 320880}])
+        self.assertEqual(lotti, [{"formato": "0.5", "serie": "AAH", "numero_da": 320091, "numero_a": 320880}])
         self.assertEqual(len(errori), 1)
 
     def test_righe_in_piu(self):

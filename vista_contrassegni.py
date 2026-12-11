@@ -340,23 +340,23 @@ def vista_registri(dati: dict, r: c.Riepilogo) -> None:
     with st.expander(f"**Contrassegni** · rimanenza {n(contrassegni, 0)} pezzi", icon=":material/sell:"):
         voci = [("Rimanenza iniziale", "iniziale"), ("Acquisti", "acquisti"), ("Totale", "totale"),
                 ("Utilizzati", "utilizzati"), *rettifiche(r.contrassegni), ("Rimanenza finale", "finale")]
-        # Una tabella per gradazione con i formati in colonna (Ed, 10/12/2026: con 5 formati una tabella sola
-        # sarebbe troppo larga per il telefono)
-        for g in r.gradazioni:
-            st.markdown(f"**Gradazione {c.etichetta_gradazione(g)}**")
-            righe_g = {}
-            for v, k in voci:
-                righe_g[v] = [r.contrassegni[c.kc(f, g)][k] for f in r.formati]
-                if k == "acquisti":     # Ed (10/12/2026): la serie degli acquisti, che non entra nei totali
-                    righe_g[RIGA_SERIE] = [c.serie_contrassegno(dati, c.kc(f, g)) for f in r.formati]
-            tabelle.append((f"Contrassegni {c.etichetta_gradazione(g)} (pezzi)", tabella_registro(righe_g, F, 0)))
+        # Ed (11/12/2026): una tabella sola, per formato. I contrassegni non si distinguono per gradazione (nemmeno
+        # nel registro n. 5 delle Dogane).
+        righe_c = {}
+        for v, k in voci:
+            righe_c[v] = [r.contrassegni[c.kc(f)][k] for f in r.formati]
+            if k == "acquisti":     # Ed (10/12/2026): la serie degli acquisti, che non entra nei totali
+                righe_c[RIGA_SERIE] = [c.serie_contrassegno(dati, c.kc(f)) for f in r.formati]
+        tabelle.append(("Contrassegni (pezzi)", tabella_registro(righe_c, F, 0)))
         inserisci_a_mano("contrassegni", dati=dati, tipo=c.CARICO_CONTRASSEGNI, note=(
             "**Serie** si scrive a mano in **Acquisto contrassegni** (o nella rimanenza iniziale) e qui compare "
             "da sola. Se è sbagliata si corregge con **Modifica**. **Non entra nei totali**: serve per i registri "
             "ufficiali.",
             "**Utilizzati** si compila da solo: è lo scarico di bottiglie del registro **Scarichi** (tabella In "
-            "bottiglie), stessa capacità e stessa gradazione. Es. 20 bottiglie da 0,5 L al 21% scaricate = 20 "
-            "contrassegni da 0,5 L al 21% utilizzati.",
+            "bottiglie), stessa capacità, qualunque gradazione. Es. 20 bottiglie da 0,5 L al 21% + 10 al 36% "
+            "scaricate = 30 contrassegni da 0,5 L utilizzati.",
+            "I contrassegni si contano **per capacità**, senza distinguere la gradazione, come nel registro n. 5 "
+            "delle Dogane.",
             "Qui si registrano a mano solo gli **Acquisti** (e le eventuali rettifiche).",))
 
     quante = len(r.lavorazioni)
@@ -506,11 +506,9 @@ def testo_whatsapp_registri(r: c.Riepilogo, periodo: str) -> str:
     if r.formati:
         righe += ["", "🍾 *Bottiglie*"] + [f"• {c.numero(float(f), 3)} L: {q(r.bottiglie[f]['finale'])}"
                                          for f in r.formati]
-    if r.formati and r.gradazioni:
-        righe += ["", "🏷️ *Contrassegni*"]
-        righe += [f"• {c.numero(float(f), 3)} L — " + " · ".join(
-            f"{c.etichetta_gradazione(g)}: {q(r.contrassegni[c.kc(f, g)]['finale'])}" for g in r.gradazioni)
-            for f in r.formati]
+    if r.formati:
+        righe += ["", "🏷️ *Contrassegni*"] + [f"• {c.numero(float(f), 3)} L: {q(r.contrassegni[c.kc(f)]['finale'])}"
+                                             for f in r.formati]
     if r.gradazioni:
         righe += ["", "💧 *Prodotto finito*"] + [f"• {c.etichetta_gradazione(g)}: {q(r.prodotto[g]['finale'], 2, ' L')}"
                                                for g in r.gradazioni]
@@ -671,8 +669,7 @@ def vista_registra(dati: dict) -> None:
     elif tipo == c.CARICO_CONTRASSEGNI:
         c1, c2, c3 = st.columns(3)
         formato = c1.selectbox("Formato", formati, format_func=c.etichetta_formato, key=chiave("co_f"))
-        gradazione = c2.selectbox("Gradazione", gradazioni, format_func=c.etichetta_gradazione, key=chiave("co_g"))
-        quantita = campo_numero(c3, "Contrassegni", chiave("co_q"), intero=True)
+        quantita = campo_numero(c2, "Contrassegni", chiave("co_q"), intero=True)   # niente gradazione (Ed, 11/12)
         lotto = campi_lotto(lambda nome: chiave(f"co_{nome}"), quantita)
         documento = st.text_input("Documento di carico", key=chiave("co_d"))
         note = campo_note("co_n")
@@ -680,11 +677,9 @@ def vista_registra(dati: dict) -> None:
             if quantita <= 0:
                 manca("Scrivi quanti contrassegni hai acquistato.")
                 return
-            dati["movimenti"].append(c.nuovo_movimento(tipo, data, formato=float(formato),
-                                                       gradazione=float(gradazione), quantita=int(quantita),
+            dati["movimenti"].append(c.nuovo_movimento(tipo, data, formato=float(formato), quantita=int(quantita),
                                                        documento=documento.strip(), **lotto, note=note))
-            salva(dati, f"Registrati {quantita} contrassegni {c.etichetta_formato(formato)} · "
-                        f"{c.etichetta_gradazione(gradazione)}.")
+            salva(dati, f"Registrati {quantita} contrassegni {c.etichetta_formato(formato)}.")
 
     elif tipo == c.LAVORAZIONE:
         disponibile = max(c.alcol_disponibile(dati, data), 0.0)
@@ -794,7 +789,7 @@ def modulo_rettifica(dati: dict, data: dt.date, formati: list[str], gradazioni: 
     if registro in ("bottiglie", "contrassegni"):
         campi["formato"] = float(st.selectbox("Formato", formati, format_func=c.etichetta_formato,
                                               key=chiave("re_f")))
-    if registro in ("contrassegni", "prodotto"):
+    if registro == "prodotto":
         campi["gradazione"] = float(st.selectbox("Gradazione", gradazioni, format_func=c.etichetta_gradazione,
                                                  key=chiave("re_g")))
     prova = {"registro": registro, **campi}
@@ -991,9 +986,8 @@ def modulo_modifica(dati: dict, m: dict) -> None:
     elif t == c.CARICO_CONTRASSEGNI:
         c1, c2, c3 = st.columns(3)
         nuovo["formato"] = float(scegli(c1, "Formato", formati, c.kf(m["formato"]), c.etichetta_formato, "co_f"))
-        nuovo["gradazione"] = float(scegli(c2, "Gradazione", gradazioni, c.kg(m["gradazione"]),
-                                           c.etichetta_gradazione, "co_g"))
-        nuovo["quantita"] = numero(c3, "Contrassegni", m["quantita"], "co_q", intero=True)
+        nuovo.pop("gradazione", None)            # Ed (11/12/2026): i contrassegni non hanno gradazione
+        nuovo["quantita"] = numero(c2, "Contrassegni", m["quantita"], "co_q", intero=True)
         nuovo.update(campi_lotto(lambda nome: k(f"co_{nome}"), nuovo["quantita"], m))
         nuovo["documento"] = st.text_input("Documento di carico", m.get("documento", ""), key=k("co_d")).strip()
         problema = "" if nuovo["quantita"] > 0 else "Scrivi quanti contrassegni hai acquistato."
@@ -1141,19 +1135,19 @@ def sezione_iniziali(chiave_sezione: str, icona: str, titolo: str, spiegazione: 
     return riquadro
 
 
-COLONNE_LOTTI = ["Formato", "Gradazione", "Serie", "Dal numero", "Al numero"]
+COLONNE_LOTTI = ["Formato", "Serie", "Dal numero", "Al numero"]
 
 
 def campi_lotti_iniziali(lotti: list[dict], formati: list[str], gradazioni: list[str], pre: str,
                          bloccato: bool) -> pd.DataFrame:
-    """Serie e numeri dei contrassegni in rimanenza: un riquadro per lotto (formato, gradazione, serie, primo e
-    ultimo numero), con «Aggiungi un lotto» e «Togli». Restituisce le righe nella forma di `lotti_da_tabella`."""
+    """Serie e numeri dei contrassegni in rimanenza: un riquadro per lotto (formato, serie, primo e ultimo
+    numero; niente gradazione, Ed 11/12/2026), con «Aggiungi un lotto» e «Togli». Restituisce le righe nella forma
+    di `lotti_da_tabella`."""
     chiave = f"{pre}_righe_lotti"
     if chiave not in st.session_state:          # righe: numeri progressivi; i primi sono i lotti già salvati
         st.session_state[chiave] = list(range(max(len(lotti), 1)))
     righe = st.session_state[chiave]
     nomi_f = [c.etichetta_formato(f) for f in formati]
-    nomi_g = [c.etichetta_gradazione(g) for g in gradazioni]
     st.markdown("**Serie e numeri dei contrassegni**")
     if not bloccato:
         st.caption("Un riquadro per ogni lotto, es. serie AAH dal 320091 al 320880. I pezzi si contano da soli "
@@ -1165,13 +1159,9 @@ def campi_lotti_iniziali(lotti: list[dict], formati: list[str], gradazioni: list
         k = lambda nome: f"{pre}_lot_{r}_{nome}"  # noqa: E731
         with st.container(border=True, key=f"lotto-{pre}-{r}"):
             st.html(f'<div class="lotto-tit">Lotto {n}</div>')
-            c1, c2 = st.columns(2)
             f_att = c.etichetta_formato(x["formato"]) if x.get("formato") else None
-            g_att = c.etichetta_gradazione(x["gradazione"]) if x.get("gradazione") else None
-            formato = c1.selectbox("Formato", nomi_f, index=nomi_f.index(f_att) if f_att in nomi_f else None,
+            formato = st.selectbox("Formato", nomi_f, index=nomi_f.index(f_att) if f_att in nomi_f else None,
                                    placeholder="Scegli", key=k("f"), disabled=bloccato)
-            grado = c2.selectbox("Gradazione", nomi_g, index=nomi_g.index(g_att) if g_att in nomi_g else None,
-                                 placeholder="Scegli", key=k("g"), disabled=bloccato)
             c3, c4, c5 = st.columns(3)
             serie = c3.text_input("Serie", x.get("serie", ""), placeholder="es. AAH", key=k("s"), disabled=bloccato)
             da = c4.text_input("Dal numero", "" if x.get("numero_da") is None else str(x["numero_da"]),
@@ -1185,7 +1175,7 @@ def campi_lotti_iniziali(lotti: list[dict], formati: list[str], gradazioni: list
             if not bloccato and len(righe) > 1:
                 st.button("Togli questo lotto", key=f"cancella-lotto-{pre}-{r}", icon=":material/delete:",
                           on_click=lambda r=r: st.session_state[chiave].remove(r))
-        valori.append({"Formato": formato, "Gradazione": grado, "Serie": serie, "Dal numero": da, "Al numero": a})
+        valori.append({"Formato": formato, "Serie": serie, "Dal numero": da, "Al numero": a})
     if not bloccato:
         st.button("Aggiungi un lotto", key=f"{pre}_aggiungi_lotto", icon=":material/add:",
                   on_click=lambda: st.session_state[chiave].append(max(st.session_state[chiave], default=-1) + 1))
@@ -1193,9 +1183,8 @@ def campi_lotti_iniziali(lotti: list[dict], formati: list[str], gradazioni: list
 
 
 def lotti_da_tabella(df: pd.DataFrame, formati: list[str], gradazioni: list[str]) -> tuple[list[dict], list[str]]:
-    """Le righe scritte da Ed → lotti {formato, gradazione, serie, numero_da, numero_a}; più gli errori."""
+    """Le righe scritte da Ed → lotti {formato, serie, numero_da, numero_a}; più gli errori."""
     per_formato = {c.etichetta_formato(f): f for f in formati}
-    per_grado = {c.etichetta_gradazione(g): g for g in gradazioni}
     lotti, errori = [], []
     for n, riga in enumerate(df.to_dict("records"), start=1):
         vuota = all(v is None or (isinstance(v, float) and pd.isna(v)) or str(v).strip() == "" for v in riga.values())
@@ -1204,15 +1193,15 @@ def lotti_da_tabella(df: pd.DataFrame, formati: list[str], gradazioni: list[str]
         try:
             da, a = int(riga["Dal numero"]), int(riga["Al numero"])
         except (TypeError, ValueError):
-            errori.append(f"Riga {n}: scrivi il primo e l'ultimo numero.")
+            errori.append(f"Lotto {n}: scrivi il primo e l'ultimo numero.")
             continue
         if a < da:
-            errori.append(f"Riga {n}: l'ultimo numero è più piccolo del primo.")
+            errori.append(f"Lotto {n}: l'ultimo numero è più piccolo del primo.")
             continue
-        if riga.get("Formato") not in per_formato or riga.get("Gradazione") not in per_grado:
-            errori.append(f"Riga {n}: scegli formato e gradazione.")
+        if riga.get("Formato") not in per_formato:
+            errori.append(f"Lotto {n}: scegli il formato.")
             continue
-        lotti.append({"formato": per_formato[riga["Formato"]], "gradazione": per_grado[riga["Gradazione"]],
+        lotti.append({"formato": per_formato[riga["Formato"]],
                       "serie": str(riga.get("Serie") or "").strip().upper(), "numero_da": da, "numero_a": a})
     return lotti, errori
 
@@ -1223,7 +1212,7 @@ GRUPPI_RIMANENZA = {"alcol": "Alcol", "bottiglie": "Bottiglie", "contrassegni": 
                     "prodotto": "Prodotto finito"}
 SPIEGAZIONI_RIMANENZA = {"alcol": ("science", "Litri di alcol in magazzino alla data."),
                          "bottiglie": ("wine_bar", "Bottiglie vuote, per formato."),
-                         "contrassegni": ("sell", "Contrassegni non ancora usati, per gradazione e formato."),
+                         "contrassegni": ("sell", "Contrassegni non ancora usati, per formato."),
                          "prodotto": ("water_drop", "Litri pronti da imbottigliare, per gradazione.")}
 TITOLO_DITTA = "Dati della ditta e formati"
 NOTE_IMPOSTAZIONI = (
@@ -1278,14 +1267,11 @@ def campi_rimanenza(dati: dict, gruppo: str, formati: list[str], gradazioni: lis
                                      value=int(ini["quantita"].get(f, 0)), key=f"{pre}_b{f}", disabled=bloccato)
                  for f, col in zip(formati, st.columns(len(formati)))}
         elif gruppo == "contrassegni":
-            q = {}
-            for g in gradazioni:
-                st.html(f'<div class="ini-grado">{goccia(g, gradazioni)}</div>')
-                for f, col in zip(formati, st.columns(len(formati))):
-                    k = c.kc(f, g)
-                    q[k] = col.number_input(c.etichetta_contrassegno(k), min_value=0, step=1,
-                                            value=int(ini["quantita"].get(k, 0)), key=f"{pre}_c{k}",
-                                            disabled=bloccato)
+            # Ed (11/12/2026): per formato, senza distinguere la gradazione
+            q = {c.kc(f): col.number_input(c.etichetta_formato(f), min_value=0, step=1,
+                                           value=int(ini["quantita"].get(c.kc(f), 0)), key=f"{pre}_c{c.kc(f)}",
+                                           disabled=bloccato)
+                 for f, col in zip(formati, st.columns(len(formati)))}
             # Ed (10/12/2026): serie e numeri dei contrassegni in rimanenza, per il modulo ufficiale. Prima una
             # tabella modificabile (st.data_editor): Ed: "non sembra modificabile" → un riquadro per lotto con
             # campi normali, «Aggiungi un lotto» e «Togli».
@@ -1305,9 +1291,8 @@ def campi_rimanenza(dati: dict, gruppo: str, formati: list[str], gradazioni: lis
             return {"data": data, "litri": {g: x for g, x in q.items() if x}}, [], []
         lotti, errori = lotti_da_tabella(tabella_l, formati, gradazioni)
         diversi = [c.etichetta_contrassegno(k) for k, n in q.items()
-                   if any(c.kc(x["formato"], x["gradazione"]) == k for x in lotti)
-                   and sum(x["numero_a"] - x["numero_da"] + 1 for x in lotti
-                           if c.kc(x["formato"], x["gradazione"]) == k) != n]
+                   if any(c.kc(x["formato"]) == k for x in lotti)
+                   and sum(x["numero_a"] - x["numero_da"] + 1 for x in lotti if c.kc(x["formato"]) == k) != n]
         avvisi = ["Attenzione: per " + ", ".join(diversi) + " i numeri dei lotti non fanno la rimanenza scritta."
                   ] if diversi else []
         return {"data": data, "quantita": {k: n for k, n in q.items() if n}, "lotti": lotti}, errori, avvisi
@@ -1506,7 +1491,7 @@ def formato_html(f: str, formati: list[str]) -> str:
             f'{ICONA_BOTTIGLIA}</span>{html.escape(c.numero(float(f), 3))} L</div>')
 
 
-def cella_html(valore: float, descrizione: str, unita: str = "", decimali: int = 0) -> str:
+def cella_html(valore: float, descrizione: str, unita: str = "", decimali: int = 0, sopra: str = "") -> str:
     """Una rimanenza: il numero e sotto, piccolo, l'unità o lo stato (esaurito, sotto zero)."""
     if valore < 0:
         stato, sotto = " neg", "sotto zero"
@@ -1516,7 +1501,8 @@ def cella_html(valore: float, descrizione: str, unita: str = "", decimali: int =
         stato, sotto = "", unita
     testo = f"{descrizione}: {c.numero(valore, decimali)} {unita or ''}".strip()
     return (f'<div class="cs-cella{stato}" title="{html.escape(testo)}" aria-label="{html.escape(testo)}">'
-            f'<div class="cs-num">{c.numero(valore, decimali)}</div>'
+            + (f'<div class="cs-int-grado">{sopra}</div>' if sopra else "")
+            + f'<div class="cs-num">{c.numero(valore, decimali)}</div>'
             f'<div class="cs-nota">{html.escape(sotto)}</div></div>')
 
 
@@ -1537,31 +1523,26 @@ def alcol_html(dati: dict, r: c.Riepilogo) -> str:
 
 def griglie_html(r: c.Riepilogo) -> str:
     """Bottiglie, contrassegni e prodotto finito in una tabella a fasce (richiesta di Ed, 9/12/2026): una fascia
-    per ogni formato di bottiglia con bottiglie e contrassegni di ogni gradazione, poi il prodotto finito. Le
-    gradazioni stanno sempre nella stessa colonna, con la goccia più o meno piena: niente fasce colorate."""
+    per ogni formato di bottiglia con bottiglie e contrassegni (Ed, 11/12/2026: contrassegni solo per formato), poi il
+    prodotto finito con una cella per gradazione, ciascuna con la sua goccia."""
     F, G = r.formati, r.gradazioni
     if not F and not G:
         return ""
-    colonne = f"grid-template-columns: minmax(4.4rem, 1fr) repeat({1 + len(G)}, minmax(0, 1.25fr))"
-    intestazione = (
-        f'<div class="cs-intest" style="{colonne}">'
-        '<span class="cs-int-bott" style="grid-column: 2; grid-row: 1">Bottiglie</span>'
-        f'<span class="cs-int-gruppo" style="grid-column: 3 / span {len(G)}; grid-row: 1">Contrassegni</span>'
-        + "".join(f'<span class="cs-int-grado" style="grid-column: {3 + i}; grid-row: 2">{goccia(g, G)}</span>'
-                  for i, g in enumerate(G))
-        + "</div>")
+    colonne = "grid-template-columns: minmax(4.4rem, 1fr) repeat(2, minmax(0, 1.25fr))"
+    intestazione = (f'<div class="cs-intest" style="{colonne}"><span style="grid-column: 2">Bottiglie</span>'
+                    '<span style="grid-column: 3">Contrassegni</span></div>')
     fasce = []
     for f in F:
         nome = f"{c.numero(float(f), 3)} L"
-        celle = [cella_html(r.bottiglie[f]["finale"], f"Bottiglie {nome}", "pezzi")]
-        celle += [cella_html(r.contrassegni[c.kc(f, g)]["finale"],
-                             f"Contrassegni {nome} {c.etichetta_gradazione(g)}", "pezzi") for g in G]
+        celle = [cella_html(r.bottiglie[f]["finale"], f"Bottiglie {nome}", "pezzi"),
+                 cella_html(r.contrassegni[c.kc(f)]["finale"], f"Contrassegni {nome}", "pezzi")]
         fasce.append(f'<div class="cs-fascia" style="{colonne}">{formato_html(f, F)}{"".join(celle)}</div>')
     if G:
+        col_p = f"grid-template-columns: minmax(4.4rem, 1fr) repeat({len(G)}, minmax(0, 1.25fr))"
         prodotto = "".join(cella_html(r.prodotto[g]["finale"], f"Prodotto finito {c.etichetta_gradazione(g)}",
-                                      "litri", 2) for g in G)
-        fasce.append(f'<div class="cs-fascia cs-prodotto" style="{colonne}"><div class="cs-formato">'
-                     f'{stile.icona("water_drop")}Prodotto finito</div><div class="cs-vuota"></div>{prodotto}</div>')
+                                      "litri", 2, sopra=goccia(g, G)) for g in G)
+        fasce.append(f'<div class="cs-fascia cs-prodotto" style="{col_p}"><div class="cs-formato">'
+                     f'{stile.icona("water_drop")}Prodotto finito</div>{prodotto}</div>')
     return ('<div class="cs-sezione">Bottiglie, contrassegni e prodotto finito</div>'
             f'<div class="cs-matrice">{intestazione}{"".join(fasce)}</div>')
 

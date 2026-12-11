@@ -58,12 +58,20 @@ class TestFoglio(unittest.TestCase):
         self.assertEqual([b[f]["finale"] for f in ("0.03", "0.5", "1")], [490, 727, 20])
 
     def test_contrassegni(self):
+        """Ed (11/12/2026): contrassegni solo per formato (21% e 36% insieme)."""
         r = self.r.contrassegni
-        self.assertEqual(r["0.03|36"]["finale"], 100)
-        self.assertEqual(r["0.5|21"]["finale"], 0)
-        self.assertEqual(r["0.5|36"]["finale"], 470)
-        self.assertEqual(r["1|36"]["finale"], 20)
-        self.assertEqual(r["0.03|21"]["finale"], 0)
+        self.assertEqual(r["0.03"]["finale"], 100)
+        self.assertEqual(r["0.5"]["finale"], 470)
+        self.assertEqual(r["1"]["finale"], 20)
+        self.assertEqual(r["0.5"]["utilizzati"], 550)
+        self.assertEqual(self.r.contrassegni_chiavi, ["0.02", "0.03", "0.5", "0.7", "1"])
+
+    def test_vecchie_rimanenze_per_gradazione_si_sommano(self):
+        dati = c.dati_vuoti()
+        dati["iniziali"]["contrassegni"]["quantita"] = {"0.5|21": 7, "0.5|36": 3, "1|36": 2}
+        self.assertEqual(c.riepiloga(dati).contrassegni["0.5"]["iniziale"], 10)     # anche senza `completa`
+        c.completa(dati)
+        self.assertEqual(dati["iniziali"]["contrassegni"]["quantita"], {"0.5": 10, "1": 2})
 
     def test_scarico_e_prodotto(self):
         s = self.r.scarico
@@ -97,7 +105,7 @@ class TestControlli(unittest.TestCase):
         self.assertFalse(r.quadra)
         testi = " ".join(k.messaggio for k in r.controlli if k.livello == "errore")
         self.assertIn("Bottiglie L 1", testi)          # 20 rimaste, 25 scaricate
-        self.assertIn("Contrassegni L 1 · 36%", testi)
+        self.assertIn("Contrassegni L 1", testi)
         self.assertNotIn("Prodotto finito", testi)      # 25 L < 29 L disponibili
 
     def test_alcol_mancante(self):
@@ -192,7 +200,7 @@ class TestRettifiche(unittest.TestCase):
         self.assertEqual(self.r.bottiglie["0.5"]["finale"], 720)
         self.assertEqual(self.r.bottiglie["0.5"]["rettifiche"], -7)
         self.assertEqual(self.r.bottiglie["1"]["finale"], 23)
-        self.assertEqual(self.r.contrassegni["0.5|36"]["finale"], 460)
+        self.assertEqual(self.r.contrassegni["0.5"]["finale"], 460)
         self.assertEqual(self.r.prodotto["21"]["finale"], 1207.5)
         self.assertEqual(len(self.r.rettifiche), 4)
         self.assertTrue(self.r.quadra)
@@ -235,7 +243,7 @@ class TestSempre21(unittest.TestCase):
         c.completa(dati)
         self.assertEqual(dati["gradazioni"], [21.0, 36.0])
         self.assertEqual(dati["iniziali"]["prodotto"]["litri"], {"21": 10, "36": 5})
-        self.assertEqual(dati["iniziali"]["contrassegni"]["quantita"], {"0.5|21": 7, "0.5|36": 3})
+        self.assertEqual(dati["iniziali"]["contrassegni"]["quantita"], {"0.5": 10})
         self.assertEqual(dati["movimenti"][0]["gradazione"], 21.0)
         self.assertEqual(dati["movimenti"][1]["litri"], {"21": 5})
         self.assertNotIn("23", c.riepiloga(dati).gradazioni)
@@ -247,7 +255,7 @@ class TestSempre21(unittest.TestCase):
                                                quantita=40)]
         pagina = v.griglie_html(c.riepiloga(dati))
         self.assertEqual(pagina.count('class="cs-fascia'), 6)          # 5 formati + prodotto finito
-        self.assertIn('aria-label="Contrassegni 0,5 L 21%: 40 pezzi"', pagina)
+        self.assertIn('aria-label="Contrassegni 0,5 L: 40 pezzi"', pagina)
         self.assertNotIn("23%", pagina)
 
 
@@ -264,8 +272,8 @@ class TestFormatiNuovi(unittest.TestCase):
         self.assertEqual(dati["formati"], [0.02, 0.03, 0.5, 0.7, 1.0])
         r = c.riepiloga(dati)
         self.assertEqual(r.formati, ["0.02", "0.03", "0.5", "0.7", "1"])
-        self.assertIn("0.7|21", r.contrassegni)
-        self.assertIn("0.02|36", r.contrassegni)
+        self.assertIn("0.7", r.contrassegni)
+        self.assertIn("0.02", r.contrassegni)
         dati["formati"] = [0.03, 0.5, 1.0]          # se poi Ed li toglie dalle impostazioni non tornano
         c.completa(dati)
         self.assertEqual(dati["formati"], [0.03, 0.5, 1.0])
@@ -276,7 +284,7 @@ class TestFormatiNuovi(unittest.TestCase):
         dati["movimenti"] = [c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2026, 12, 1), formato=0.7, gradazione=36,
                                                quantita=12)]
         r = c.riepiloga(dati)
-        self.assertIn('aria-label="Contrassegni 0,7 L 36%: 12 pezzi"', v.griglie_html(r))
+        self.assertIn('aria-label="Contrassegni 0,7 L: 12 pezzi"', v.griglie_html(r))
         self.assertIn("0,02 L", v.griglie_html(r))
         self.assertTrue(c.esporta_excel(dati, r))
 
@@ -296,13 +304,13 @@ class TestSerieNelRegistro(unittest.TestCase):
             {"formato": "0.5", "gradazione": "36", "serie": "AFP", "numero_da": 100, "numero_a": 109}]}
 
     def test_serie_del_tipo(self):
-        self.assertEqual(c.serie_contrassegno(self.dati, "0.5|36"), "AFP")         # dai lotti in rimanenza
+        self.assertEqual(c.serie_contrassegno(self.dati, "0.5"), "AFP")         # dai lotti in rimanenza
         self.dati["movimenti"].append(c.nuovo_movimento(c.CARICO_CONTRASSEGNI, D(2026, 3, 1), formato=0.5,
                                                         gradazione=36, quantita=20, serie="AAH"))
-        self.assertEqual(c.serie_contrassegno(self.dati, "0.5|36"), "AAH")         # dall'ultimo acquisto
+        self.assertEqual(c.serie_contrassegno(self.dati, "0.5"), "AAH")         # dall'ultimo acquisto
         self.dati["movimenti"][0]["serie"] = "ACX"                                  # corretta con Modifica
-        self.assertEqual(c.serie_contrassegno(self.dati, "0.5|36"), "ACX")
-        self.assertEqual(c.serie_contrassegno(self.dati, "1|21"), "")
+        self.assertEqual(c.serie_contrassegno(self.dati, "0.5"), "ACX")
+        self.assertEqual(c.serie_contrassegno(self.dati, "1"), "")
 
     def test_riga_nella_tabella(self):
         from streamlit.testing.v1 import AppTest
@@ -432,11 +440,10 @@ class TestRimanenzeBloccate(unittest.TestCase):
         self.assertEqual(len([x for x in at.text_input if x.label == "Serie"]), 2)
         next(b for b in at.button if b.label == "Togli questo lotto").click().run()
         self.assertEqual(len([x for x in at.text_input if x.label == "Serie"]), 1)
-        campo = next(n for n in at.number_input if " · " in n.label)       # prima casella formato · gradazione
+        self.assertFalse(any(s.label == "Gradazione" for s in at.selectbox))    # Ed (11/12): niente gradazione
+        campo = next(n for n in at.number_input if n.label.startswith("L "))     # prima casella per formato
         campo.set_value(10)
-        formato, grado = campo.label.split(" · ")
-        next(s for s in at.selectbox if s.label == "Formato").set_value(formato)
-        next(s for s in at.selectbox if s.label == "Gradazione").set_value(grado)
+        next(s for s in at.selectbox if s.label == "Formato").set_value(campo.label)
         next(x for x in at.text_input if x.label == "Serie").set_value("aah")
         next(x for x in at.text_input if x.label == "Dal numero").set_value("320091")
         next(x for x in at.text_input if x.label == "Al numero").set_value("320100")
@@ -623,14 +630,14 @@ class TestLitriAnidri(unittest.TestCase):
         self.assertAlmostEqual(r.prodotto["36"]["prodotto_anidri"], 543.6)
 
     def test_contrassegni_utilizzati_dagli_scarichi(self):
-        """Ed: 20 bottiglie da 0,5 L al 21% scaricate = 20 contrassegni da 0,5 L al 21% utilizzati."""
+        """Ed: 20 bottiglie da 0,5 L al 21% scaricate = 20 contrassegni da 0,5 L utilizzati (per formato)."""
         self.dati["movimenti"].append(c.nuovo_movimento(c.SCARICO, D(2026, 8, 3), gradazione=21,
                                                         bottiglie={"0.5": 20}))
         r = c.riepiloga(self.dati)
         usati = {k: r.contrassegni[k]["utilizzati"] for k in r.contrassegni_chiavi if r.contrassegni[k]["utilizzati"]}
         self.assertEqual(list(usati.values()), [20])
         k = next(iter(usati))
-        self.assertIn("0.5", str(k)); self.assertIn("21", str(k))
+        self.assertEqual(k, "0.5")
         self.assertEqual(r.bottiglie["0.5"]["scaricate"], 20)
 
     def test_bottiglie_scaricate_senza_gradazione(self):
@@ -727,7 +734,7 @@ class TestWhatsApp(unittest.TestCase):
         dati["movimenti"] = [c.nuovo_movimento(c.ACQUISTO_ALCOL, D(2026, 12, 1), litri=50)]
         testo = v.testo_whatsapp_registri(c.riepiloga(dati), "Periodo: tutto il registro")
         self.assertIn("🧪 *Alcol disponibile:* *50 L*", testo)
-        self.assertIn("• 0,5 L — 21%: *0* ⚠️ esaurito", testo)
+        self.assertIn("• 0,5 L: *0* ⚠️ esaurito", testo)
         self.assertIn("✅ *Registri in regola*", testo)
 
 

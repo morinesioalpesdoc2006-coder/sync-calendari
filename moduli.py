@@ -384,10 +384,10 @@ def righe_contrassegni(dati: dict, anno: int) -> dict[str, list[dict]]:
     for k in r.contrassegni_chiavi:
         quanti = r.contrassegni[k]["iniziale"]
         if quanti:
-            f, g = k.split("|")
+            f = k
             # Serie e numeri delle rimanenze (Rimanenza iniziale): solo se i lotti fanno proprio la rimanenza al
             # 1° gennaio, cioè se nel frattempo non ne sono stati usati (anni dopo il primo).
-            suoi = [x for x in lotti if c.kc(x["formato"], x["gradazione"]) == k]
+            suoi = [x for x in lotti if c.kc(x["formato"]) == k]
             if suoi and sum(x["numero_a"] - x["numero_da"] + 1 for x in suoi) == quanti:
                 for x in suoi:
                     carico.append({"data": f"01/01/{anno}", "documento": "Rimanenze iniziali", "formato": c.kf(f),
@@ -399,8 +399,7 @@ def righe_contrassegni(dati: dict, anno: int) -> dict[str, list[dict]]:
     for m in _movimenti(dati, anno, c.CARICO_CONTRASSEGNI):
         carico.append({"data": data(m["data"]), "formato": c.kf(m["formato"]), "quantita": m["quantita"],
                        "documento": m.get("documento") or "Acquisto",
-                       "serie": m.get("serie") or c.serie_contrassegno(dati, c.kc(c.kf(m["formato"]),
-                                                                                c.kg(m["gradazione"]))),
+                       "serie": m.get("serie") or c.serie_contrassegno(dati, c.kc(m["formato"])),
                        "da": m.get("numero_da"), "a": m.get("numero_a")})
     scarico = []
     for m in _movimenti(dati, anno, c.SCARICO):
@@ -411,8 +410,7 @@ def righe_contrassegni(dati: dict, anno: int) -> dict[str, list[dict]]:
                                 # su una riga sola, come nel modulo ("Nota di consegna 12"): la data ha la sua colonna
                                 "documento": " ".join(x for x in (m.get("doc_tipo", ""), m.get("doc_numero", ""))
                                                       if x) if m.get("doc_numero") else "Scarico bottiglie",
-                                "serie": lotto.get("serie") or c.serie_contrassegno(
-                                    dati, c.kc(c.kf(f), c.kg(m["gradazione"]))), "da": lotto.get("numero_da"),
+                                "serie": lotto.get("serie") or c.serie_contrassegno(dati, c.kc(f)), "da": lotto.get("numero_da"),
                                 "a": lotto.get("numero_a")})
     return {"carico": carico, "scarico": scarico}
 

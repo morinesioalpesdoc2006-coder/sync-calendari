@@ -6,7 +6,7 @@ Logica (senza interfaccia) dei sei registri collegati tra loro:
 
   ALCOL               rimanenza iniziale + acquisti − alcol scaricato nelle lavorazioni = rimanenza
   BOTTIGLIE           per formato: rimanenza + acquisti + ristoro/riutilizzo − bottiglie scaricate = rimanenza
-  CONTRASSEGNI        per formato e gradazione: rimanenza + acquisti − bottiglie scaricate = rimanenza
+  CONTRASSEGNI        per formato (Ed, 11/12/2026: non per gradazione): rimanenza + acquisti − bottiglie scaricate = rimanenza
   SEMILAVORATO        per lavorazione: alcol scaricato → litri di alcolato ottenuti e loro % di alcol
                       (processo produttivo, nessuna rimanenza; la % si tiene sotto controllo nel tempo)
   PRODOTTO FINITO     per gradazione: rimanenza + litri prodotti − litri scaricati = rimanenza
@@ -95,15 +95,15 @@ def ultimo_numero(numero_da, quantita) -> int | None:
 
 
 def serie_contrassegno(dati: dict, chiave_c: str) -> str:
-    """Serie di un tipo di contrassegno ("formato|gradazione"): quella dell'ultimo acquisto di quel tipo che la
+    """Serie di un tipo di contrassegno (formato): quella dell'ultimo acquisto di quel tipo che la
     indica, se no quella dei lotti in rimanenza. Ed (10/12/2026): la serie si scrive solo in «Acquisto
     contrassegni» (o nella Rimanenza iniziale) e si corregge con Modifica; nel registro si legge soltanto."""
     for m in reversed(ordina(dati["movimenti"])):
-        if m["tipo"] == CARICO_CONTRASSEGNI and kc(kf(m["formato"]), kg(m["gradazione"])) == chiave_c \
+        if m["tipo"] == CARICO_CONTRASSEGNI and kc(m["formato"]) == chiave_c \
                 and m.get("serie"):
             return m["serie"]
     for x in dati["iniziali"]["contrassegni"].get("lotti", []):
-        if kc(x["formato"], x["gradazione"]) == chiave_c and x.get("serie"):
+        if kc(x["formato"]) == chiave_c and x.get("serie"):
             return x["serie"]
     return ""
 
@@ -149,14 +149,14 @@ def documento_alcol(mov: dict) -> str:
 
 
 def chiave_rettifica(m: dict) -> str | None:
-    """Giacenza toccata da una rettifica: None per l'alcol, poi formato, formato|gradazione, gradazione."""
+    """Giacenza toccata da una rettifica: None per l'alcol, formato (bottiglie e contrassegni), gradazione."""
     registro = m["registro"]
     if registro == "alcol":
         return None
     if registro == "bottiglie":
         return kf(m["formato"])
     if registro == "contrassegni":
-        return kc(m["formato"], m["gradazione"])
+        return kc(m["formato"])
     return kg(m["gradazione"])
 
 
@@ -173,9 +173,11 @@ def kg(gradazione) -> str:
     return f"{float(gradazione):g}"
 
 
-def kc(formato, gradazione) -> str:
-    """Chiave di un contrassegno: formato|gradazione."""
-    return f"{kf(formato)}|{kg(gradazione)}"
+def kc(formato, gradazione=None) -> str:
+    """Chiave di un contrassegno: solo il formato (capacità). Ed (11/12/2026): i contrassegni non si distinguono
+    per gradazione, né nel registro del cruscotto né nel registro n. 5 delle Dogane (colonne solo per capacità).
+    `gradazione` resta tra i parametri solo per compatibilità e non conta."""
+    return kf(formato)
 
 
 def numero(x: float, decimali: int = 2) -> str:
@@ -195,8 +197,7 @@ def etichetta_gradazione(gradazione) -> str:
 
 
 def etichetta_contrassegno(chiave: str) -> str:
-    f, g = chiave.split("|")
-    return f"{etichetta_formato(f)} · {etichetta_gradazione(g)}"
+    return etichetta_formato(chiave.split("|")[0])
 
 
 def data_it(iso: str | None) -> str:
@@ -228,7 +229,17 @@ def completa(dati: dict) -> dict:
         dati.setdefault(chiave, valore)
     for chiave, valore in base["iniziali"].items():
         dati["iniziali"].setdefault(chiave, valore)
-    return correggi_gradazioni(aggiungi_formati_nuovi(dati))
+    return contrassegni_per_formato(correggi_gradazioni(aggiungi_formati_nuovi(dati)))
+
+
+def contrassegni_per_formato(dati: dict) -> dict:
+    """Ed (11/12/2026): i contrassegni si contano solo per formato. Le rimanenze iniziali scritte prima per formato
+    e gradazione ("0.5|21", "0.5|36") si sommano nel solo formato ("0.5"). Nei movimenti e nei lotti già salvati
+    la gradazione resta ma non conta più."""
+    q = dati["iniziali"]["contrassegni"].get("quantita", {})
+    if any("|" in k for k in q):
+        dati["iniziali"]["contrassegni"]["quantita"] = _rinomina(q, lambda k: k.split("|")[0])
+    return dati
 
 
 def aggiungi_formati_nuovi(dati: dict) -> dict:
@@ -257,8 +268,8 @@ def correggi_gradazioni(dati: dict) -> dict:
     dati["gradazioni"] = sorted({float(_giusta(g)) for g in dati["gradazioni"]})
     ini = dati["iniziali"]
     ini["prodotto"]["litri"] = _rinomina(ini["prodotto"].get("litri", {}), _giusta)
-    ini["contrassegni"]["quantita"] = _rinomina(ini["contrassegni"].get("quantita", {}),
-                                                lambda k: f"{k.split('|')[0]}|{_giusta(k.split('|')[1])}")
+    ini["contrassegni"]["quantita"] = _rinomina(ini["contrassegni"].get("quantita", {}), lambda k: (
+        f"{k.split('|')[0]}|{_giusta(k.split('|')[1])}" if "|" in k else k))
     for m in dati["movimenti"]:
         if "gradazione" in m:
             m["gradazione"] = float(_giusta(m["gradazione"]))
@@ -279,7 +290,7 @@ def gradazioni_usate(dati: dict) -> set[str]:
     """Gradazioni che compaiono in rimanenze iniziali e movimenti."""
     ini = dati["iniziali"]
     usate = {kg(g) for g in ini["prodotto"].get("litri", {})}
-    usate |= {kg(k.split("|")[1]) for k in ini["contrassegni"].get("quantita", {})}
+    usate |= {kg(k.split("|")[1]) for k in ini["contrassegni"].get("quantita", {}) if "|" in k}
     for m in dati["movimenti"]:
         if "gradazione" in m:
             usate.add(kg(m["gradazione"]))
@@ -469,8 +480,8 @@ def descrivi(mov: dict) -> str:
         return f"{numero(mov['quantita'], 0)} bottiglie {etichetta_formato(mov['formato'])} ({mov['causale']}){doc}"
     if t == CARICO_CONTRASSEGNI:
         lotto = testo_lotto(mov)
-        return (f"{numero(mov['quantita'], 0)} contrassegni {etichetta_formato(mov['formato'])} · "
-                f"{etichetta_gradazione(mov['gradazione'])}" + (f" ({lotto})" if lotto else "") + doc)
+        return (f"{numero(mov['quantita'], 0)} contrassegni {etichetta_formato(mov['formato'])}"
+                + (f" ({lotto})" if lotto else "") + doc)
     if t == LAVORAZIONE:
         if mov.get("alcolato_litri") is None:
             return f"{numero(mov['alcol_litri'])} L di alcol a {numero(grado_alcol(mov))}° → alcolato non ancora indicato"
@@ -490,7 +501,7 @@ def descrivi(mov: dict) -> str:
 
 
 def voce_rettifica(mov: dict) -> str:
-    """Cosa corregge una rettifica: "Alcol", "Bottiglie L 0,5", "Contrassegni L 1 · 36%", "Prodotto finito 21%"."""
+    """Cosa corregge una rettifica: "Alcol", "Bottiglie L 0,5", "Contrassegni L 1", "Prodotto finito 21%"."""
     registro, chiave = mov["registro"], chiave_rettifica(mov)
     if registro == "alcol":
         return "Alcol"
@@ -549,7 +560,9 @@ class _Giacenze:
         self.alcol = float(ini["alcol"].get("litri") or 0)
         self.alcol_anidri = anidri(self.alcol, grado_alcol(ini["alcol"]))
         self.bottiglie = {k: float(v) for k, v in ini["bottiglie"].get("quantita", {}).items()}
-        self.contrassegni = {k: float(v) for k, v in ini["contrassegni"].get("quantita", {}).items()}
+        # per formato anche se i dati non sono passati da `completa` (vecchie chiavi "formato|gradazione")
+        self.contrassegni = {k: float(v) for k, v in _rinomina(ini["contrassegni"].get("quantita", {}),
+                                                                lambda k: k.split("|")[0]).items()}
         self.prodotto = {k: float(v) for k, v in ini["prodotto"].get("litri", {}).items()}
 
     def copia(self) -> dict:
@@ -579,7 +592,7 @@ class _Giacenze:
         elif t == CARICO_BOTTIGLIE:
             somma("bottiglie", kf(m["formato"]), float(m["quantita"]))
         elif t == CARICO_CONTRASSEGNI:
-            somma("contrassegni", kc(m["formato"], m["gradazione"]), float(m["quantita"]))
+            somma("contrassegni", kc(m["formato"]), float(m["quantita"]))
         elif t == PRODUZIONE:
             for g, litri in m["litri"].items():
                 if litri:
@@ -618,9 +631,7 @@ def riepiloga(dati: dict, da: dt.date | None = None, a: dt.date | None = None) -
     for chiave in ini["prodotto"].get("litri", {}):
         gradazioni.append(kg(chiave))
     for chiave in ini["contrassegni"].get("quantita", {}):
-        f, g = chiave.split("|")
-        formati.append(kf(f))
-        gradazioni.append(kg(g))
+        formati.append(kf(chiave.split("|")[0]))
     for m in movimenti:
         if "formato" in m:
             formati.append(kf(m["formato"]))
@@ -631,7 +642,7 @@ def riepiloga(dati: dict, da: dt.date | None = None, a: dt.date | None = None) -
             gradazioni += [kg(g) for g in m["litri"]]
     formati = sorted(set(formati), key=float)
     gradazioni = sorted(set(gradazioni), key=float)
-    chiavi_c = [kc(f, g) for f in formati for g in gradazioni]
+    chiavi_c = [kc(f) for f in formati]
 
     giacenze = _Giacenze(dati)
     controlli: list[Controllo] = []
@@ -685,7 +696,7 @@ def riepiloga(dati: dict, da: dt.date | None = None, a: dt.date | None = None) -
             voce = "riutilizzo" if m.get("causale") == CAUSALE_RIUTILIZZO else "acquisti"
             bottiglie[kf(m["formato"])][voce] += float(m["quantita"])
         elif t == CARICO_CONTRASSEGNI:
-            contr[kc(m["formato"], m["gradazione"])]["acquisti"] += float(m["quantita"])
+            contr[kc(m["formato"])]["acquisti"] += float(m["quantita"])
         elif t == PRODUZIONE:
             for g, litri in m["litri"].items():
                 prodotto[kg(g)]["prodotto"] += float(litri or 0)
