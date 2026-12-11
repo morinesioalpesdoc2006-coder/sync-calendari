@@ -469,6 +469,16 @@ def compila_contrassegni(doc, righe: dict[str, list[dict]]) -> list[str]:
 # --------------------------------------------------------------------------- #
 # Insieme
 # --------------------------------------------------------------------------- #
+VUOTO = {   # cosa inserire quando un registro non ha nessuna riga nell'anno
+    "materie_prime": "inserisci le Rimanenze iniziali dell'alcol o un Acquisto alcol (registro Alcol).",
+    "semilavorati": "inserisci una Lavorazione (registro Semilavorato).",
+    "prodotto_finito": "inserisci una Lavorazione con i litri di alcolato e la percentuale (registro Semilavorato).",
+    "condizionato": "inserisci le Rimanenze iniziali del prodotto finito o una Produzione prodotto finito (registro Prodotto finito).",
+    "contrassegni": "inserisci le Rimanenze iniziali dei contrassegni (con serie e numeri) o un Acquisto "
+                    "contrassegni (registro Contrassegni).",
+}
+
+
 def dati_mancanti(chiave: str, dati: dict, anno: int) -> list[str]:
     """Ed (10/12/2026): cosa manca per compilare bene il modulo, da dire PRIMA di scaricarlo. Ogni voce dice dove
     si rimedia (Modifica, Rimanenza iniziale, Dati della ditta e formati)."""
@@ -497,6 +507,13 @@ def dati_mancanti(chiave: str, dati: dict, anno: int) -> list[str]:
         for m in _movimenti(dati, anno, c.SCARICO):
             if not m.get("doc_numero"):
                 mancano.append(f"Scarico del {data(m['data'])}: manca il numero del documento (Modifica).")
+
+    # Ed (11/12/2026): un registro senza nessuna riga nell'anno usciva "a posto" ma vuoto (il Contrassegni, senza
+    # rimanenze né acquisti). Ora si dice cosa inserire.
+    righe = righe_contrassegni(dati, anno) if chiave == "contrassegni" else righe_registri(dati, anno)[chiave]
+    if not any(righe.values()):
+        mancano.append(f"Nel {anno} il registro è vuoto: {VUOTO[chiave]}")
+        return mancano
 
     if chiave == "materie_prime":
         acquisti_alcol()

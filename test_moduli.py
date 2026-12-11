@@ -163,3 +163,23 @@ class TestDatiMancanti(unittest.TestCase):
         self.assertEqual(moduli.dati_mancanti("materie_prime", dati, 2026), [])
         self.assertEqual(moduli.dati_mancanti("contrassegni", dati, 2026), [])
 
+    def test_registro_vuoto(self):
+        """Ed (11/12/2026): il registro Contrassegni senza rimanenze né acquisti non risultava da completare."""
+        import datetime as dt
+        import contrassegni as c
+        import moduli
+        dati = c.dati_vuoti()
+        dati["ditta"] = {"nome": "Ditta", "deposito": "Via", "codice": "IT00"}
+        dati["movimenti"].append(c.nuovo_movimento(c.ACQUISTO_ALCOL, dt.date(2026, 3, 1), litri=100, grado=96,
+                                                   doc_numero="12", doc_data="2026-03-01", mittente="Fornitore"))
+        self.assertEqual(moduli.dati_mancanti("materie_prime", dati, 2026), [])
+        for chiave in ("semilavorati", "prodotto_finito", "condizionato", "contrassegni"):
+            mancano = moduli.dati_mancanti(chiave, dati, 2026)
+            self.assertEqual(len(mancano), 1, chiave)
+            self.assertIn("Nel 2026 il registro è vuoto", mancano[0])
+        self.assertIn("Rimanenze iniziali dei contrassegni", moduli.dati_mancanti("contrassegni", dati, 2026)[0])
+        # con le sole rimanenze iniziali (serie e numeri) il registro non è più vuoto
+        dati["iniziali"]["contrassegni"]["quantita"] = {"0.5": 10}
+        dati["iniziali"]["contrassegni"]["lotti"] = [{"formato": 0.5, "serie": "AAH", "numero_da": 1, "numero_a": 10}]
+        self.assertEqual(moduli.dati_mancanti("contrassegni", dati, 2026), [])
+
