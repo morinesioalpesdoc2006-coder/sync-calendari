@@ -218,7 +218,7 @@ class GoogleDemo:
                  privato={"sync_stato": STATO_RIFIUTATA, "sync_alloggio": "Camera Rododendro",
                           "sync_chiusa_il": _momento(2)})
         # Richiesta rifiutata 10 giorni fa: anche questa si riattiva (Ed, 12/12/2026), confermata o da confermare
-        self._ev("demo-archivio", d(15), d(18), "[RIFIUTATA] Appartamento Isotta - Franco Bassi", "confirmed",
+        self._ev("demo-archivio", d(45), d(48), "[RIFIUTATA] Appartamento Isotta - Franco Bassi", "confirmed",
                  "Nome: Franco Bassi\nOspiti: 3",
                  privato={"sync_stato": STATO_RIFIUTATA, "sync_alloggio": "Appartamento Isotta",
                           "sync_chiusa_il": _momento(10)})
@@ -930,11 +930,11 @@ def dialogo_riattiva(v: pr.Voce) -> None:
     st.markdown(("" if occupanti else "Come la vuoi riattivare?\n\n- **Confermala**: le date si **chiudono** "
                  "subito sul sito e sui portali.\n") + "- **Da confermare**: torna tra le richieste in «Da gestire»; "
                 "le date restano libere finché non la confermi.")
+    # Tre tasti uno sotto l'altro: affiancati, sul telefono «Da confermare» veniva tagliato
     conferma = False
-    with st.container(horizontal=True, wrap=False, key="scelta-riattiva"):
-        if not occupanti:
-            conferma = st.button("Confermala", key="conferma-dialogo", icon=":material/check:", width="stretch")
-        attesa = st.button("Da confermare", key="attesa-dialogo", icon=":material/schedule:", width="stretch")
+    if not occupanti:
+        conferma = st.button("Confermala", key="conferma-dialogo", icon=":material/check:", width="stretch")
+    attesa = st.button("Da confermare", key="attesa-dialogo", icon=":material/schedule:", width="stretch")
     if st.button("No, indietro", key="dialogo-no", width="stretch"):
         st.rerun()
     if conferma or attesa:
