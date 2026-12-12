@@ -178,7 +178,7 @@ h1 {{ font-size: 2.3rem !important; }}
 .st-key-gettone, .st-key-contr-in-cima {{ display: none !important; }}
 /* Barra delle sezioni, fissa in basso (come nelle app delle banche) */
 .st-key-barra-sezioni {{ position: fixed; left: 0; right: 0; bottom: 0; z-index: 990; background: var(--bianco);
-  border-top: 1px solid var(--pietra); padding: 0.35rem 0.6rem 0.9rem; }}
+  border-top: 1px solid var(--pietra); padding: 0.75rem 0.6rem 0.85rem; }}  /* Ed (12/12/2026): icone meno attaccate al bordo in alto */
 .st-key-barra-sezioni [data-testid="stHorizontalBlock"] {{ flex-wrap: nowrap !important; gap: 0.3rem; max-width: 640px;
   margin: 0 auto; }}
 .st-key-barra-sezioni [data-testid="stColumn"] {{ min-width: 0 !important; width: auto !important; flex: 1 1 0 !important; }}
