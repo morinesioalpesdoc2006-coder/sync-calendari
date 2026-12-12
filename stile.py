@@ -112,6 +112,11 @@ h1 {{ font-size: 2.3rem !important; }}
 .fascia.f-prenotazioni {{ background: var(--prenotazioni); }}
 .fascia.f-contrassegni {{ background: var(--contrassegni); }}
 .fascia.f-contrassegni .sotto {{ color: var(--bianco); }}
+/* Saluto della Home (Ed, 12/12/2026: col rettangolo sembrava un pulsante): niente sfondo, scritta marrone, data
+   nel marrone delle Prenotazioni, logo a destra */
+.st-key-saluto .fascia {{ background: transparent; padding: 0.6rem 0.2rem 0.4rem; }}
+.st-key-saluto .fascia h1 {{ color: var(--marrone) !important; }}
+.st-key-saluto .fascia .sotto {{ color: var(--prenotazioni); font-weight: 600; }}
 
 /* Home: le sezioni come grandi blocchi colorati (tutto il blocco si tocca) */
 [class*="st-key-blocco-"] {{ position: relative; gap: 0; }}
@@ -188,7 +193,7 @@ h1 {{ font-size: 2.3rem !important; }}
    riquadri più bassi */
 @media (max-width: 640px) {{
   .block-container {{ padding-top: 0.5rem; }}
-  .st-key-saluto .fascia {{ padding: 0.9rem 1.2rem; border-radius: 1.1rem; }}
+  .st-key-saluto .fascia {{ padding: 0.3rem 0.2rem 0.2rem; }}
   .st-key-saluto .fascia h1 {{ font-size: 1.7rem !important; }}
   .st-key-saluto .fascia .sotto {{ font-size: 0.95rem; margin-top: 0.1rem; }}
   .st-key-saluto .fascia img {{ height: 44px; }}

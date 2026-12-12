@@ -62,6 +62,8 @@ COPPIE_LEGGIBILI = [
     # Calendario (sabato e domenica) e provenienza delle richieste
     ("festivo", "bianco"), ("marrone", "bianco"),
     ("bianco", "ocra"),
+    # Saluto della Home senza sfondo: data nel marrone delle Prenotazioni sul crema della pagina
+    ("prenotazioni", "crema"),
     # Barre del calendario: il nome dell'alloggio o dell'ospite in bianco sul colore dell'alloggio
     *[(TESTO_ALLOGGI.get(f"alloggio_{i}", "bianco"), f"alloggio_{i}") for i in range(1, 11)],
 ]
