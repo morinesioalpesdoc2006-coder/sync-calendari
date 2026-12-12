@@ -217,6 +217,11 @@ class GoogleDemo:
                  "Nome: Elena Marino\nTelefono: 348 222 3333\nOspiti: 2",
                  privato={"sync_stato": STATO_RIFIUTATA, "sync_alloggio": "Camera Rododendro",
                           "sync_chiusa_il": _momento(2)})
+        # Richiesta rifiutata 10 giorni fa: anche questa si riattiva (Ed, 12/12/2026), confermata o da confermare
+        self._ev("demo-archivio", d(15), d(18), "[RIFIUTATA] Appartamento Isotta - Franco Bassi", "confirmed",
+                 "Nome: Franco Bassi\nOspiti: 3",
+                 privato={"sync_stato": STATO_RIFIUTATA, "sync_alloggio": "Appartamento Isotta",
+                          "sync_chiusa_il": _momento(10)})
         self._ev("demo-archivio", d(30), d(34), "[ANNULLATA] Appartamento Annalisa - Davide Russo", "confirmed",
                  "Nome: Davide Russo\nOspiti: 4",
                  privato={"sync_stato": STATO_RIFIUTATA, "sync_alloggio": "Appartamento Annalisa",
@@ -788,13 +793,13 @@ def scheda(v: pr.Voce, azioni: str, sezione: str) -> None:
                 if st.button("Annulla", key=f"cancella-an-{chiave}", icon=":material/event_busy:", width="stretch",
                              help="Annulla la prenotazione: le date tornano libere ovunque"):
                     dialogo_annulla(v)
-        elif azioni == "riattiva":  # Ed (10/12/2026): un'annullata si può riattivare per 7 giorni
+        elif azioni == "riattiva":  # Ed (12/12/2026): annullate e rifiutate si riattivano finché restano qui
             quando = pr.chiusa_il(v, CTX.tz)
-            entro = quando + dt.timedelta(days=pr.GIORNI_RIATTIVA)
-            st.caption(f":material/history: Annullata il {stile.data_breve(quando.date())}: puoi riattivarla fino a "
-                       f"{stile.data_breve(entro.date())} alle {entro:%H:%M}.")
+            entro = quando + dt.timedelta(days=pr.GIORNI_TRA_LE_ANNULLATE)
+            st.caption(f":material/history: {'Annullata' if pr.annullata(v) else 'Rifiutata'} il "
+                       f"{stile.data_breve(quando.date())}: puoi riattivarla fino al {stile.data_breve(entro.date())}.")
             if st.button("Riattiva", key=f"conferma-ri-{chiave}", icon=":material/restore:", type="primary",
-                         width="stretch", help="La prenotazione torna confermata e le date si richiudono ovunque"):
+                         width="stretch", help="La rimetti tra le prenotazioni: confermata o da confermare"):
                 dialogo_riattiva(v)
 
 
@@ -908,17 +913,42 @@ def dialogo_annulla(v: pr.Voce) -> None:
 @st.dialog("Riattivare la prenotazione?")
 def dialogo_riattiva(v: pr.Voce) -> None:
     riepilogo_dialogo(v)
-    if occupanti := occupanti_confermati(v):
-        st.error(f"Non si può riattivare: {nome_breve(v.alloggio)} nel frattempo è stato prenotato in queste date ("
+    occupanti = occupanti_confermati(v)
+    if occupanti:
+        st.error(f"{nome_breve(v.alloggio)} nel frattempo è stato prenotato in queste date ("
                  + "; ".join(f"{o.ospite} {stile.data_breve(o.inizio)} → {stile.data_breve(o.fine)}" for o in occupanti)
-                 + "). Puoi inserirla di nuovo con «Nuova prenotazione» in un altro alloggio.")
+                 + "): non si può confermare. Puoi inserirla di nuovo con «Nuova prenotazione» in un altro alloggio"
+                 + ("." if pr.annullata(v) else ", oppure rimetterla da confermare."))
+        if pr.annullata(v):
+            return
+    if pr.annullata(v):
+        st.markdown("La prenotazione torna **confermata** e le date si **richiudono** sul sito e sui portali.")
+        if pulsanti_dialogo("Sì, riattiva", "No, indietro", verde=True):
+            riattiva(v, True)
         return
-    st.markdown("La prenotazione torna **confermata** e le date si **richiudono** sul sito e sui portali.")
-    if pulsanti_dialogo("Sì, riattiva", "No, indietro", verde=True):
-        if prova(pr.riattiva, CTX.google, v, CTX.config,
-                 prima=lambda: invariata(v) and not occupanti_confermati(v)):
+    # Ed (12/12/2026): anche una richiesta rifiutata si può riprendere, confermandola subito o rimettendola in attesa
+    st.markdown(("" if occupanti else "Come la vuoi riattivare?\n\n- **Confermala**: le date si **chiudono** "
+                 "subito sul sito e sui portali.\n") + "- **Da confermare**: torna tra le richieste in «Da gestire»; "
+                "le date restano libere finché non la confermi.")
+    conferma = False
+    with st.container(horizontal=True, wrap=False, key="scelta-riattiva"):
+        if not occupanti:
+            conferma = st.button("Confermala", key="conferma-dialogo", icon=":material/check:", width="stretch")
+        attesa = st.button("Da confermare", key="attesa-dialogo", icon=":material/schedule:", width="stretch")
+    if st.button("No, indietro", key="dialogo-no", width="stretch"):
+        st.rerun()
+    if conferma or attesa:
+        riattiva(v, bool(conferma))
+
+
+def riattiva(v: pr.Voce, confermata: bool) -> None:
+    if prova(pr.riattiva, CTX.google, v, CTX.config, confermata=confermata,
+             prima=lambda: invariata(v) and not (confermata and occupanti_confermati(v))):
+        if confermata:
             fatto(f"Prenotazione riattivata: {riassunto(v)}. Le date sono di nuovo chiuse sul sito e sui portali.",
                   v, True)
+        else:
+            fatto(f"Richiesta riattivata, da confermare: {riassunto(v)}. La trovi in «Da gestire».", v, False)
 
 
 @st.dialog("Scartare la richiesta?")
@@ -1592,8 +1622,8 @@ def vista_tutte() -> None:
     st.markdown(f'<div class="conteggio">{len(scelte)} prenotazion{"e" if len(scelte) == 1 else "i"}</div>',
                 unsafe_allow_html=True)
     if quali == "Annullate":
-        st.caption(f"Restano qui per un mese; nei primi {pr.GIORNI_RIATTIVA} giorni un'annullata si può "
-                   "**riattivare**. Dopo il mese non si vedono più qui, ma restano nell'**Excel** qui sotto"
+        st.caption("Restano qui per un mese e finché restano si possono **riattivare** (se il soggiorno non è "
+                   "già passato). Dopo il mese non si vedono più qui, ma restano nell'**Excel** qui sotto"
                    + (f" ({len(tutte_scelte) - len(scelte)} più vecchie)" if len(tutte_scelte) > len(scelte) else "")
                    + " e nell'archivio di Google Calendar.")
     if tutte_scelte and not scelte:
@@ -1610,7 +1640,7 @@ def vista_tutte() -> None:
             st.markdown(f'<div class="titolo-gruppo">{stile.MESI[v.inizio.month - 1].capitalize()} '
                         f'{v.inizio.year}</div>', unsafe_allow_html=True)
         azioni = {STATO_IN_ATTESA: "decidi", STATO_CONFERMATA: "annulla"}.get(v.stato, "")
-        if pr.riattivabile(v, CTX.adesso, CTX.tz):
+        if pr.riattivabile(v, CTX.adesso, CTX.tz, {a["nome"] for a in (CTX.config or {}).get("alloggi", [])}):
             azioni = "riattiva"
         scheda(v, azioni if v.fine > CTX.oggi else "", "elenco")
     if not mostra_tutte and len(scelte) > QUANTE_SCHEDE:
@@ -1656,7 +1686,6 @@ def scarica_contatti() -> None:
 # --------------------------------------------------------------------------- #
 def pagina_contrassegni() -> None:
     import vista_contrassegni
-    indietro(PAGINE["home"], "Home")
     stile.fascia("Contrassegni", "contrassegni")
     if CTX.config is None and not DEMO:     # senza configurazione non so dove sono i dati: meglio non scrivere
         st.error(CTX.errore or "Configurazione mancante.")
@@ -1685,8 +1714,10 @@ class Sezione:
     nome: str
     icona: str
     pagina: st.Page
-    # bollini sul blocco della home, uno sotto l'altro: (testo, "attesa" | "scaduta" | "ok")
+    # righe di stato sul blocco della home, una sotto l'altra: (testo, "attesa" | "scaduta" | "ok")
     stato: list[tuple[str, str]] = field(default_factory=list)
+    # Ed (12/12/2026): notifiche come nei social, un cerchio rosso col numero sull'icona (Home e barra in basso)
+    avvisi: int = 0
 
 
 SEZIONI: list[Sezione] = []
@@ -1713,11 +1744,17 @@ def sezioni() -> list[Sezione]:
     else:
         stato_pren = [("Niente da decidere", "ok")]
     contrassegni = stato_contrassegni()
+    da_verificare = int(contrassegni[0].split()[0]) if contrassegni and contrassegni[1] == "attesa" else 0
     return [
-        Sezione("prenotazioni", "Prenotazioni", ":material/calendar_month:", PAGINE["prenotazioni"], stato_pren),
+        Sezione("prenotazioni", "Prenotazioni", ":material/calendar_month:", PAGINE["prenotazioni"], stato_pren,
+                0 if CTX.errore else n),
         Sezione("contrassegni", "Contrassegni", ":material/liquor:", PAGINE["contrassegni"],
-                [contrassegni] if contrassegni else []),
+                [contrassegni] if contrassegni else [], da_verificare),
     ]
+
+
+def numero_avvisi(n: int) -> str:
+    return "99+" if n > 99 else str(n)
 
 
 def pagina_home() -> None:
@@ -1732,6 +1769,8 @@ def pagina_home() -> None:
     for colonna, sez in zip(colonne, SEZIONI):
         with colonna.container(key=f"blocco-{sez.chiave}"):
             stile.colore_sezione(sez.chiave)
+            if sez.avvisi:
+                st.html(f'<div class="notifica" aria-hidden="true">{numero_avvisi(sez.avvisi)}</div>')
             if sez.stato:
                 st.html('<div class="distintivi">' + "".join(
                     f'<div class="distintivo d-{tipo}">{e(testo)}</div>' for testo, tipo in sez.stato) + "</div>")
@@ -1788,9 +1827,10 @@ def vista_camere() -> None:
 
 def vista_camera(nome: str) -> None:
     """Il calendario di un solo alloggio, con il nome dell'ospite nelle barre e le sue prenotazioni del mese."""
-    # Ed (10/12/2026): per tornare all'elenco un «← Indietro» come il «← Home» in alto
+    # Ed (12/12/2026): per tornare all'elenco la freccia tonda «<», come in cima alle altre pagine
     with st.container(key="indietro-camera"):
-        st.button("Indietro", icon=":material/arrow_back:", key="torna-camere", on_click=apri_camera, args=(None,))
+        st.button("Torna alle camere", icon=":material/arrow_back_ios_new:", key="torna-camere", on_click=apri_camera,
+                  args=(None,), help="Torna all'elenco delle camere")
     tipo = "Appartamento" if nome.startswith("Appartamento ") else "Camera" if nome.startswith("Camera ") else ""
     st.html(f'<div class="titolo-camera" style="--c: {colore_alloggio(nome)}"><span></span>'
             f'{e(nome_breve(nome))}</div>' + (f'<div class="dettaglio">{tipo} · {e(stato_oggi(nome))}</div>'
@@ -1843,18 +1883,13 @@ def riga_nuova(vista: str) -> None:
 
 
 def indietro(pagina: st.Page, testo: str = "Indietro") -> None:
-    """Freccia per tornare alla pagina precedente, in alto a sinistra in ogni pagina interna. Verso la Home
-    (Ed, 10/12/2026) al posto della freccia c'è la casetta della Home."""
-    if pagina is PAGINE["home"]:
-        with st.container(key="casa-home"):
-            st.page_link(pagina, label="Home", icon=":material/home:", help="Torna alla Home")
-        return
+    """Freccia per tornare alla pagina precedente, in alto a sinistra nelle pagine interne: un cerchio bianco con
+    «<» come nelle app del telefono (Ed, 12/12/2026). Verso la Home nessun tasto: c'è la barra in basso."""
     with st.container(key="indietro"):
-        st.page_link(pagina, label=testo, icon=":material/arrow_back:")
+        st.page_link(pagina, label=f"Torna a {testo}", icon=":material/arrow_back_ios_new:", help=f"Torna a {testo}")
 
 
 def pagina_prenotazioni() -> None:
-    indietro(PAGINE["home"], "Home")
     stile.fascia("Prenotazioni", "prenotazioni")
     if not dati_pronti():
         return
@@ -1880,9 +1915,16 @@ def pagina_prenotazioni() -> None:
 def barra_sezioni() -> None:
     """Barra fissa in basso: Home più una voce per sezione (si allunga da sola con nuove sezioni)."""
     with st.container(key="barra-sezioni"):
-        voci = [(PAGINE["home"], "Home", ":material/home:")] + [(z.pagina, z.nome, z.icona) for z in SEZIONI]
-        for colonna, (pagina, nome, icona) in zip(st.columns(len(voci)), voci):
-            colonna.page_link(pagina, label=nome, icon=icona, width="stretch")
+        voci = [(PAGINE["home"], "Home", ":material/home:", "home", 0)] + [
+            (z.pagina, z.nome, z.icona, z.chiave, z.avvisi) for z in SEZIONI]
+        for colonna, (pagina, nome, icona, chiave, avvisi) in zip(st.columns(len(voci)), voci):
+            with colonna.container(key=f"voce-barra-{chiave}"):
+                st.page_link(pagina, label=nome, icon=icona, width="stretch")
+        # Ed (12/12/2026): il numero delle cose da fare in un cerchio rosso sull'icona, come nei social
+        regole = "".join(f'.st-key-voce-barra-{z.chiave} .stPageLink a::after {{ content: "{numero_avvisi(z.avvisi)}"; }}'
+                         for z in SEZIONI if z.avvisi)
+        if regole:
+            st.html(f"<style>{regole}</style>")
 
 
 def registra_iscrizione() -> None:

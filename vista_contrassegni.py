@@ -1606,9 +1606,10 @@ def mostra(id_drive: str | None = None, credenziali: str | None = None, copia_ex
             or st.session_state.get("contr_rimanenza") in GRUPPI_RIMANENZA
             or st.session_state.get("contr_modifica") in TIPI_REGISTRO):
         ritorno = st.session_state.get("contr_ritorno", "Situazione")
-        # Ed (10/12/2026): «← Indietro» con carattere e colore di «← Home» (CSS st-key-indietro-…)
+        # Ed (12/12/2026): la freccia tonda «<» come nelle app del telefono (CSS st-key-indietro-…)
         with st.container(key="indietro-contrassegni"):
-            st.button("Indietro", key="contr-indietro", icon=":material/arrow_back:", on_click=vai_a, args=(ritorno,),
+            st.button("Indietro", key="contr-indietro", icon=":material/arrow_back_ios_new:", on_click=vai_a,
+                      args=(ritorno,),
                       help="Torna ai registri" if ritorno == "Registri" else "Torna alla situazione")
         if st.session_state.get("contr_registra"):
             st.subheader("Registra un movimento")

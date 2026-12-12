@@ -474,6 +474,31 @@ class TestArchivio(unittest.TestCase):
         self.assertEqual((a.alloggio, a.stato, a.ospite, a.email), ("Appartamento Isabella", "rifiutata",
                                                                      "Mario Rossi", "mario@example.com"))
 
+    def test_rifiutata_si_riattiva(self):
+        """Ed (12/12/2026): finché resta tra le annullate anche una richiesta rifiutata si riattiva, confermata
+        (nell'alloggio, date chiuse) o da confermare (tra le richieste, date libere)."""
+        import prenotazioni as pr
+        config = {"generale": self.generale, "yesalps": {"calendario_richieste": "rich"},
+                  "alloggi": [{"nome": "Appartamento Isabella", "google_calendar_id": "i"}]}
+        nomi = {"Appartamento Isabella"}
+        for confermata, cal, stato in ((True, "i", "confermata"), (False, "rich", "in_attesa")):
+            g = GoogleCalendariMultipli([dict(EVENTO_SITO, cal="i")])
+            (v,), _ = pr.elenca(g, config, OGGI, OGGI, TZ)
+            pr.rifiuta(g, v, archivio="arc")
+            (archiviato,) = g.eventi.values()
+            archiviato["extendedProperties"]["private"]["sync_chiusa_il"] = "2026-12-10T10:00:00+00:00"
+            (a,) = pr.archiviate(g, config, OGGI, OGGI, TZ)
+            self.assertTrue(pr.riattivabile(a, dt.datetime(2026, 12, 20, tzinfo=TZ), TZ, nomi))
+            self.assertFalse(pr.riattivabile(a, dt.datetime(2026, 12, 20, tzinfo=TZ), TZ, {"Altro"}))
+            self.assertFalse(pr.riattivabile(a, dt.datetime(2027, 1, 20, tzinfo=TZ), TZ, nomi))   # oltre il mese
+            pr.riattiva(g, a, config, confermata=confermata)
+            (nuovo,) = g.eventi.values()
+            privato = nuovo["extendedProperties"]["private"]
+            self.assertEqual((nuovo["cal"], privato["sync_stato"]), (cal, stato))
+            self.assertNotIn("sync_chiusa_il", privato)
+            self.assertEqual(privato.get("sync_alloggio"), None if confermata else "Appartamento Isabella")
+            self.assertTrue(nuovo["summary"].startswith("[CONFERMATA]" if confermata else "[DA CONFERMARE]"))
+
     def test_titolo_archivio_indica_alloggio(self):
         import prenotazioni as pr
         g = GoogleCalendariMultipli([dict(ev("x", "2026-12-10", "2026-12-12", "Paolo Gallo"), cal="cal")])

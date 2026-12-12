@@ -39,7 +39,6 @@ NOMI_ORIGINE = {ORIGINE_AGRI: "agriturismo.it", ORIGINE_YESALPS: "YesAlps",
 COLORE = {ORIGINE_AGRI: "6", ORIGINE_YESALPS: "9"}       # arancione, blu
 # Ed (10/12/2026): un'annullata si può riattivare per 7 giorni; dopo un mese esce dall'elenco delle annullate (resta
 # nel calendario d'archivio e negli Excel).
-GIORNI_RIATTIVA = 7
 GIORNI_TRA_LE_ANNULLATE = 31
 GIORNI_SCADENZA = 7          # dopo tanti giorni senza risposta una richiesta è "scaduta": avviso a Ed
 # Casella da cui partono le email agli ospiti: solo in config.toml ([cruscotto] email_mittente), perché il
@@ -298,11 +297,11 @@ def chiusa_il(voce: Voce, tz) -> dt.datetime | None:
                           or voce.evento.get("created") or "", tz)
 
 
-def riattivabile(voce: Voce, adesso: dt.datetime, tz) -> bool:
-    """Ed (10/12/2026): un'annullata si può riattivare entro GIORNI_RIATTIVA, se il soggiorno non è già finito."""
-    quando = chiusa_il(voce, tz)
-    return (annullata(voce) and quando is not None and adesso - quando <= dt.timedelta(days=GIORNI_RIATTIVA)
-            and voce.fine > adesso.date())
+def riattivabile(voce: Voce, adesso: dt.datetime, tz, alloggi=None) -> bool:
+    """Ed (12/12/2026): annullate E rifiutate si possono riattivare finché restano tra le annullate (un mese), se il
+    soggiorno non è già finito e l'alloggio esiste ancora (`alloggi` = nomi in configurazione)."""
+    return (voce.stato == STATO_RIFIUTATA and chiusa_il(voce, tz) is not None and tra_le_annullate(voce, adesso, tz)
+            and voce.fine > adesso.date() and (alloggi is None or voce.alloggio in alloggi))
 
 
 def tra_le_annullate(voce: Voce, adesso: dt.datetime, tz) -> bool:
@@ -311,21 +310,29 @@ def tra_le_annullate(voce: Voce, adesso: dt.datetime, tz) -> bool:
     return quando is None or adesso - quando <= dt.timedelta(days=GIORNI_TRA_LE_ANNULLATE)
 
 
-def riattiva(google, voce: Voce, config: dict) -> dict:
-    """Ed (10/12/2026): una prenotazione annullata torna confermata nel calendario del suo alloggio e le date si
-    richiudono ovunque. Prima la copia, poi la cancellazione dall'archivio: se qualcosa va storto non si perde nulla."""
+def riattiva(google, voce: Voce, config: dict, confermata: bool = True) -> dict:
+    """Ed (10/12/2026): una prenotazione annullata (o una richiesta rifiutata) torna in vita. Confermata: nel
+    calendario del suo alloggio, date richiuse ovunque. Da confermare (Ed, 12/12/2026, per le rifiutate): torna tra le
+    richieste come una nuova, nel calendario delle richieste se c'è (date libere finché non la conferma).
+    Prima la copia, poi la cancellazione dall'archivio: se qualcosa va storto non si perde nulla."""
     alloggio = alloggio_per_nome(config, voce.alloggio)
     if alloggio is None:
         raise ValueError(f"L'alloggio «{voce.alloggio}» non è più nella configurazione.")
-    privati = dict(privato(voce.evento), sync_stato=STATO_CONFERMATA)
+    privati = dict(privato(voce.evento), sync_stato=STATO_CONFERMATA if confermata else STATO_IN_ATTESA)
     for chiave in ("sync_alloggio", "sync_chiusa_il"):
         privati.pop(chiave, None)
-    corpo = {"status": "confirmed", "transparency": "opaque", "summary": f"[CONFERMATA] {voce.titolo}",
+    richieste = "" if confermata else calendario_richieste(config)
+    if richieste:
+        privati["sync_alloggio"] = alloggio["nome"]
+    corpo = {"status": "confirmed" if confermata else "tentative",
+             "transparency": "transparent" if richieste else "opaque",
+             "summary": f"{'[CONFERMATA]' if confermata else '[DA CONFERMARE]'} {voce.titolo}",
              "extendedProperties": {"private": privati}}
-    if voce.calendario == alloggio["google_calendar_id"]:          # annullata senza calendario d'archivio
+    dove = richieste or alloggio["google_calendar_id"]
+    if voce.calendario == dove:          # chiusa senza calendario d'archivio: si aggiorna lì
         return google.aggiorna(voce.calendario, voce.evento["id"], corpo)
     nuovo = {k: voce.evento[k] for k in ("description", "start", "end") if k in voce.evento}
-    creato = google.crea(alloggio["google_calendar_id"], dict(nuovo, **corpo))
+    creato = google.crea(dove, dict(nuovo, **corpo))
     google.elimina(voce.calendario, voce.evento["id"])
     return creato
 

@@ -84,27 +84,24 @@ h1 {{ font-size: 2.3rem !important; }}
 /* Etichette dei campi ben visibili */
 [data-testid="stWidgetLabel"] p {{ font-weight: 600; font-size: 1.05rem; }}
 
-/* Freccia "Indietro" in alto: un collegamento semplice, non un pulsante grande */
-.st-key-indietro .stPageLink a {{ min-height: 2.4rem; border: none; background: transparent; padding: 0.2rem 0.1rem;
-  width: auto; }}
-.st-key-indietro .stPageLink a p, .st-key-indietro .stPageLink a [data-testid="stIconMaterial"] {{
-  color: var(--prenotazioni); font-weight: 700; font-size: 1.1rem; }}
-.st-key-indietro {{ margin-bottom: -0.6rem; }}
-/* Verso la Home (Ed, 10/12/2026): casetta grande + "Home", stesso colore della freccia, zona da toccare ampia */
-.st-key-casa-home .stPageLink a {{ min-height: 3rem; border: none; background: transparent; padding: 0.2rem 0.6rem 0.2rem 0;
-  width: auto; gap: 0.45rem; align-items: center; }}
-.st-key-casa-home .stPageLink a p {{ color: var(--prenotazioni); font-weight: 700; font-size: 1.15rem; }}
-.st-key-casa-home .stPageLink a [data-testid="stIconMaterial"] {{ color: var(--prenotazioni); font-size: 1.9rem; }}
-.st-key-casa-home .stPageLink a:hover p {{ text-decoration: underline; }}
-.st-key-casa-home {{ margin-bottom: -0.6rem; }}
-/* Lo stesso «← Indietro» come pulsante (dal calendario di una camera all'elenco delle camere; nei Contrassegni
-   da Registra / Modifica / Rimanenza iniziale ai registri): contenitori con chiave "indietro-…" */
-[class*="st-key-indietro-"] .stButton button[kind="secondary"] {{ min-height: 2.4rem; border: none;
-  background: transparent; padding: 0.2rem 0.1rem; width: auto; box-shadow: none; }}
-[class*="st-key-indietro-"] .stButton button p,
-[class*="st-key-indietro-"] .stButton button [data-testid="stIconMaterial"] {{
-  color: var(--prenotazioni); font-weight: 700; font-size: 1.1rem; }}
-[class*="st-key-indietro-"] .stButton button:hover p {{ text-decoration: underline; }}
+/* Freccia "Indietro" (Ed, 12/12/2026): come nelle app del telefono, un cerchio bianco con la freccia "<", in alto
+   a sinistra. Vale per il collegamento in cima alle pagine (key "indietro") e per i pulsanti nei contenitori
+   "indietro-…" (calendario di una camera, Registra / Modifica / Rimanenza iniziale dei Contrassegni). La scritta
+   resta per i lettori di schermo, ma non si vede. Verso la Home non c'è più nessun tasto: c'è la barra in basso. */
+.st-key-indietro .stPageLink a, [class*="st-key-indietro-"] .stButton button {{ width: 3.2rem; height: 3.2rem;
+  min-height: 3.2rem; padding: 0 !important; border-radius: 50% !important; border: 1px solid var(--sabbia) !important;
+  background: var(--bianco) !important; box-shadow: 0 2px 8px rgba(58, 37, 22, 0.18); display: flex;
+  align-items: center; justify-content: center; gap: 0; }}
+.st-key-indietro .stPageLink a [data-testid="stIconMaterial"],
+[class*="st-key-indietro-"] .stButton button [data-testid="stIconMaterial"] {{ color: var(--marrone);
+  font-size: 1.5rem; margin: 0 0.15rem 0 0; }}
+.st-key-indietro .stPageLink a p, [class*="st-key-indietro-"] .stButton button p,
+.st-key-indietro .stPageLink a [data-testid="stMarkdownContainer"],
+[class*="st-key-indietro-"] .stButton button [data-testid="stMarkdownContainer"] {{ position: absolute !important;
+  width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }}
+.st-key-indietro .stPageLink a:hover, [class*="st-key-indietro-"] .stButton button:hover {{
+  background: var(--crema-chiara) !important; }}
+.st-key-indietro, [class*="st-key-indietro-"] {{ width: auto !important; margin-bottom: 0.2rem; }}
 
 /* Fascia in alto di ogni sezione e saluto della home */
 .fascia {{ background: var(--marrone); color: var(--crema); border-radius: 1.3rem; padding: 1.4rem 1.4rem;
@@ -151,19 +148,32 @@ h1 {{ font-size: 2.3rem !important; }}
 .st-key-cal-assistente button [data-testid="stIconMaterial"] {{ font-size: 1.9rem; color: var(--prenotazioni);
   margin: 0; }}
 [class*="st-key-blocco-"] .stPageLink a:hover {{ filter: brightness(1.08); }}
-/* Bollini in alto a destra, uno sotto l'altro (es. "4 da confermare" e, in rosso, "1 in ritardo") */
+/* Notifiche come nei social (Ed, 12/12/2026): cerchio rosso con il numero sull'angolo dell'icona del blocco e,
+   in alto a destra, cosa vuol dire in parole semplici, senza pillole colorate */
+.notifica {{ position: absolute; top: 1.05rem; left: calc(1.7rem + 2.45rem); z-index: 2; pointer-events: none;
+  min-width: 2rem; height: 2rem; padding: 0 0.45rem; border-radius: 999px; background: var(--rosso);
+  color: var(--bianco); font-weight: 700; font-size: 1.1rem; line-height: 1; display: flex; align-items: center;
+  justify-content: center; border: 2px solid var(--bianco); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25); }}
 .distintivi {{ position: absolute; top: 1.6rem; right: 1.6rem; z-index: 2; pointer-events: none;
-  display: flex; flex-direction: column; align-items: flex-end; gap: 0.4rem; }}
-.distintivo {{ border-radius: 999px; padding: 0.4rem 0.9rem; font-weight: 600; font-size: 1.05rem; }}
-/* Riquadri stretti (tablet, finestra piccola): distintivo più piccolo, non tocca l'icona */
+  display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem; }}
+.distintivo {{ font-weight: 600; font-size: 1.05rem; color: var(--bianco); display: flex; align-items: center;
+  gap: 0.4rem; text-align: right; }}
+.distintivo.d-scaduta::before {{ content: ""; width: 0.7rem; height: 0.7rem; border-radius: 50%; flex: 0 0 auto;
+  background: var(--rosso); border: 2px solid var(--bianco); }}
+.distintivo.d-ok {{ font-weight: 500; opacity: 0.9; }}
+/* Riquadri stretti (tablet, finestra piccola): testi più piccoli, non toccano l'icona */
 @media (min-width: 641px) and (max-width: 960px) {{
   .distintivi {{ top: 1.3rem; right: 1.3rem; }}
-  .distintivo {{ font-size: 0.88rem; padding: 0.3rem 0.7rem; }}
+  .distintivo {{ font-size: 0.88rem; }}
   [class*="st-key-blocco-"] .stPageLink a [data-testid="stIconMaterial"] {{ font-size: 2.8rem; }}
+  .notifica {{ left: calc(1.7rem + 1.95rem); }}
 }}
-.distintivo.d-attesa {{ background: var(--ambra-chiaro); color: var(--ambra-scuro); }}
-.distintivo.d-scaduta {{ background: var(--rosso-chiaro); color: var(--rosso-scuro); }}
-.distintivo.d-ok {{ background: var(--crema); color: var(--marrone); }}
+/* Lo stesso cerchio rosso sulle icone della barra in basso (il numero lo scrive cruscotto.barra_sezioni) */
+[class*="st-key-voce-barra-"] .stPageLink a {{ position: relative; }}
+[class*="st-key-voce-barra-"] .stPageLink a::after {{ position: absolute; top: 0.05rem; left: calc(50% + 0.3rem);
+  min-width: 1.35rem; height: 1.35rem; padding: 0 0.3rem; border-radius: 999px; background: var(--rosso);
+  color: var(--bianco); font-weight: 700; font-size: 0.78rem; line-height: 1; display: flex; align-items: center;
+  justify-content: center; border: 2px solid var(--bianco); box-sizing: border-box; }}
 
 .st-key-gettone, .st-key-contr-in-cima {{ display: none !important; }}
 /* Barra delle sezioni, fissa in basso (come nelle app delle banche) */
