@@ -685,20 +685,6 @@ def mostra_avviso() -> None:
                     (f" [Apri YesAlps]({link['link_yesalps']})" if link.get("link_yesalps") else ""))
 
 
-def notifiche_iniziali() -> None:
-    """All'apertura: un avviso a comparsa per le novità da gestire (una volta sola)."""
-    if st.session_state.get("notifiche_mostrate") or CTX.errore:
-        return
-    st.session_state["notifiche_mostrate"] = True
-    if n := len(CTX.richieste):
-        st.toast(f"{n} richiest{'a' if n == 1 else 'e'} YesAlps da assegnare a un alloggio", icon=":material/inbox:")
-    if n := len(CTX.in_attesa):
-        st.toast(f"{n} prenotazion{'e' if n == 1 else 'i'} da confermare", icon=":material/notifications:")
-    if n := len(CTX.scadute):
-        st.toast(f"{n} richiest{'a aspetta' if n == 1 else 'e aspettano'} una risposta da più di "
-                 f"{pr.GIORNI_SCADENZA} giorni", icon=":material/alarm:")
-
-
 def stato_sincronizzazione() -> None:
     if DEMO:
         st.caption("Modalità prova: dati di esempio, Google Calendar non viene toccato.")
@@ -1757,12 +1743,48 @@ def numero_avvisi(n: int) -> str:
     return "99+" if n > 99 else str(n)
 
 
+def bollino_notifiche(chiave: str, n: int) -> None:
+    """Cerchio rosso col numero sopra l'icona (Home e barra in basso). Ed (12/12/2026): niente messaggi a comparsa
+    all'apertura; le notifiche si aprono solo toccando il numero rosso."""
+    if st.button(numero_avvisi(n), key=f"notifica-{chiave}", help="Apri le notifiche"):
+        dialogo_notifiche()
+
+
+@st.dialog("Notifiche")
+def dialogo_notifiche() -> None:
+    avvisi = {z.chiave: z.avvisi for z in SEZIONI}
+    righe = []
+    if k := len(CTX.scadute):
+        righe.append(("alarm", f"{k} richiest{'a aspetta' if k == 1 else 'e aspettano'} una risposta da più di "
+                               f"{pr.GIORNI_SCADENZA} giorni", True))
+    if n := len(CTX.in_attesa):
+        righe.append(("notifications", f"{n} prenotazion{'e' if n == 1 else 'i'} da confermare", False))
+    if n := len(CTX.richieste):
+        righe.append(("inbox", f"{n} richiest{'a' if n == 1 else 'e'} YesAlps da assegnare a un alloggio", False))
+    if righe:
+        st.html("".join(f'<div class="notif-riga{" urgente" if urgente else ""}">{stile.icona(icona)}'
+                        f'<span>{e(testo)}</span></div>' for icona, testo, urgente in righe))
+        if st.button("Vai alle prenotazioni da gestire", key="notif-prenotazioni", icon=":material/calendar_month:",
+                     type="primary", width="stretch"):
+            st.session_state["vai_vista"] = "gestire"
+            st.switch_page(PAGINE["prenotazioni"])
+    if n := avvisi.get("contrassegni"):
+        st.html(f'<div class="notif-riga">{stile.icona("liquor")}<span>{n} dat{"o" if n == 1 else "i"} da '
+                f'verificare nei Contrassegni</span></div>')
+        if st.button("Vai ai contrassegni", key="notif-contrassegni", icon=":material/liquor:", width="stretch"):
+            st.session_state["contr_vista_dopo"] = "Situazione"
+            st.switch_page(PAGINE["contrassegni"])
+    if not righe and not avvisi.get("contrassegni"):
+        st.markdown("Nessuna novità: non c'è niente da fare.")
+
+
 def pagina_home() -> None:
     tz = CTX.tz or ZoneInfo("Europe/Rome")
     adesso = dt.datetime.now(tz)
     nome = ((CTX.config or {}).get("cruscotto", {}).get("nome") or NOME_PREDEFINITO).strip()
-    stile.fascia(f"<em>Benvenuto, {e(nome)}!</em>", sotto=stile.data_lunga(adesso.date(), anno=False).capitalize(),
-                 logo=True)
+    with st.container(key="saluto"):
+        stile.fascia(f"<em>Benvenuto, {e(nome)}!</em>",
+                     sotto=stile.data_lunga(adesso.date(), anno=False).capitalize(), logo=True)
     if CTX.errore:
         st.error(CTX.errore + " Riprova tra qualche minuto.")
     colonne = st.columns(len(SEZIONI), gap="medium")
@@ -1770,7 +1792,7 @@ def pagina_home() -> None:
         with colonna.container(key=f"blocco-{sez.chiave}"):
             stile.colore_sezione(sez.chiave)
             if sez.avvisi:
-                st.html(f'<div class="notifica" aria-hidden="true">{numero_avvisi(sez.avvisi)}</div>')
+                bollino_notifiche(f"home-{sez.chiave}", sez.avvisi)
             if sez.stato:
                 st.html('<div class="distintivi">' + "".join(
                     f'<div class="distintivo d-{tipo}">{e(testo)}</div>' for testo, tipo in sez.stato) + "</div>")
@@ -1896,6 +1918,8 @@ def pagina_prenotazioni() -> None:
     n = CTX.da_decidere
     nomi = {"gestire": f"Da gestire · {n}" if n else "Da gestire", "calendario": "Calendario", "camere": "Camere",
             "tutte": "Tutte"}
+    if vista := st.session_state.pop("vai_vista", None):      # dalle notifiche (dialogo_notifiche)
+        st.session_state["vista_prenotazioni"] = vista
     st.session_state.setdefault("vista_prenotazioni", "gestire")
     vista = st.segmented_control("Cosa vuoi vedere", list(VISTE_PRENOTAZIONI), format_func=nomi.get,
                                  key="vista_prenotazioni", label_visibility="collapsed", width="stretch",
@@ -1920,11 +1944,9 @@ def barra_sezioni() -> None:
         for colonna, (pagina, nome, icona, chiave, avvisi) in zip(st.columns(len(voci)), voci):
             with colonna.container(key=f"voce-barra-{chiave}"):
                 st.page_link(pagina, label=nome, icon=icona, width="stretch")
-        # Ed (12/12/2026): il numero delle cose da fare in un cerchio rosso sull'icona, come nei social
-        regole = "".join(f'.st-key-voce-barra-{z.chiave} .stPageLink a::after {{ content: "{numero_avvisi(z.avvisi)}"; }}'
-                         for z in SEZIONI if z.avvisi)
-        if regole:
-            st.html(f"<style>{regole}</style>")
+                # Ed (12/12/2026): il numero delle cose da fare in un cerchio rosso sull'icona, come nei social
+                if avvisi:
+                    bollino_notifiche(f"barra-{chiave}", avvisi)
 
 
 def registra_iscrizione() -> None:
@@ -1995,7 +2017,6 @@ def main() -> None:
     if pagina is not PAGINE["prenotazioni"]:     # uscendo dalle Prenotazioni, Camere riparte dall'elenco
         st.session_state.pop("camera_scelta", None)
     SEZIONI[:] = sezioni()
-    notifiche_iniziali()
     mostra_avviso()
     barra_sezioni()
     pagina.run()

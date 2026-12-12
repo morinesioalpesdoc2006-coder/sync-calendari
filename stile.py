@@ -150,10 +150,20 @@ h1 {{ font-size: 2.3rem !important; }}
 [class*="st-key-blocco-"] .stPageLink a:hover {{ filter: brightness(1.08); }}
 /* Notifiche come nei social (Ed, 12/12/2026): cerchio rosso con il numero sull'angolo dell'icona del blocco e,
    in alto a destra, cosa vuol dire in parole semplici, senza pillole colorate */
-.notifica {{ position: absolute; top: 1.05rem; left: calc(1.7rem + 2.45rem); z-index: 2; pointer-events: none;
-  min-width: 2rem; height: 2rem; padding: 0 0.45rem; border-radius: 999px; background: var(--rosso);
-  color: var(--bianco); font-weight: 700; font-size: 1.1rem; line-height: 1; display: flex; align-items: center;
-  justify-content: center; border: 2px solid var(--bianco); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25); }}
+/* Il cerchio è un pulsante (st.button, key "notifica-…"): toccandolo si aprono le notifiche (Ed, 12/12/2026) */
+[class*="st-key-notifica-"] {{ position: absolute !important; z-index: 3; width: auto !important; }}
+[class*="st-key-notifica-"] button {{ min-width: 2rem; min-height: 2rem; height: 2rem; padding: 0 0.45rem !important;
+  border-radius: 999px !important; background: var(--rosso) !important; border: 2px solid var(--bianco) !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25); line-height: 1; }}
+[class*="st-key-notifica-"] button p {{ color: var(--bianco) !important; font-weight: 700; font-size: 1.1rem; }}
+[class*="st-key-notifica-home-"] {{ top: 1.05rem; left: calc(1.7rem + 2.45rem); }}
+/* Finestra "Notifiche": un elenco come nei social, una riga per novità */
+.notif-riga {{ display: flex; align-items: center; gap: 0.8rem; padding: 0.75rem 0.2rem; font-size: 1.1rem;
+  color: var(--marrone); border-bottom: 1px solid var(--pietra); }}
+.notif-riga .ico {{ width: 2.4rem; height: 2.4rem; flex: 0 0 auto; border-radius: 50%; background: var(--bianco);
+  display: inline-flex; align-items: center; justify-content: center; font-size: 1.4rem; }}
+.notif-riga.urgente {{ color: var(--rosso-scuro); font-weight: 700; }}
+.notif-riga.urgente .ico {{ background: var(--rosso-chiaro); }}
 .distintivi {{ position: absolute; top: 1.6rem; right: 1.6rem; z-index: 2; pointer-events: none;
   display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem; }}
 .distintivo {{ font-weight: 600; font-size: 1.05rem; color: var(--bianco); display: flex; align-items: center;
@@ -166,14 +176,28 @@ h1 {{ font-size: 2.3rem !important; }}
   .distintivi {{ top: 1.3rem; right: 1.3rem; }}
   .distintivo {{ font-size: 0.88rem; }}
   [class*="st-key-blocco-"] .stPageLink a [data-testid="stIconMaterial"] {{ font-size: 2.8rem; }}
-  .notifica {{ left: calc(1.7rem + 1.95rem); }}
+  [class*="st-key-notifica-home-"] {{ left: calc(1.7rem + 1.95rem); }}
 }}
-/* Lo stesso cerchio rosso sulle icone della barra in basso (il numero lo scrive cruscotto.barra_sezioni) */
-[class*="st-key-voce-barra-"] .stPageLink a {{ position: relative; }}
-[class*="st-key-voce-barra-"] .stPageLink a::after {{ position: absolute; top: 0.05rem; left: calc(50% + 0.3rem);
-  min-width: 1.35rem; height: 1.35rem; padding: 0 0.3rem; border-radius: 999px; background: var(--rosso);
-  color: var(--bianco); font-weight: 700; font-size: 0.78rem; line-height: 1; display: flex; align-items: center;
-  justify-content: center; border: 2px solid var(--bianco); box-sizing: border-box; }}
+/* Lo stesso cerchio rosso, più piccolo, sulle icone della barra in basso */
+[class*="st-key-voce-barra-"] {{ position: relative; }}
+[class*="st-key-notifica-barra-"] {{ top: 0.05rem; left: calc(50% + 0.3rem); }}
+[class*="st-key-notifica-barra-"] button {{ min-width: 1.5rem; min-height: 1.5rem; height: 1.5rem;
+  padding: 0 0.3rem !important; }}
+[class*="st-key-notifica-barra-"] button p {{ font-size: 0.8rem; }}
+/* Telefono (Ed, 12/12/2026): la Home intera nella prima schermata, senza scorrere: meno spazio in alto, saluto e
+   riquadri più bassi */
+@media (max-width: 640px) {{
+  .block-container {{ padding-top: 0.5rem; }}
+  .st-key-saluto .fascia {{ padding: 0.9rem 1.2rem; border-radius: 1.1rem; }}
+  .st-key-saluto .fascia h1 {{ font-size: 1.7rem !important; }}
+  .st-key-saluto .fascia .sotto {{ font-size: 0.95rem; margin-top: 0.1rem; }}
+  .st-key-saluto .fascia img {{ height: 44px; }}
+  [class*="st-key-blocco-"] .stPageLink a {{ min-height: 8.4rem; padding: 1.1rem 1.3rem; border-radius: 1.2rem; }}
+  [class*="st-key-blocco-"] .stPageLink a p {{ font-size: 1.85rem; }}
+  [class*="st-key-blocco-"] .stPageLink a [data-testid="stIconMaterial"] {{ font-size: 2.7rem; }}
+  [class*="st-key-notifica-home-"] {{ top: 0.55rem; left: calc(1.3rem + 1.9rem); }}
+  .distintivi {{ top: 1.15rem; right: 1.3rem; }}
+}}
 
 .st-key-gettone, .st-key-contr-in-cima {{ display: none !important; }}
 /* Barra delle sezioni, fissa in basso (come nelle app delle banche) */
