@@ -68,3 +68,28 @@ def script_dimentica() -> str:
     """JavaScript che chiede all'app di cancellare il gettone ("Esci da questo telefono")."""
     return (f"<script>try {{ window.top.postMessage({{\"tipo\": \"alpesdoc-esci\"}}, {json.dumps(ORIGINE_APP)}); }}"
             f" catch (e) {{}}</script>")
+
+
+# --------------------------------------------------------------------------- #
+# Password del cruscotto dell'icona sul desktop (Ed, 17/12/2026: dopo «Esci» vuole la richiesta della password).
+# Sul computer la password del sito non c'è: Ed ne sceglie una la prima volta. Nel file resta solo
+# un'impronta (PBKDF2 con sale), non la password; il file sta fuori da git (.gitignore).
+# --------------------------------------------------------------------------- #
+GIRI = 200_000
+
+
+def impronta_password(password: str, sale: bytes | None = None) -> str:
+    sale = sale or secrets.token_bytes(16)
+    chiave = hashlib.pbkdf2_hmac("sha256", password.encode(), sale, GIRI)
+    return f"pbkdf2-sha256${GIRI}${_b64(sale)}${_b64(chiave)}"
+
+
+def password_giusta(password: str, impronta: str) -> bool:
+    try:
+        nome, giri, sale, chiave = impronta.strip().split("$")
+        if nome != "pbkdf2-sha256":
+            return False
+        prova = hashlib.pbkdf2_hmac("sha256", password.encode(), _da_b64(sale), int(giri))
+    except Exception:  # noqa: BLE001
+        return False
+    return hmac.compare_digest(_b64(prova), chiave)

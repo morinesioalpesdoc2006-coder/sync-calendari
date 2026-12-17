@@ -3,6 +3,7 @@
 !stato/*.json
 __pycache__/
 .streamlit/secrets.toml
+.password_computer
 .venv/
 dati/
 CLAUDE.md

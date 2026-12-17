@@ -108,10 +108,60 @@ def questo_dispositivo() -> str:
     return "questo computer" if st.session_state.get("da_computer") else "questo telefono"
 
 
+def solo_questo_pc() -> bool:
+    """Cruscotto aperto dall'icona sul desktop (raggiungibile solo da questo computer)."""
+    return os.environ.get("CRUSCOTTO_SOLO_QUESTO_PC") == "1"
+
+
+FILE_PASSWORD_COMPUTER = Path(os.environ.get("CRUSCOTTO_FILE_PASSWORD", Path(__file__).with_name(".password_computer")))
+
+
 def senza_password() -> bool:
     """Prova (salvo CRUSCOTTO_DEMO_PASSWORD=1, per provare l'accesso) o avvio dall'icona sul desktop."""
-    return ((DEMO and os.environ.get("CRUSCOTTO_DEMO_PASSWORD") != "1")
-            or os.environ.get("CRUSCOTTO_SOLO_QUESTO_PC") == "1")
+    return (DEMO and os.environ.get("CRUSCOTTO_DEMO_PASSWORD") != "1") or solo_questo_pc()
+
+
+def testata_accesso() -> None:
+    st.markdown(f'<div class="centrato">{stile.logo_html(120)}</div>', unsafe_allow_html=True)
+    st.markdown('<h1 class="centrato">Alpes d\'OC</h1>'
+                '<p class="centrato">Cruscotto di gestione</p>', unsafe_allow_html=True)
+
+
+def accesso_computer() -> None:
+    """Dopo «Esci» dal cruscotto dell'icona sul desktop: la password per rientrare. È quella del sito se
+    questo computer la conosce (CRUSCOTTO_PASSWORD), se no quella scelta qui la prima volta (nel file
+    .password_computer resta solo l'impronta)."""
+    del_sito = os.environ.get("CRUSCOTTO_PASSWORD", "")
+    impronta = FILE_PASSWORD_COMPUTER.read_text(encoding="utf-8") if FILE_PASSWORD_COMPUTER.exists() else ""
+    _, centro, _ = st.columns([1, 1.3, 1])
+    with centro:
+        testata_accesso()
+        if del_sito or impronta:
+            with st.form("accesso-computer"):
+                scritta = st.text_input("Scrivi la password", type="password")
+                if st.form_submit_button("Entra", type="primary", width="stretch"):
+                    giusta = (hmac.compare_digest(scritta.encode(), del_sito.encode()) if del_sito
+                              else accesso.password_giusta(scritta, impronta))
+                    if giusta:
+                        st.session_state.pop("uscito", None)
+                        st.rerun()
+                    st.error("Password sbagliata. Riprova.")
+        else:
+            st.info("Scegli la password per entrare nel cruscotto da questo computer (puoi usare la stessa del "
+                    "sito). Te la chiederà ogni volta che premi «Esci».", icon=":material/lock:")
+            with st.form("scegli-password"):
+                nuova = st.text_input("Nuova password", type="password")
+                ancora = st.text_input("Scrivila di nuovo", type="password")
+                if st.form_submit_button("Salva ed entra", type="primary", width="stretch"):
+                    if len(nuova) < 4:
+                        st.error("Scegli una password di almeno 4 caratteri.")
+                    elif nuova != ancora:
+                        st.error("Le due password sono diverse. Riprova.")
+                    else:
+                        FILE_PASSWORD_COMPUTER.write_text(accesso.impronta_password(nuova), encoding="utf-8")
+                        st.session_state.pop("uscito", None)
+                        st.rerun()
+    st.stop()
 
 
 def controlla_password() -> None:
@@ -125,6 +175,8 @@ def controlla_password() -> None:
     gettone = st.query_params.get("ricordami")
     if gettone:
         del st.query_params["ricordami"]
+    if solo_questo_pc() and st.session_state.get("uscito"):
+        accesso_computer()
     # Senza password: prova, oppure avvio dall'icona sul desktop (raggiungibile solo da questo computer).
     if senza_password() or st.session_state.get("entrato"):
         return
@@ -138,9 +190,7 @@ def controlla_password() -> None:
         return
     _, centro, _ = st.columns([1, 1.3, 1])
     with centro:
-        st.markdown(f'<div class="centrato">{stile.logo_html(120)}</div>', unsafe_allow_html=True)
-        st.markdown('<h1 class="centrato">Alpes d\'OC</h1>'
-                    '<p class="centrato">Cruscotto di gestione</p>', unsafe_allow_html=True)
+        testata_accesso()
         if not attesa:
             st.error("Password del cruscotto non impostata (CRUSCOTTO_PASSWORD).")
             st.stop()
@@ -2004,11 +2054,13 @@ def tasto_esci() -> None:
     """Ed (17/12/2026): dal sito non si poteva uscire. «Esci» in Home, sul computer e sul telefono: chiude
     l'accesso e torna alla password; nell'app dimentica anche il "Ricordami" (Ed: un solo tasto, come nei
     social; prima c'era a parte «Esci e non ricordarmi su questo telefono»).
-    Col cruscotto dell'icona sul desktop (senza password) «Esci» spegne il cruscotto su questo computer."""
-    if os.environ.get("CRUSCOTTO_SOLO_QUESTO_PC") == "1":
-        if st.button("Esci", icon=":material/logout:", key="esci", help="Chiude il cruscotto su questo computer: "
-                     "per riaprirlo usa l'icona sul desktop"):
-            st.session_state["chiudi"] = True
+    Col cruscotto dell'icona sul desktop (che si apre senza password) «Esci» porta alla richiesta della
+    password del computer (Ed, 17/12/2026: prima spegneva il programma e la pagina "andava in crisi")."""
+    if solo_questo_pc():
+        if st.button("Esci", icon=":material/logout:", key="esci", help="Esci dal cruscotto: per rientrare serve "
+                     "la password"):
+            st.session_state.clear()
+            st.session_state["uscito"] = True
             st.rerun()
         return
     if senza_password():
@@ -2021,23 +2073,8 @@ def tasto_esci() -> None:
         st.rerun()
 
 
-def chiudi_cruscotto() -> None:
-    """Spegne il cruscotto dell'icona sul desktop: la pagina dice che si può chiudere la scheda, poi il
-    programma si ferma (e con lui la finestra nera "non chiudere questa finestra")."""
-    stile.fascia("<em>Cruscotto chiuso</em>", sotto="Puoi chiudere questa scheda del browser. "
-                 "Per riaprirlo usa l'icona «Prenotazioni Alpes d'OC» sul desktop.", logo=True)
-    # A programma spento Streamlit mostrerebbe «Connection error» (in inglese): qui non serve, lo nascondo
-    st.html('<style>[data-testid="stDialog"], [data-testid="stStatusWidget"] { display: none !important; }</style>'
-            "<script>setTimeout(function () { try { window.top.close(); } catch (e) {} }, 800);</script>",
-            unsafe_allow_javascript=True)
-    threading.Timer(1.5, os._exit, (0,)).start()     # il tempo di mandare la pagina al browser
-    st.stop()
-
-
 def main() -> None:
     global CTX
-    if st.session_state.get("chiudi"):
-        chiudi_cruscotto()
     controlla_password()
     consegna_gettone()
     CTX = prepara()

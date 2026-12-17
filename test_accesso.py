@@ -4,6 +4,18 @@ import unittest
 import accesso as a
 
 
+class TestPasswordComputer(unittest.TestCase):
+    def test_impronta(self):
+        impronta = a.impronta_password("segreta")
+        self.assertNotIn("segreta", impronta)
+        self.assertTrue(a.password_giusta("segreta", impronta))
+        for prova in ("Segreta", "", "segreta "):
+            self.assertFalse(a.password_giusta(prova, impronta))
+        self.assertNotEqual(impronta, a.impronta_password("segreta"))      # sale diverso ogni volta
+        for rotta in ("", "abc", "x$1$a$b", impronta[:-3]):
+            self.assertFalse(a.password_giusta("segreta", rotta))
+
+
 class TestGettone(unittest.TestCase):
     def test_valido_con_la_stessa_password(self):
         g = a.crea_gettone("segreta", adesso=1000)
