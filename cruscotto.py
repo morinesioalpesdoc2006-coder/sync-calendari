@@ -1812,6 +1812,7 @@ def pagina_home() -> None:
             st.page_link(sez.pagina, label=sez.nome, icon=sez.icona, width="stretch")
     if not CTX.errore:
         stato_sincronizzazione()
+    tasto_esci()
     dimentica_telefono()
 
 
@@ -1998,6 +1999,19 @@ def consegna_gettone() -> None:
         return
     with st.container(key="gettone"):
         st.html(accesso.script_consegna(accesso.crea_gettone(password)), unsafe_allow_javascript=True)
+
+
+def tasto_esci() -> None:
+    """Ed (17/12/2026): dal sito non si poteva uscire. «Esci» in Home, sul computer e sul telefono: chiude
+    l'accesso e torna alla password (nell'app il "Ricordami" resta: per toglierlo c'è il tasto sotto)."""
+    if senza_password():
+        return
+    if st.button("Esci", icon=":material/logout:", key="esci", help="Esci dal cruscotto: per rientrare serve "
+                 "la password"):
+        tieni = {k: st.session_state[k] for k in ("da_app", "da_computer") if k in st.session_state}
+        st.session_state.clear()          # niente dati della sessione lasciati in giro
+        st.session_state.update(tieni)
+        st.rerun()
 
 
 def dimentica_telefono() -> None:

@@ -183,6 +183,11 @@ h1 {{ font-size: 2.3rem !important; }}
   [class*="st-key-blocco-"] .stPageLink a [data-testid="stIconMaterial"] {{ font-size: 2.8rem; }}
   [class*="st-key-notifica-home-"] {{ left: calc(1.7rem + 1.95rem); }}
 }}
+/* Tasto «Esci» in Home (Ed, 17/12/2026): ben visibile ma sobrio, bianco con bordo sabbia */
+.st-key-esci button {{ min-height: 3rem; padding: 0.4rem 1.4rem; border-radius: 999px; background: var(--bianco);
+  border: 1.5px solid var(--sabbia); }}
+.st-key-esci button p {{ font-size: 1.1rem; font-weight: 600; color: var(--marrone); }}
+.st-key-esci button [data-testid="stIconMaterial"] {{ color: var(--marrone); font-size: 1.35rem; }}
 /* Lo stesso cerchio rosso, più piccolo, sulle icone della barra in basso */
 [class*="st-key-voce-barra-"] {{ position: relative; }}
 [class*="st-key-notifica-barra-"] {{ top: 0.05rem; left: calc(50% + 0.3rem); }}
