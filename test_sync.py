@@ -607,6 +607,19 @@ class TestCruscotto(unittest.TestCase):
         self.assertEqual((subito["cal"], subito["transparency"]), ("i", "opaque"))
         self.assertNotIn("sync_alloggio", subito["extendedProperties"]["private"])
 
+    def test_nuova_ricorda_la_piattaforma(self):
+        import prenotazioni as pr
+        g = GoogleCalendariMultipli([])
+        isabella = self.config["alloggi"][0]
+        evento = pr.nuova(g, isabella, dt.date(2027, 3, 1), dt.date(2027, 3, 3), "Ugo Sala", contatto="WhatsApp",
+                          piattaforma="Booking.com")
+        self.assertEqual(evento["extendedProperties"]["private"]["sync_piattaforma"], "Booking.com")
+        self.assertIn("(contatto: WhatsApp, piattaforma: Booking.com)", evento["description"])
+        self.assertEqual(pr.voce_da_evento(isabella, evento, TZ).piattaforma, "Booking.com")
+        senza = pr.nuova(g, isabella, dt.date(2027, 4, 1), dt.date(2027, 4, 3), "Ugo Sala", contatto="Telefono")
+        self.assertNotIn("sync_piattaforma", senza["extendedProperties"]["private"])
+        self.assertEqual(pr.voce_da_evento(isabella, senza, TZ).piattaforma, "")
+
 
 class TestModificaEContatti(unittest.TestCase):
     """Pulsanti Modifica, Scrivi e Chiama della scheda; scadenza dei 7 giorni."""

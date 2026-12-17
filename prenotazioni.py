@@ -65,6 +65,7 @@ class Voce:
     note: str = ""
     conflitto: bool = False          # si sovrappone a un'altra prenotazione attiva dello stesso alloggio
     ricevuta: dt.datetime | None = None   # quando è arrivata la richiesta (o è stata inserita)
+    piattaforma: str = ""            # inserita a mano: da quale piattaforma è arrivata (Booking.com, Airbnb…)
 
     @property
     def notti(self) -> int:
@@ -162,6 +163,7 @@ def voce_da_evento(alloggio: dict, evento: dict, tz) -> Voce | None:
         ospite=ospite, email=_campo(descrizione, "Email", "E-mail"), telefono=_campo(descrizione, "Telefono", "Tel"),
         ospiti=_campo(descrizione, "Ospiti"), prezzo=_campo(descrizione, "Prezzo"), note=_note(descrizione),
         ricevuta=ricevuta_evento(evento, tz),
+        piattaforma=privato(evento).get("sync_piattaforma", ""),
     )
 
 
@@ -392,14 +394,19 @@ def descrizione_prenotazione(nome: str, email: str = "", telefono: str = "", osp
 
 def nuova(google, alloggio: dict, inizio: dt.date, fine: dt.date, nome: str, email: str = "",
           telefono: str = "", ospiti: int | str = "", prezzo: str = "", note: str = "",
-          confermata: bool = True, richieste: str = "", contatto: str = "") -> dict:
+          confermata: bool = True, richieste: str = "", contatto: str = "", piattaforma: str = "") -> dict:
     """Prenotazione inserita da Ed. Se è ancora da confermare e c'è il calendario delle richieste
     (`richieste`), va lì: le date restano libere finché non la conferma. `contatto` = come è arrivata
-    (Telefono, WhatsApp, Email, Di persona…), scritto nella descrizione."""
+    (Telefono, WhatsApp, Email, Di persona…), scritto nella descrizione; `piattaforma` = da dove è arrivata
+    (Booking.com, Airbnb…, Ed 17/12/2026), nella descrizione e in sync_piattaforma per la scheda."""
     if fine <= inizio:
         raise ValueError("La partenza deve essere dopo l'arrivo.")
     stato = STATO_CONFERMATA if confermata else STATO_IN_ATTESA
     privati = {"sync_source": ORIGINE_CRUSCOTTO, "sync_stato": stato}
+    if piattaforma:
+        privati["sync_piattaforma"] = piattaforma
+    come = ", ".join(x for x in (f"contatto: {contatto}" if contatto else "",
+                                 f"piattaforma: {piattaforma}" if piattaforma else "") if x)
     attesa = not confermata and bool(richieste)
     if attesa:
         privati["sync_alloggio"] = alloggio["nome"]
@@ -407,7 +414,7 @@ def nuova(google, alloggio: dict, inizio: dt.date, fine: dt.date, nome: str, ema
         "summary": f"{'[CONFERMATA]' if confermata else '[DA CONFERMARE]'} {alloggio['nome']} - {nome}",
         "description": descrizione_prenotazione(nome, email, telefono, ospiti, prezzo, note,
                                                 "Prenotazione inserita dal cruscotto"
-                                                + (f" (contatto: {contatto})" if contatto else "")),
+                                                + (f" ({come})" if come else "")),
         "start": {"date": inizio.isoformat()},
         "end": {"date": fine.isoformat()},
         "status": "confirmed" if confermata else "tentative",

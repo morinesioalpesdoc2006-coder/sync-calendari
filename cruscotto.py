@@ -456,7 +456,8 @@ def stato_leggibile(v: pr.Voce) -> str:
 
 
 def provenienza(v: pr.Voce) -> str:
-    return PROVENIENZA.get(v.origine, v.origine_leggibile)
+    testo = PROVENIENZA.get(v.origine, v.origine_leggibile)
+    return f"{testo} ({v.piattaforma})" if v.piattaforma else testo
 
 
 def riassunto(v: pr.Voce) -> str:
@@ -480,6 +481,8 @@ ORIGINI = {"sito": ("Sito alpesdoc.com", "language", "o-sito"),
 
 def origine_html(v: pr.Voce) -> str:
     nome, icona, classe = ORIGINI.get(v.origine, (provenienza(v), "public", "o-mano"))
+    if v.piattaforma and v.origine == pr.ORIGINE_CRUSCOTTO:      # es. "Inserita da te · Booking.com"
+        nome = f"{nome} · {v.piattaforma}"
     return f'<span class="sc-origine {classe}">{stile.icona(icona)}{e(nome)}</span>'
 
 
@@ -1269,6 +1272,9 @@ def passo(numero: int, titolo: str) -> None:
 
 
 CONTATTI = ["Telefono", "WhatsApp", "Email", "Di persona", "Altro"]
+# Da quale piattaforma è arrivato l'ospite (Ed, 17/12/2026); nessuna scelta = direttamente
+PIATTAFORME = ["Booking.com", "Airbnb", "Sito alpesdoc.com", "agriturismo.it", "YesAlps", "Instagram", "Facebook",
+               "Altra"]
 
 
 def pagina_nuova() -> None:
@@ -1325,6 +1331,12 @@ def modulo_nuova(prefisso: str, arrivo_iniziale: dt.date) -> None:
             persone = st.number_input("Persone", min_value=1, max_value=40, value=2, step=1, key=k("persone"))
         email = st.text_input("Email", key=k("email"), placeholder="facoltativa")
         contatto = st.pills("Come ti ha contattato?", CONTATTI, default="Telefono", key=k("contatto"))
+        piattaforma = st.pills("Da quale piattaforma?", PIATTAFORME, key=k("piattaforma"),
+                               help="Facoltativo: lascia senza scelta se ti ha contattato direttamente. "
+                                    "Toccala di nuovo per toglierla.") or ""
+        if piattaforma == "Altra":
+            piattaforma = st.text_input("Quale piattaforma?", key=k("altra-piattaforma"),
+                                        placeholder="es. Expedia, TripAdvisor…").strip() or "Altra"
         with st.expander("Altri dettagli (facoltativi)", icon=":material/edit_note:"):
             prezzo = st.text_input("Prezzo", key=k("prezzo"), placeholder="es. 450 €")
             note = st.text_area("Note", key=k("note"), height=90)
@@ -1356,7 +1368,7 @@ def modulo_nuova(prefisso: str, arrivo_iniziale: dt.date) -> None:
         st.session_state[f"{prefisso}_versione"] = versione + 1
 
     salva_nuova(scelto, arrivo, partenza, nome.strip(), email.strip(), telefono.strip(), int(persone),
-                prezzo.strip(), note.strip(), confermata, forza, contatto or "", dopo=svuota)
+                prezzo.strip(), note.strip(), confermata, forza, contatto or "", piattaforma, dopo=svuota)
 
 
 def riepilogo_nuova(nome: str, alloggio: str, arrivo: dt.date, partenza: dt.date, persone: int | None,
@@ -1374,7 +1386,8 @@ def riepilogo_nuova(nome: str, alloggio: str, arrivo: dt.date, partenza: dt.date
 
 def salva_nuova(nome_alloggio: str, arrivo: dt.date, partenza: dt.date, nome: str, email: str = "",
                 telefono: str = "", persone: int | str = "", prezzo: str = "", note: str = "",
-                confermata: bool = True, forza: bool = False, contatto: str = "", dopo=None) -> bool:
+                confermata: bool = True, forza: bool = False, contatto: str = "", piattaforma: str = "",
+                dopo=None) -> bool:
     """Salva una prenotazione inserita a mano (pagina, mascherina del Calendario, assistente). Controlla di
     nuovo che l'alloggio sia libero; se è confermata le date si chiudono su tutti i calendari al prossimo giro
     della sincronizzazione (lanciata subito, se possibile). `dopo` si chiama solo se il salvataggio riesce."""
@@ -1395,7 +1408,7 @@ def salva_nuova(nome_alloggio: str, arrivo: dt.date, partenza: dt.date, nome: st
 
     creato = prova(pr.nuova, CTX.google, alloggio, arrivo, partenza, nome, email, telefono, persone, prezzo, note,
                    confermata=confermata, richieste=pr.calendario_richieste(CTX.config), contatto=contatto,
-                   prima=controlli)
+                   piattaforma=piattaforma, prima=controlli)
     if not creato:
         return False
     if dopo:
