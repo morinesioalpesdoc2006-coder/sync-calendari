@@ -1813,7 +1813,6 @@ def pagina_home() -> None:
     if not CTX.errore:
         stato_sincronizzazione()
     tasto_esci()
-    dimentica_telefono()
 
 
 def gruppi_alloggi() -> list[tuple[str, list[str]]]:
@@ -2003,30 +2002,42 @@ def consegna_gettone() -> None:
 
 def tasto_esci() -> None:
     """Ed (17/12/2026): dal sito non si poteva uscire. «Esci» in Home, sul computer e sul telefono: chiude
-    l'accesso e torna alla password (nell'app il "Ricordami" resta: per toglierlo c'è il tasto sotto)."""
+    l'accesso e torna alla password; nell'app dimentica anche il "Ricordami" (Ed: un solo tasto, come nei
+    social; prima c'era a parte «Esci e non ricordarmi su questo telefono»).
+    Col cruscotto dell'icona sul desktop (senza password) «Esci» spegne il cruscotto su questo computer."""
+    if os.environ.get("CRUSCOTTO_SOLO_QUESTO_PC") == "1":
+        if st.button("Esci", icon=":material/logout:", key="esci", help="Chiude il cruscotto su questo computer: "
+                     "per riaprirlo usa l'icona sul desktop"):
+            st.session_state["chiudi"] = True
+            st.rerun()
+        return
     if senza_password():
         return
     if st.button("Esci", icon=":material/logout:", key="esci", help="Esci dal cruscotto: per rientrare serve "
                  "la password"):
         tieni = {k: st.session_state[k] for k in ("da_app", "da_computer") if k in st.session_state}
         st.session_state.clear()          # niente dati della sessione lasciati in giro
-        st.session_state.update(tieni)
+        st.session_state.update(tieni, dimentica=bool(tieni.get("da_app")))   # l'app cancella il gettone
         st.rerun()
 
 
-def dimentica_telefono() -> None:
-    """In fondo alla Home, solo nell'app: smette di ricordare la password su questo telefono (o computer)."""
-    if not st.session_state.get("da_app") or senza_password():
-        return
-    if st.button(f"Esci e non ricordarmi su {questo_dispositivo()}", icon=":material/logout:", type="tertiary",
-                 key="dimentica-telefono"):
-        st.session_state["entrato"] = False
-        st.session_state["dimentica"] = True
-        st.rerun()
+def chiudi_cruscotto() -> None:
+    """Spegne il cruscotto dell'icona sul desktop: la pagina dice che si può chiudere la scheda, poi il
+    programma si ferma (e con lui la finestra nera "non chiudere questa finestra")."""
+    stile.fascia("<em>Cruscotto chiuso</em>", sotto="Puoi chiudere questa scheda del browser. "
+                 "Per riaprirlo usa l'icona «Prenotazioni Alpes d'OC» sul desktop.", logo=True)
+    # A programma spento Streamlit mostrerebbe «Connection error» (in inglese): qui non serve, lo nascondo
+    st.html('<style>[data-testid="stDialog"], [data-testid="stStatusWidget"] { display: none !important; }</style>'
+            "<script>setTimeout(function () { try { window.top.close(); } catch (e) {} }, 800);</script>",
+            unsafe_allow_javascript=True)
+    threading.Timer(1.5, os._exit, (0,)).start()     # il tempo di mandare la pagina al browser
+    st.stop()
 
 
 def main() -> None:
     global CTX
+    if st.session_state.get("chiudi"):
+        chiudi_cruscotto()
     controlla_password()
     consegna_gettone()
     CTX = prepara()
