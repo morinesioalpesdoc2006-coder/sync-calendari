@@ -624,16 +624,30 @@ def richieste_concorrenti(v: pr.Voce) -> list[pr.Voce]:
             and x.inizio < v.fine and v.inizio < x.fine]
 
 
+def su_telefono() -> bool:
+    """Il cruscotto è aperto da un telefono o tablet (anche dentro l'app installata)? Dal browser."""
+    try:
+        agente = st.context.headers.get("User-Agent", "") or ""
+    except Exception:  # noqa: BLE001
+        return False
+    return any(x in agente for x in ("iPhone", "iPad", "iPod", "Android"))
+
+
 def posta() -> tuple[str, str]:
     """(programma, casella) per le email agli ospiti: Outlook con la casella di alpesdoc.com, se non
-    configurato diversamente in [cruscotto] email_programma / email_mittente."""
+    configurato diversamente in [cruscotto] email_programma / email_mittente. Sul telefono Outlook è l'app
+    (Ed, 21/12/2026: Outlook sul web chiedeva ogni volta di entrare, l'app è già collegata)."""
     impostazioni = (CTX.config or {}).get("cruscotto", {})
-    return (impostazioni.get("email_programma", "outlook"),
-            impostazioni.get("email_mittente", pr.MITTENTE_PREDEFINITO))
+    programma = impostazioni.get("email_programma", "outlook")
+    if programma == "outlook" and su_telefono():
+        programma = "outlook-app"
+    return programma, impostazioni.get("email_mittente", pr.MITTENTE_PREDEFINITO)
 
 
 def aiuto_posta() -> str:
     programma, casella = posta()
+    if programma == "outlook-app":
+        return "Si apre l'app Outlook del telefono con l'email già scritta."
     if programma == "outlook" and casella:
         return f"Si apre Outlook: l'email parte da {casella} (se chiede di entrare, usa questa casella)."
     if programma == "outlook":

@@ -520,9 +520,12 @@ def messaggio_contatto(voce: Voce, struttura: str = "Alpes d'OC") -> tuple[str, 
 
 def link_posta(email: str, oggetto: str, testo: str, programma: str = "outlook") -> str:
     """Link per scrivere un'email già impostata. "outlook" = Outlook sul web (Microsoft 365): parte dalla
-    casella con cui si è entrati, cioè quella di alpesdoc.com; "mailto" = programma di posta predefinito."""
+    casella con cui si è entrati, cioè quella di alpesdoc.com; "outlook-app" = l'app Outlook del telefono
+    (Ed, 21/12/2026: già collegata, niente accesso da rifare); "mailto" = programma di posta predefinito."""
     if not email:
         return ""
+    if programma == "outlook-app":
+        return f"ms-outlook://compose?to={quote(email)}&subject={quote(oggetto)}&body={quote(testo)}"
     if programma == "outlook":
         return ("https://outlook.office.com/mail/deeplink/compose?"
                 f"to={quote(email)}&subject={quote(oggetto)}&body={quote(testo)}")
