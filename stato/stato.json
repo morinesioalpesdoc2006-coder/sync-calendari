@@ -55,7 +55,7 @@
     "notti_yesalps": []
   },
   "_agriturismo": {
-    "ultima_lettura": "2026-12-21T11:48:18+01:00"
+    "ultima_lettura": "2026-12-21T12:02:05+01:00"
   },
   "_notifiche": {
     "salutati": [
@@ -65,7 +65,8 @@
     "viste": [
       "ev:booking4e410254adb14aedb9c8b0557be45719",
       "ev:bookingadf9d2aff0b443668c29b0842e1f4571",
-      "ya:6540334"
+      "ya:6540334",
+      "ya:6540470"
     ]
   },
   "_yesalps": {
@@ -109,8 +110,9 @@
       "6536062|Requested": "2026-12-16",
       "6537664|Requested": "2026-12-18",
       "6538207|Requested": "2026-12-19",
-      "6540334|Requested": "2026-12-21"
+      "6540334|Requested": "2026-12-21",
+      "6540470|Requested": "2026-12-21"
     },
-    "ultima_lettura": "2026-12-21T10:48:18"
+    "ultima_lettura": "2026-12-21T11:02:07"
   }
 }
