@@ -55,13 +55,15 @@
     "notti_yesalps": []
   },
   "_agriturismo": {
-    "ultima_lettura": "2026-12-27T10:32:29+01:00"
+    "ultima_lettura": "2026-12-27T10:47:24+01:00"
   },
   "_notifiche": {
     "salutati": [
       "29a3fc0b8e8a3d4e"
     ],
-    "scadute": [],
+    "scadute": [
+      "ev:booking4e410254adb14aedb9c8b0557be45719"
+    ],
     "viste": [
       "ev:booking4e410254adb14aedb9c8b0557be45719",
       "ev:bookingadf9d2aff0b443668c29b0842e1f4571",
@@ -127,6 +129,6 @@
       "6544360|Requested": "2026-12-25",
       "6544375|Requested": "2026-12-25"
     },
-    "ultima_lettura": "2026-12-27T09:32:30"
+    "ultima_lettura": "2026-12-27T09:47:24"
   }
 }
