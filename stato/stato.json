@@ -55,7 +55,7 @@
     "notti_yesalps": []
   },
   "_agriturismo": {
-    "ultima_lettura": "2026-12-31T23:02:31+01:00"
+    "ultima_lettura": "2026-12-31T23:12:57+01:00"
   },
   "_notifiche": {
     "salutati": [
@@ -88,7 +88,7 @@
   "_yesalps": {
     "impronta": "1aac06767fa2fece0efd47bdb07d7a4ba298992d",
     "modalita": "complete_set",
-    "ultimo_invio": "2026-12-30T23:02:49.292836+00:00"
+    "ultimo_invio": "2026-12-31T22:13:02.631484+00:00"
   },
   "_yesalps_handshake": {
     "capacita": [
@@ -143,6 +143,6 @@
       "6551503|Requested": "2026-12-30",
       "6551810|Requested": "2026-12-31"
     },
-    "ultima_lettura": "2026-12-31T22:02:32"
+    "ultima_lettura": "2026-12-31T22:12:58"
   }
 }
